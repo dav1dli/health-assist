@@ -304,3 +304,72 @@ and existing data is loaded into it.
 | Agent | The medical API token is bound to a subject (default subject unless configured). MCP tools never take a subject from the model. |
 | Bundles | Bundles carry data per subject. Import maps the bundle's subject to a target subject, which defaults to the default subject. |
 | Row-level security | Proposed, later: PostgreSQL RLS keyed on a per-transaction `app.subject` setting, as a second layer under the backend's subject scoping |
+
+## 9. Baseline Definition (decided)
+
+This section is the definition that `src/db/schema/001_baseline.sql` implements. It applies
+§6 and §8 and wellbeing.md §7. Where this section conflicts with earlier "proposed" rows,
+this section wins.
+
+### 9.1 Schemas
+
+| Schema | Contents | Legacy origin |
+|---|---|---|
+| `health` | subjects, source files and records, observations and provenance, quality issues, import runs, documents, filed intake results (accepted intakes, medication orders, pharmacy, intake lab results), deletion receipts, `schema_migrations` | `health` |
+| `intake` | uploads, proposals, decisions, review cards and intents (kept for existing data; the intake service is rebuilt later) | `intake` |
+| `assay` | reviewed assay mappings and applications | `assay` |
+| `wellbeing` | derived daily stats (sleep, weight, BP, heart rate) and primary activity data | `wellbeing_stats` |
+| `profile` | per-subject revisioned profile: birth date, height, muscle mass, activity goals | `wellbeing_profile` |
+| `access` | web principals and their audit | new |
+| `ops` | job queue and job audit | `ops` |
+
+### 9.2 Database logins
+
+All are prefixed `health_`. Passwords come from per-service secret files. No login is a superuser.
+
+| Login | Purpose | Privileges |
+|---|---|---|
+| `health_migrator` | Owns every schema and object; applies migrations; loads bundles at bootstrap | Owner |
+| `health_agent` | Medical API and MCP for the agent | Read-only (`default_transaction_read_only`): clinical and wellbeing evidence, documents, `wellbeing`, `profile`. No `intake`, `ops`, `access`. |
+| `health_web_read` | Web requests from `reader` and `user` for reads; principal lookup | Read-only: everything the UI shows, plus SELECT on `access.principals` |
+| `health_web_write` | Web writes for `user` and `admin` | Only `EXECUTE` on `SECURITY DEFINER` write functions (profile, jobs, deletion, intake decision, principals, subjects), plus the SELECTs those flows need. No direct DML. |
+| `health_stats_writer` | Stats refresh and job worker | SELECT on `health`, `profile`; DML on `wellbeing` derived tables; `ops` job state transitions through functions |
+
+The legacy logins `importer`, `intake`, `reviewer` and `reviewer_ui` are not created. The
+rebuilt intake and importers will add their own logins in later migrations.
+
+### 9.3 Subjects
+
+- `health.subjects`: `subject_key` (slug PK), `display_name`, `is_default` (exactly one true, through a partial unique index), `home_timezone` (IANA name, default `UTC`), `created_at`.
+- The baseline seeds one subject: `default`, display name `Default`, `is_default=true`. Bundle import maps the bundle's subject to it.
+- `subject_key NOT NULL` with an FK on every subject-owned top-level table: `source_files`, `import_runs`, `documents`, `intake.documents`, and all `wellbeing` and `profile` tables. `ops.jobs.subject_key` is nullable (system jobs).
+- Child rows carry `subject_key` with composite FKs `(parent_id, subject_key) → parent(id, subject_key)`. This applies to `source_records`, `observations`, `observation_sources` (to both sides), stats evidence links and intake children. Cross-subject links are therefore impossible.
+- No function or view hard-codes a subject.
+
+### 9.4 Evidence and values
+
+- `observations.origin` vocabulary is unchanged. `exact_observations` has an explicit column list and includes only `evidence_domain='clinical'`, `qualifier='='`, numeric, preferred, valid, `unit_status='confirmed'`, `origin IN ('clinical','device','manual')`.
+- Wellbeing derived rows carry `unit` and `unit_basis IN ('source','default')`. Body weight is always kg. Other canonical units: mmHg (BP), bpm (heart rate), kcal (move), min (exercise), count (steps).
+- Every derived table has `method_version` in its primary key. A refresh replaces all rows for its range, whatever their method.
+- Day column is named `day`. Offsets are `utc_offset_minutes INTEGER CHECK (BETWEEN -840 AND 840)`, plus `offset_assumed BOOLEAN` where the home timezone was used.
+- Flags column on derived rows: `flags TEXT[]` from a fixed vocabulary (`partial`, `overlap_resolved`, `tie_averaged`, `offset_assumed`, `split_at_midnight`, …), checked against a list.
+
+### 9.5 Data carried in the bundle vs. rebuilt
+
+| Carried (primary) | Rebuilt after load (derived) |
+|---|---|
+| `health.*` except `schema_migrations`; `intake.*`; `assay.*`; `profile.*`; `wellbeing.activity_*` and `workout_heart_rate` (mapped to new column names); `ops.jobs`/`job_events` (history) | `wellbeing` sleep, weight, BP and heart-rate tables, recomputed with the new rules |
+
+### 9.6 Integrity and size rules
+
+- FK columns are indexed. The redundant `provenance_record` index is dropped.
+- Enumerated text columns have CHECKs.
+- JSONB has a type check (`jsonb_typeof`) and a size bound on `octet_length(col::text)`. Bounds are well above observed maxima: source payload 1 MiB, flags/detail 16 KiB, proposal payload 256 KiB, workout raw values 64 KiB, workout HR samples 1 MiB.
+- Actor and audit columns allow 320 characters (an email address plus a method prefix).
+- Advisory lock ids come from one registry table, `ops.lock_ids` (name → id), so no two features share an id.
+
+### 9.7 Access
+
+- `access.principals`: `id`, `auth_method` (`google`), `identity` (lower-case email, unique per method), `role` (`admin`|`user`|`reader`), `subject_key` (NULL only when the role is `admin`), `enabled`, `created_at/by`, `updated_at/by`.
+- `access.principal_events` is an append-only audit of every change.
+- All writes go through `SECURITY DEFINER` functions granted to `health_web_write`. The local administrator is not stored.
