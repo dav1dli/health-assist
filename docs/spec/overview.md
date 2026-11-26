@@ -1,0 +1,163 @@
+# System Overview
+
+Health Assist is a self-hosted, single-subject health record. It keeps two kinds of
+evidence apart, clinical documents and device wellbeing data, stores both in
+PostgreSQL, and presents them in a web app with dashboards. An optional Hermes
+agent can query the same data through a bounded, read-only tool interface.
+
+This file is the entry point to the specification. Details live in:
+
+| File | Scope |
+|---|---|
+| [data-model.md](data-model.md) | Schemas, tables, database roles, invariants, baseline changes |
+| [clinical.md](clinical.md) | Clinical documents: bundle format, import, normalization, assays, deletion, read tools, current intake |
+| [wellbeing.md](wellbeing.md) | Device data: import pipelines, per-metric derivation rules, profile, stats refresh |
+| [web-app.md](web-app.md) | Web backend and UI: endpoints, screens, menu, roles, identity, startup behaviour |
+
+Sections marked **Target** describe decided changes that the refactor implements.
+Sections marked **Proposed** are recommendations still open for decision.
+
+## Principles
+
+- **Single subject.** One person's records; the subject key is fixed. Multi-user
+  access is about who may *view or administer* that record, not about multiple patients.
+- **Evidence, not diagnosis.** Values are stored as reported, with provenance,
+  units, qualifiers and reference ranges. Normalization never turns an estimate,
+  comment or patient report into a measured clinical value.
+- **Two domains.** Every observation is `clinical` or `wellbeing`. They are queried
+  through separate functions and endpoints and never pooled; device data is not
+  treated as clinically equivalent.
+- **Unknowns stay unknown.** Missing timezones, date-only precision and unverified
+  units are recorded as such rather than guessed.
+- **Data is private.** Code, schema, synthetic fixtures and docs are public. Real
+  documents, database contents, secrets, backups and agent state live only in the
+  ignored `private/` directory and in password-protected bundles.
+
+## Components
+
+| Component | Target location | Role |
+|---|---|---|
+| PostgreSQL | `containers/` | Single database; schema in `src/db/` |
+| Backend | `src/backend/` | Python package: DB access, clinical and wellbeing logic, CLI, REST and MCP services, web API |
+| Web app | `src/web/` | React dashboards (formerly the "reviewer UI") |
+| Proxy | `containers/` | Nginx: TLS, authentication, trusted identity headers |
+| Google sign-in | `containers/` | oauth2-proxy in front of the web app for Google accounts |
+| Medical API | `src/backend/` | Token-authenticated read-only REST and MCP service for the agent |
+| Hermes agent | `agent/` | Optional chat agent (Telegram channel) using the medical API/MCP tools |
+| Scripts | `src/scripts/` | Bootstrap, bundle export/import, backup and restore |
+
+## Communication Paths
+
+```text
+ Browser ──HTTPS──► Nginx proxy ──► web backend ──► PostgreSQL
+                     │  ▲                (role per request:
+                     │  └─ oauth2-proxy   read-only or writer)
+                     │     (Google accounts)
+                     └─ local admin: Basic Auth on a separate LAN-only listener
+
+ Telegram ──► Hermes agent ──bearer token──► medical API (REST/MCP) ──► PostgreSQL
+                    │                                                 (read-only role)
+                    └──► configured LLM provider (only egress path)
+
+ Operator shell ──► CLI / scripts (tools container) ──► PostgreSQL (migrator / importer)
+```
+
+Network separation (Docker networks):
+
+| Network | Members | Internet |
+|---|---|---|
+| database | PostgreSQL, backend services, tools | none (internal) |
+| proxy (internal) | Nginx, web backend, oauth2-proxy | none |
+| ingress | Nginx (published port) | inbound only |
+| agent (internal) | Hermes, medical API | none |
+| model egress | Hermes | outbound to the LLM provider |
+
+PostgreSQL is published only on the host loopback interface for administration. The
+web backend and medical API are never published directly.
+
+## Evidence Domains
+
+| | Clinical | Wellbeing |
+|---|---|---|
+| Source | Reviewed laboratory reports, body scans, other medical documents | Wearable/scale/phone exports (currently Huawei Health) |
+| Volume | Hundreds of observations | Millions of samples |
+| Stored as | Observations with provenance to source records and documents | Observations plus derived daily stats tables |
+| Read through | Clinical tools, Lab results, Documents | Wellbeing tools, Activity, Sleep, Body dashboards |
+| Profile input | none | Birth date, height, muscle mass, activity goals, weight unit rule |
+
+## Identity and Roles (Target)
+
+Nginx authenticates; the backend authorizes.
+
+- Google accounts sign in through oauth2-proxy. The local administrator signs in with
+  Basic Auth on a separate listener reachable only from the LAN.
+- Nginx always overwrites two headers, the identity and the authentication method, so
+  clients cannot supply them. The backend is reachable only through Nginx.
+- The backend maps the identity to a role using the `access.principals` table. An
+  identity with no entry gets no access. The local administrator is always `admin`.
+  A Google account becomes `admin` only by an explicit entry.
+- Every API route declares the role it requires and the backend checks it on every
+  request. Hiding menu items in the UI is cosmetic only. Read-only roles use a
+  read-only database login, as a second layer of protection.
+
+| Role | Can use |
+|---|---|
+| admin | Everything, including the Admin menu |
+| user | App Usage; can edit profile and goals |
+| reader | App Usage, view only |
+
+## Menu (Target)
+
+```text
+APP USAGE                       (reader, user, admin)
+  Overview                      latest key values and recent activity
+  Clinical
+    Lab results                 metric history and trend with reference ranges
+    Documents                   filed documents and their originals
+    Clinical stats              planned; design pending
+  Wellbeing
+    Activity                    Move, Exercise, Steps, workouts
+    Sleep                       nightly sessions, stages, timing
+    Body                        Weight, Blood pressure, Heart rate
+  Profile                       birth date, height, muscle mass, goals (reader: view only)
+
+ADMIN                           (admin)
+  Intake                        approval queue (to be reworked web-first)
+  Data                          document deletion, weight unit rule, refresh and import jobs
+  Operations                    job history and audit, system status
+  Access                        Google accounts and their roles
+```
+
+## Startup Behaviour (Target)
+
+| Database state | Web app behaviour |
+|---|---|
+| Unreachable | App starts. It shows only a "database unavailable" message and retries. |
+| Reachable, schema present, no data | Normal UI with empty states. |
+| Reachable with data | Normal operation |
+
+## Data Lifecycle (Target)
+
+1. **Bootstrap.** Starting from an empty host, apply roles and the baseline schema, then
+   load a private, password-protected **bundle**. The bundle contains documents,
+   database contents mapped to the current schema, and deployment secrets. The same
+   bundle format serves a local host, recovery and future cloud deployments.
+2. **Operate.** The web app and the agent read the data. Admin jobs refresh derived
+   stats and re-run validation.
+3. **Back up.** Backups are password-protected and use the bundle format. Old
+   backups are pruned by a retention policy, and a backup checks free disk space
+   before it starts.
+
+Secrets are never committed. They are generated at bootstrap or restored from a
+bundle, then materialized as one file per service under `private/`.
+
+## Deferred
+
+| Item | Notes |
+|---|---|
+| Intake rework | Web-first upload, extraction and review for new documents; replaces the split chat/web flow |
+| New Huawei exports | Re-implement import of new exports; until then wellbeing data comes from the bundle |
+| Clinical stats | Aggregate clinical views; design to be added to this spec |
+| LLM analysis in dashboards | Analysis panels that call the model with bounded read tools |
+| Web chat | Chat panel in the web app; Hermes over Telegram stays for now |
+| Cloud deployment | Azure host using the same bundle bootstrap and an OIDC sign-in in front of the app |

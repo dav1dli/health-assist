@@ -1,0 +1,374 @@
+# Web App
+
+Scope: the browser-facing product (the legacy "reviewer UI" / "Admin Console"): the Nginx front
+door, the FastAPI backend (`app/reviewer_api.py`), the React SPA (`reviewer-ui/`), every HTTP
+endpoint and screen as they exist in code, and the Target menu, roles, identity design and startup
+behaviour. Data semantics behind the endpoints live in [clinical.md](clinical.md),
+[wellbeing.md](wellbeing.md) and [data-model.md](data-model.md).
+
+## 1. Current architecture
+
+```text
+Browser ─HTTPS─► reviewer-proxy (nginx, container :8443, LAN CIDR allowlist)
+                   ├─ default:  auth_basic (one shared htpasswd) ──────────────► reviewer-ui :8600
+                   └─ overlay:  oauth2-proxy (Google, email allowlist) ────────► reviewer-ui :8600
+reviewer-ui = uvicorn app.reviewer_api:app (1 worker) + static SPA ─► PostgreSQL as health_reviewer_ui
+```
+
+| Aspect | Current fact | Source |
+|---|---|---|
+| Containers | `reviewer-ui` (backend + built SPA), `reviewer-proxy` (nginx 1.28), optional `reviewer-google-auth` (oauth2-proxy v7.15) — all in compose profile `reviewer-ui` | legacy: compose.yaml:222, compose.yaml:261, compose.reviewer-google.yaml:15 |
+| Networks | backend on `database_net` + `reviewer_proxy_net` (both `internal`); proxy on `reviewer_proxy_net` + `proxy_ingress_net`; only the proxy publishes a port | legacy: compose.yaml:240, compose.yaml:291, compose.yaml:351 |
+| Image | multi-stage: `npm ci && npm run build` (tsc + vite), then python:3.13-slim with `app/` and `reviewer-ui/dist` | legacy: Dockerfile.reviewer-ui:1 |
+| Process | `app.secret_entrypoint` stages `postgres_reviewer_ui_password` to a tmpfs, drops to uid 10001, execs uvicorn with `--workers 1 --no-access-log --no-server-header --no-proxy-headers` | legacy: app/secret_entrypoint.py:35, compose.yaml:228 |
+| DB role | every endpoint connects as `health_reviewer_ui` (read + narrow writes via grants and SECURITY functions); no read-only login is used by the web app | legacy: app/database.py:13, app/operations.py:22, app/wellbeing_profile.py:38 |
+| Statement timeout | role default 120 s; operations, profile and deletion set `SET LOCAL statement_timeout='5s'` | legacy: app/database.py:25, app/operations.py:23 |
+| Startup | lifespan is empty; no DB access at startup. Compose still gates start on `postgres: service_healthy` | legacy: app/reviewer_api.py:155, compose.yaml:256 |
+| Health | `GET /api/healthz` returns static `{status:'alive', component:'admin-console', version:'0.8.0', operator_version}`; no DB check. Container healthcheck calls it with a forced `Host` | legacy: app/reviewer_api.py:189, compose.yaml:251 |
+| Static assets | `StaticFiles(directory=reviewer-ui/dist, html=True)` mounted at `/` only if the directory exists; `html=True` serves `index.html` for directories but has no SPA fallback for arbitrary paths | legacy: app/reviewer_api.py:534 |
+
+### 1.1 Authentication today
+
+| Mode | Gate | Identity reaching backend |
+|---|---|---|
+| Default | nginx `satisfy all`: source IP in one hard-coded LAN CIDR **and** HTTP Basic Auth against one shared htpasswd file | none — `Authorization` is forwarded but never read |
+| Google overlay (`-f compose.reviewer-google.yaml`) | nginx config swapped to `reviewer-proxy-google.conf`: same CIDR allowlist, **no Basic Auth**; all traffic proxied to oauth2-proxy, which enforces Google login + `--authenticated-emails-file` allowlist, then proxies to the backend | none — `--pass-user-headers=false`, `--pass-basic-auth=false` |
+| `/_proxy_health` | 127.0.0.1 only, returns 204 | n/a |
+
+legacy: reviewer-proxy.conf:19, reviewer-proxy-google.conf:25, compose.reviewer-google.yaml:19.
+
+**`operation_actor`.** All writes are attributed to `'operator:' + HEALTH_REVIEWER_UI_ID[:100]`
+(legacy: app/reviewer_api.py:355). Compose sets `HEALTH_REVIEWER_UI_ID: ${USER:-local-reviewer}`,
+i.e. the host shell user who ran `docker compose` (legacy: compose.yaml:233). Every person, Basic
+or Google, is recorded as the same actor. The review decision path rebuilds the same string inline
+(legacy: app/reviewer_api.py:524). Request bodies cannot supply an actor: models use
+`extra='forbid'` and tests post `actor` fields expecting 422 (legacy: tests/test_reviewer_api.py:236).
+`/api/operations/overview` hard-codes `identity: 'shared_local_operator'` (legacy: app/operations.py:34)
+and the UI header shows a static "Local-only · no sign-in" badge (legacy: reviewer-ui/src/main.tsx:350).
+
+oauth2-proxy settings in force (legacy: compose.reviewer-google.yaml:19-42): provider google,
+scope `openid email`, PKCE `S256`, cookie `__Host-reviewer_google` (Secure, HttpOnly, SameSite=Lax,
+8 h expiry, 1 h refresh), `--reverse-proxy=false`, `--skip-provider-button`, request/auth logging
+off. The proxy integration test verifies: spoofed `X-Forwarded-Email`/`X-Auth-Request-User` do not
+authenticate, non-allowlisted and unverified emails are refused, cookie flags, and that neither
+state, code nor email reach logs (legacy: tests/test_reviewer_google_proxy.py:175).
+
+### 1.2 Middleware and request boundaries
+
+| Layer | Behaviour | Source |
+|---|---|---|
+| Host check | `Host` must be in `{127.0.0.1:P, localhost:P, BIND:P}` ∪ `REVIEWER_UI_EXTRA_HOSTS` (P = `REVIEWER_UI_PORT`, default 8600) else **421** `host_not_allowed`. Nginx forwards the client `$http_host`, so the proxied hostname must be listed | legacy: app/reviewer_api.py:34, :174 |
+| Origin check | if `Origin` present it must be in the analogous `http://` set ∪ `REVIEWER_UI_EXTRA_ORIGINS` else **403** `origin_not_allowed` | legacy: app/reviewer_api.py:179 |
+| Security headers (all responses incl. static) | `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, CSP `default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'` | legacy: app/reviewer_api.py:182 |
+| `OperationRequestBoundary` (ASGI) | for POST to `/api/operations*`, `/api/profile/entries`, `/api/profile/activity-goals`, `/api/stats/weight/muscle-mass`, `/api/browse/documents/*/delete`: require `Content-Type: application/json` (**415**), `OPERATION_LIMITER` 10/min (**429**), body ≤ 4096 bytes (**413**); errors as `{"error": code}` | legacy: app/reviewer_api.py:114 |
+| Stats helper `stats_result` | `STATS_LIMITER` 120/min (**429**), `BoundedSemaphore(4)` non-blocking (**503** "stats temporarily busy"), ProfileConflict→409, ValueError/TypeError→400, psycopg.Error→503 with caller text, `None`→404, encoded JSON > 512 KiB→413 | legacy: app/reviewer_api.py:195 |
+| Operations helper `operation_result` | JobConflict→409, ValueError/TypeError→400, psycopg.Error→503, any other→500 "operation unavailable" | legacy: app/reviewer_api.py:339 |
+| Validation errors | `/api/stats/*`→422 `invalid_stats_request`; `/api/operations*`, `/api/profile*`, `*/delete`→422 `invalid_operation_request`; everything else FastAPI default `{"detail":[...]}` | legacy: app/reviewer_api.py:164 |
+| OpenAPI | `docs_url`, `redoc_url`, `openapi_url` disabled | legacy: app/reviewer_api.py:160 |
+
+`RateLimit` is a process-local sliding window (deque + lock) imported from `app.api`
+(legacy: app/api.py:38). Limits are global, not per identity, and reset on restart.
+
+## 2. Endpoint inventory (current)
+
+All endpoints use DB role `health_reviewer_ui`. "Stats" = `stats_result` (120/min, 4 concurrent,
+512 KiB cap). "Op" = `operation_result`. "Boundary" = `OperationRequestBoundary` (JSON, 10/min, 4 KiB).
+Date params are `YYYY-MM-DD` strings (`max_length=10`); `source`/`after_source` are 64-hex source keys.
+
+### 2.1 System
+
+| Method | Path | Params / caps | Response | Screen |
+|---|---|---|---|---|
+| GET | `/api/healthz` | — | static liveness + versions | sidebar footer ("API x.y.z" or "offline") |
+
+### 2.2 Intake review (approval queue)
+
+| Method | Path | Params / caps | Response | Wrapper | Screen |
+|---|---|---|---|---|---|
+| GET | `/api/review/queue` | `start,end,query≤200,kind≤100,limit 1–100 (50),offset 0–100000` | `{items,limit,offset}` | none (ValueError→400) | Approval queue |
+| GET | `/api/review/documents/{id}` | id string | upload + latest proposal + decisions + review intents | none (ValueError→404) | Review detail |
+| GET | `/api/review/documents/{id}/original` | — | streamed bytes, `inline`, stored media type | none (integrity→409) | Review viewer |
+| POST | `/api/review/documents/{id}/decision` | `{source_sha256,revision,proposal_sha256,decision:accept\|reject,reason 5–2000,original_reviewed,acknowledge_clarifications}`; accept requires `original_reviewed` | store result | none — **not** under Boundary | Decision dialog |
+
+legacy: app/reviewer_api.py:413, :491, :500, :517.
+
+### 2.3 Filed documents (clinical library)
+
+| Method | Path | Params / caps | Response | Wrapper | Screen |
+|---|---|---|---|---|---|
+| GET | `/api/browse/documents` | same filters as queue | `{items,limit,offset}` (filename, path, kind, display_date, record/observation counts) | none | Browse |
+| GET | `/api/browse/documents/{id}` | `offset 0–1e6, limit 1–8000` | text page + `next_offset`, observations, accepted proposal, trust note | none | Filed document |
+| GET | `/api/browse/documents/{id}/original` | — | streamed original (hash-verified) | none | Filed viewer |
+| GET | `/api/browse/documents/{id}/deletion` | — | deletion plan: hashes, revision, `accepted`, `can_delete`, `affected_mapped_results`, `deletion_mode` | Op | Delete dialog |
+| POST | `/api/browse/documents/{id}/delete` | `{source_sha256,revision?,proposal_sha256?,accepted,filename≤255,reason 5–500,confirmed:true}` | `{document_id,deleted,deletion_mode:'remove_from_active_library_retain_audit'}`; conflict→409 | Op + Boundary | Delete dialog |
+
+legacy: app/reviewer_api.py:426-488, app/document_deletion.py:20, :49.
+
+### 2.4 Wellbeing stats
+
+| Method | Path | Params / caps | Response (summary) | Screen |
+|---|---|---|---|---|
+| GET | `/api/stats/sleep/series` | `start,end,resolution day\|week\|month,source?,after_source?` | `{method,start,end,resolution,sources,next_source,selected_source,buckets}` | Stats › Sleep |
+| GET | `/api/stats/sleep/day` | `day,source,after −1…,limit 1–100,session?` | day summary + paged items + sessions | **unused by UI** |
+| GET | `/api/stats/sleep/timing` | `start,end,source` | sessions/intervals, `truncated` | Stats › Sleep |
+| GET | `/api/stats/sleep/graph` | `day,source` | summary, segments, sessions, `truncated` | Stats › Sleep (day) |
+| GET | `/api/stats/sleep/evidence` | `day,source,ordinal` | ≤20 citations, `truncated` | Stats › Sleep (evidence) |
+| GET | `/api/stats/weight/series` | as sleep series | sources + buckets | Stats › Weight |
+| GET | `/api/stats/weight/day` | `day,source,after≥0,limit 1–100` | summary (unit, `unit_basis`), height, BMI, category, change, samples | Stats › Weight (day) |
+| GET | `/api/stats/weight/muscle-mass` | `day` | `{revision,entry}` | Stats › Weight (day) |
+| POST | `/api/stats/weight/muscle-mass` | `{day,mass_kg?≤10 chars,expected_revision}`; Boundary | saved row; 409 on revision conflict | Stats › Weight (day) |
+| GET | `/api/stats/bp/series` | as sleep series | sources + buckets + reference policy | Stats › Blood pressure |
+| GET | `/api/stats/bp/day` | `day,source,after?≤64,limit 1–100` | paired readings, classification, pulse | Stats › Blood pressure |
+| GET | `/api/stats/activity/series` | `start,end,metric move\|exercise\|steps,resolution hour\|day\|week\|month,source?,after_source?` | sources, buckets, breakdown, hourly flags | Stats › Activities |
+| GET | `/api/stats/activity/day` | `day,source,after?,limit 1–100 (50)` | summaries + paged workouts | Stats › Activities |
+| GET | `/api/stats/activity/workout` | `source,workout≤64` | workout evidence | Stats › Activities |
+| GET | `/api/stats/activity/workout-heart-rate` | `source,workout` | track + samples | Stats › Activities |
+| GET | `/api/stats/heart-rate/series` | `start,end,resolution day\|month,source?` | sources + buckets | Stats › Heart rate |
+| GET | `/api/stats/heart-rate/day` | `day,source` | samples | Stats › Heart rate (day) |
+
+All via Stats wrapper. legacy: app/reviewer_api.py:219-336.
+
+### 2.5 Profile
+
+| Method | Path | Params / caps | Response | Screen |
+|---|---|---|---|---|
+| GET | `/api/profile` | `before?` revision cursor | `{revision,birth,height,entries≤100,next_cursor}` | Profile |
+| POST | `/api/profile/entries` | `{kind birth_date\|height,birth_date?,height_cm?,effective_date?,expected_revision}`; Stats + Boundary | saved; 409 on conflict | Profile |
+| GET | `/api/profile/activity-goals` | `before?` | `{revision,move_kcal,steps,is_default,entries≤50,next_cursor}` (defaults when unset) | Profile › goals; Activities chart |
+| POST | `/api/profile/activity-goals` | `{move_kcal 1–10000,steps 1–100000,expected_revision}`; Stats + Boundary | saved; 409 | Profile › goals |
+
+legacy: app/reviewer_api.py:359-379, app/wellbeing_profile.py:35-149.
+
+### 2.6 Operations
+
+| Method | Path | Params / caps | Response | Screen |
+|---|---|---|---|---|
+| GET | `/api/operations/overview` | — | `{database:'reachable',latest_migration,recent_imports≤10,active_jobs≤4,job_kinds,worker:'operator_run',backup_monitoring:'not_configured',identity}` | Operations |
+| GET | `/api/operations/jobs` | `limit 1–100 (25), before?` UUID cursor | `{items,next_cursor}` | Operations |
+| GET | `/api/operations/jobs/{id}` | UUID | `{job,events≤100,events_truncated}`; 404 | Operations › audit |
+| POST | `/api/operations/jobs` | `{kind database_check\|validate_medical\|import_medical, request_id UUID, reason 5–500, confirmed:true}`; Boundary | queued job, **202**; 409 conflict/queue full | Operations |
+| POST | `/api/operations/jobs/{id}/cancel` | `{reason 5–500}`; Boundary | job; 409 unless queued | Operations › audit |
+
+Requests only enqueue rows via `ops.request_job`; execution happens out of band in
+`python -m app.operations run-next` as `health_migrator` under an advisory lock
+(legacy: app/operations.py:60, :112). The web app never executes jobs.
+
+## 3. Current screens
+
+Navigation is a single `App` component with `section` state mirrored to `?view=`
+(`pending` default, `browse`, `stats`, `profile`, `operations`); `pushState`/`popstate` keep back/forward
+working; switching away from Stats strips Stats params (legacy: reviewer-ui/src/main.tsx:150-198).
+There is no router library and no deep link to a document or job.
+
+| Sidebar group | Screen | What it shows / interactions | Endpoints | Empty / error today |
+|---|---|---|---|---|
+| DOCUMENTS | Approval queue (`view=pending`) | Table of uploads (title/filename, date, kind, revision, caveat count, status); filters query/from/to/kind; 50-row pages; sidebar badge counts non-accepted rows on the loaded page | review/queue | "No uploads awaiting review"; error banner from `detail` or "Request failed (N)" |
+| | Review detail | Split view: original (PDF via pdf.js, image, or Markdown in 30k-char sections with raw toggle, 10 MiB cap) + extracted proposal (patient, medications, pharmacy, labs, caveats, prior decisions); Approve/Reject open a dialog requiring reason ≥5, "inspected original" for accept, caveat acknowledgement when present | review/documents/{id}, …/original, …/decision | "No structured proposal yet"; PDF render error message keeps download link |
+| | Browse (`view=browse`) | Filed documents table (filename, path, date, kind, records, observations) with same filters | browse/documents | "No filed documents found" |
+| | Filed document | Original or source text (+"Load more text"), recognized records (accepted proposal facts, observations with qualifier/unit/quality/reference), **Delete** button | browse/documents/{id}, …/original | "No linked structured records"; "Original file unavailable" |
+| | Delete dialog | Plan (filename, id, SHA-256, affected mapped results); if `can_delete`: type exact filename, reason, checkbox; protected sources show a refusal | …/deletion, …/delete | toast "Document deleted from active use; audit retained" |
+| WELLBEING | Stats (`view=stats`) | Tabs Activities (Move/Exercise/Steps), Sleep, Body (Weight/Blood pressure/Heart rate); windows Day/Week/Month/Year/3 Years/10 Years (no Day for BP); prev/next/current, calendar picker; per-chart source selection ("More sources" via `after_source`), day drill-down, evidence; Weight day shows BMI, muscle-mass self-report form | stats/* , profile/activity-goals | "Select a metric"; per-chart "No refreshed … for this period"; banner "Some Stats link parameters were invalid; defaults were used" |
+| | Profile (`view=profile`) | Activity goals card (save, history); date of birth (+age), height with effective date, "mark unknown"; append-only entry history with "Load more" | profile, profile/entries, profile/activity-goals | "No entries yet"; error banner with "Reload profile" |
+| SYSTEM | Operations (`view=operations`) | Health tiles (DB, latest migration, active jobs n/4, worker, backups "Not monitored", identity "Shared local operator"); request form (kind, reason, confirm); job history with cursor paging; recent imports; job audit panel with cancel for queued jobs | operations/* | "No job requests"; "No job selected" |
+
+Stats URL state: `group`, `metric`, `window`, `anchor` (date), `source` (64-hex, only with a metric);
+invalid values fall back to defaults (`activity`, none, `Month`, today) and set the warning banner
+(legacy: reviewer-ui/src/Stats.tsx:25-55). Date math is UTC calendar based
+(legacy: reviewer-ui/src/stats-time.ts:30). Lazy-loaded chart modules per metric
+(legacy: reviewer-ui/src/Stats.tsx:15). Front-end unit tests cover the pure plot/time helpers only
+(legacy: reviewer-ui/tests/*.test.mjs).
+
+**When the DB is down or the schema is empty today** (from code reading, not executed): stats,
+profile and operations endpoints catch `psycopg.Error` and return 503 with a per-area message, so
+each card shows its own banner; queue, browse and review endpoints do not catch it and return an
+unhandled 500, shown as "Request failed (500)". `/api/healthz` stays green. An empty schema raises
+`UndefinedTable` (a `psycopg.Error`) and so renders as the same errors — there are no empty states
+for a fresh database.
+
+## 4. Target
+
+### 4.1 Roles
+
+| Role | May |
+|---|---|
+| `admin` | everything, including all ADMIN screens and endpoints |
+| `user` | all APP USAGE screens; edit Profile (birth date, height, muscle mass, activity goals) |
+| `reader` | all APP USAGE screens, read-only |
+| (unknown) | nothing: 403 on every API route except `/api/healthz`, `/api/status`, `/api/me` |
+
+The backend enforces a required role on **every** route; hiding menu items is cosmetic.
+`reader` requests use a read-only DB login (SELECT grants, `default_transaction_read_only=on`);
+`user`/`admin` writes use the writer login. Admin-only reads may use the writer login.
+
+### 4.2 Menu and routes
+
+Path routes replace `?view=`; the backend must serve `index.html` for any non-`/api` GET
+(SPA fallback). Window/anchor/source stay as query params.
+
+| Menu | Route | Min role | API used |
+|---|---|---|---|
+| Overview | `/overview` (also `/`) | reader | `GET /api/overview` (new) |
+| Clinical › Lab results | `/clinical/labs`, `/clinical/labs/:metric` | reader | `GET /api/clinical/labs`, `…/labs/{metric}/history`, `…/labs/{metric}/summary` (new) |
+| Clinical › Documents | `/clinical/documents`, `/clinical/documents/:id` | reader | `GET /api/clinical/documents`, `…/{id}`, `…/{id}/original` (moved from `/api/browse/*`) |
+| Clinical › Clinical stats | `/clinical/stats` | reader | design pending; placeholder screen |
+| Wellbeing › Activity | `/wellbeing/activity?metric=move\|exercise\|steps` | reader | `/api/wellbeing/activity/*`, `GET /api/profile/activity-goals` |
+| Wellbeing › Sleep | `/wellbeing/sleep` | reader | `/api/wellbeing/sleep/*` |
+| Wellbeing › Body | `/wellbeing/body/weight`, `/…/blood-pressure`, `/…/heart-rate` | reader | `/api/wellbeing/{weight,bp,heart-rate}/*`; muscle-mass GET reader, POST user |
+| Profile | `/profile` | reader (view), user (edit) | `GET /api/profile`, `POST /api/profile/entries` (user), activity goals GET/POST (POST user) |
+| Admin › Intake | `/admin/intake`, `/admin/intake/:id` | admin | current `/api/review/*` (rework web-first later) |
+| Admin › Data | `/admin/data` | admin | document deletion plan/delete, weight unit rule (new), data refresh/import jobs (`POST /api/admin/jobs` kinds) |
+| Admin › Operations | `/admin/operations`, `/admin/operations/jobs/:id` | admin | job history/detail/cancel, `GET /api/admin/system-status` (new) |
+| Admin › Access | `/admin/access` | admin | principals CRUD (new) |
+
+Existing stats endpoints keep their parameters and caps; only the prefix moves
+(`/api/stats/X` → `/api/wellbeing/X`) and `/api/stats/sleep/day` is dropped unless a screen needs it.
+Every existing GET is `reader`; every existing POST is `user` (profile, goals, muscle mass) or
+`admin` (review decision, deletion, jobs, cancel).
+
+### 4.3 New endpoints
+
+| Method | Path | Role | Contract |
+|---|---|---|---|
+| GET | `/api/healthz` | none | liveness only; never touches the DB |
+| GET | `/api/status` | any authenticated identity (no DB role lookup) | `{app_version, database: 'ok'\|'unavailable'\|'schema_empty'\|'schema_outdated', schema_version?}`; 200 even when DB down |
+| GET | `/api/me` | any | `{subject, auth_method:'google'\|'local', role\|null, display}`; role null → UI shows "no access" |
+| GET | `/api/overview` | reader | latest key values per area (latest weight, BP, resting HR/activity totals, latest lab results with dates) + recent activity (recent documents filed, recent imports); every value carries domain, date and source; empty arrays when no data |
+| GET | `/api/clinical/labs` | reader | clinical coverage: metric, unit, unit_status, origin, qualifier, count, first/last date (existing `medical_tools.coverage`, legacy: app/medical_tools.py:27) |
+| GET | `/api/clinical/labs/{metric}/history` | reader | `start,end,limit≤100,include_unverified` → rows with value, qualifier, unit, reference fields, quality, citations (legacy: app/medical_tools.py:37); mapped-assay series via `assay_history` (legacy: app/medical_tools.py:32) |
+| GET | `/api/clinical/labs/{metric}/summary` | reader | per-unit count/min/max/sample mean + citations (legacy: app/medical_tools.py:77) |
+| GET | `/api/admin/system-status` | admin | DB reachable, server version, latest migration, active jobs, last backup (time + result; source unverified — backup metadata location to be defined), app/operator versions |
+| GET/POST | `/api/admin/access/principals` | admin | list; create `{subject, auth_method, role, note?}` |
+| PATCH/DELETE | `/api/admin/access/principals/{id}` | admin | change role / disable; cannot remove the last enabled admin path (local admin always remains) |
+| GET/POST | `/api/admin/data/weight-unit-rule` | admin | revisioned profile entry `{revision, min_kg, max_kg, effective_date, recorded_at, recorded_by}` (see [data-model.md](data-model.md) §6); POST with `expected_revision`; 409 on conflict; triggers/queues weight refresh. Replaces the hard-coded `operator-range-kg-v1` range (legacy: app/weight_stats.py:14, :27; database/migrations/027_weight_unit_rule.sql:4) |
+
+Lab results UI: metric list from coverage → per-metric trend chart + table; reference range shown
+as recorded text per value (no recomputation); unverified units/quality hidden unless toggled.
+
+### 4.4 Database unavailable / empty schema
+
+| State | Backend | UI |
+|---|---|---|
+| DB unreachable at start | app starts (no DB in lifespan; compose must not hard-depend on postgres health). `/api/healthz` 200; `/api/status` `database:'unavailable'`; all data routes 503 `{"error":"database_unavailable"}` | app shell calls `/api/status` first; on `unavailable` renders only a full-page "Database unavailable" message with retry/backoff polling; no menu |
+| DB reachable, schema empty (no `health.schema_migrations` / tables) | `/api/status` `schema_empty`; read routes catch SQLSTATE `42P01`/`3F000` and return their normal shape with empty arrays; write routes 409 `schema_not_initialized` | normal UI; every screen has an explicit empty state ("No lab results yet", "No sleep data for this period"); admin sees a "schema not initialized" notice on Operations |
+| DB lost mid-session | 503 `database_unavailable` | global client interceptor switches to the unavailable page |
+
+Role mapping needs `access.principals`; when the DB is unavailable or the table is absent only the
+local admin can be resolved (`auth_method=local` ⇒ admin without a DB lookup). Google identities get
+`role:null` and see the unavailable/empty message only.
+
+## 5. Target identity design (option A)
+
+### 5.1 Front door
+
+| Listener | Auth | Exposure |
+|---|---|---|
+| Main HTTPS listener | nginx `auth_request` to oauth2-proxy (`/oauth2/auth`); unauthenticated → `/oauth2/start` | LAN (and later wider) |
+| Local admin listener | nginx `auth_basic` with a dedicated htpasswd | separate port or hostname, LAN-only `allow`/`deny`; never the Google path |
+| Backend | uvicorn on an `internal` network, no published port | reachable only from nginx |
+
+(Proposed) Use `auth_request` instead of today's "oauth2-proxy as upstream" so nginx, not
+oauth2-proxy, sets the identity headers.
+
+### 5.2 Header contract (nginx → backend)
+
+| Header | Main listener | Local admin listener |
+|---|---|---|
+| `X-Health-Auth-Method` | `google` | `local` |
+| `X-Health-Subject` | `$upstream_http_x_auth_request_email` (lower-cased by backend) | `$remote_user` |
+| `X-Health-Proxy-Token` (proposed) | shared secret from a mounted file | same |
+
+Spoofing prevention: every `location` that proxies to the backend uses `proxy_set_header` for all
+three headers unconditionally (empty string when unset), which replaces any client-supplied value;
+nginx also clears `Authorization` towards the backend. The backend rejects requests with a missing
+or mismatched proxy token (if adopted), rejects duplicate identity headers, accepts
+`auth_method=local` only together with the expected listener marker, and runs with
+`--no-proxy-headers` and the existing Host/Origin allowlists. A test must send forged
+`X-Health-*`, `X-Forwarded-Email` and `X-Auth-Request-*` headers on both listeners and assert they
+are ignored (extending legacy: tests/test_reviewer_google_proxy.py:175).
+
+oauth2-proxy settings that matter: `--set-xauthrequest=true`, `--reverse-proxy=true` (behind
+nginx), `--upstream=static://202`, `--scope=openid email`, PKCE S256, `__Host-` cookie Secure +
+HttpOnly + SameSite=Lax, bounded expiry/refresh, unverified emails refused (default), logging of
+requests/auth disabled. Keep `--authenticated-emails-file` as an outer gate or use
+`--email-domain=*` and rely on `access.principals` default-deny — open decision.
+
+### 5.3 `access.principals`
+
+| Column | Meaning |
+|---|---|
+| `id` | identity key |
+| `auth_method` | `google` (local admin is not stored; it is always admin) |
+| `subject` | normalized (lower-case) verified email |
+| `role` | `admin` \| `user` \| `reader` |
+| `enabled` | soft disable; rows are never hard-deleted (audit) |
+| `created_at/by`, `updated_at/by` | audit |
+
+Lookup: `local` ⇒ admin; `google` ⇒ enabled row with matching subject ⇒ role; otherwise no role
+(403). A Google account becomes admin only via an explicit row. Cache lookups briefly (proposed
+≤60 s) so role changes apply quickly.
+
+### 5.4 Audit actor
+
+Writes record `google:<email>` or `local:<username>` instead of `operator:$USER`, in
+`ops.jobs.requested_by`, `ops.job_events.actor`, `intake.decisions.reviewer`,
+`wellbeing_profile.*.recorded_by`, deletion audit, principals and the weight unit rule. The actor
+comes only from the verified request identity, never from the body. Existing caps differ (actor
+truncated to 100 chars, decision reviewer ≤200; legacy: app/reviewer_api.py:356,
+app/intake/store.py:542); emails can be 254 chars, so column limits must be checked (unverified per
+table).
+
+## 6. Known issues in current code
+
+| # | Issue | Evidence |
+|---|---|---|
+| 1 | One 535-line module mixes intake review, clinical library, deletion, wellbeing stats, profile, operations; one DB role for all | legacy: app/reviewer_api.py:23 |
+| 2 | Profile, goals and muscle-mass writes run through `stats_result`, consuming the read limiter (120/min) and semaphore, on top of the 10/min Boundary limiter | legacy: app/reviewer_api.py:289, :364, :376 |
+| 3 | `stats_result` default `unavailable='sleep data unavailable'`; sleep routes rely on the default, any new caller that forgets it reports sleep; 404 text is "stats data not found" for profile too | legacy: app/reviewer_api.py:195, :210 |
+| 4 | Error shapes differ: Boundary/validation use `{"error"}`, HTTPException uses `{"detail": str}`, default validation `{"detail": [...]}`, uncaught exceptions plain-text 500. Queue/browse/review/decision do not catch `psycopg.Error` | legacy: app/reviewer_api.py:142, :164, :413-531 |
+| 5 | Six separate fetch helpers; only one reads `error`; five call `response.json()` on failure without a guard, so a non-JSON 500 shows a JSON parse error | legacy: reviewer-ui/src/main.tsx:117, Profile.tsx:14, activity-api.ts:1, SleepChart.tsx:16, WeightChart.tsx:11, BPChart.tsx:24 |
+| 6 | `str(error)` returned to client for decision failures (store messages) | legacy: app/reviewer_api.py:527-530 |
+| 7 | `GET /api/review/documents/{id}` maps every ValueError, including `IntakeOperationError` (removed/integrity), to 404 "proposal not found" | legacy: app/reviewer_api.py:494, app/intake/store.py:17 |
+| 8 | Review decision POST is outside `OperationRequestBoundary`: no JSON content-type enforcement, no 10/min limit, no 4 KiB cap | legacy: app/reviewer_api.py:121 |
+| 9 | `from app.api import RateLimit` imports the medical API module, which imports the MCP service and medical tools and builds its app at import time | legacy: app/reviewer_api.py:24, app/api.py:17-20, :274 |
+| 10 | Misindented lines (valid Python, misleading) | legacy: app/reviewer_api.py:416, :420 |
+| 11 | Google auth exists only if the overlay file is passed; recreating `reviewer-proxy` without it silently reverts to shared Basic Auth; nothing detects the drift | legacy: compose.reviewer-google.yaml:2, compose.yaml:268 |
+| 12 | No per-person identity: actor is the compose-time host user; UI badge says "no sign-in" while auth is enforced | legacy: compose.yaml:233, reviewer-ui/src/main.tsx:350 |
+| 13 | `main.tsx` is 543 lines: types, fetch, routing, queue, browse, detail, viewers, decision dialog in one component with ~20 `useState`s | legacy: reviewer-ui/src/main.tsx:148 |
+| 14 | `/api/healthz` never checks the DB; no readiness endpoint; compose blocks start when postgres is unhealthy instead of the app degrading | legacy: app/reviewer_api.py:189, compose.yaml:256 |
+| 15 | Deletion server-side "typed filename" check compares the filename to itself; the exact-typing check is UI-only (the SQL function may re-check — unverified) | legacy: app/document_deletion.py:50 |
+| 16 | `Cache-Control: no-store` on hashed static assets; no SPA fallback for path routes | legacy: app/reviewer_api.py:182, :536 |
+| 17 | Rate limits and semaphores are per process and global (one noisy client throttles everyone) | legacy: app/api.py:38 |
+| 18 | `/api/stats/sleep/day` has no UI caller | legacy: app/reviewer_api.py:227 |
+| 19 | Tracked nginx config hard-codes a LAN CIDR; target must template it | legacy: reviewer-proxy.conf:21 |
+| 20 | Version strings disagree: backend `0.8.0`, `package.json` `0.1.0` | legacy: app/reviewer_api.py:27, reviewer-ui/package.json |
+| 21 | Weight unit rule is a hard-coded range in code plus a DB CHECK constraint, not a setting | legacy: app/weight_stats.py:27, database/migrations/027_weight_unit_rule.sql:4 |
+
+## 7. Proposed structure
+
+### 7.1 Backend (`src/backend/web/`, proposed)
+
+| Module | Contents |
+|---|---|
+| `app.py` | app factory, lifespan (no DB), router registration, SPA static mount with fallback, long-cache for hashed assets |
+| `security/identity.py` | parse/verify proxy headers → `Identity(subject, method)`; `require(role)` dependency applied per router |
+| `security/principals.py` | `access.principals` lookup + cache |
+| `middleware.py` | Host/Origin checks, security headers, write boundary (JSON, size cap, per-identity limiter) for **all** non-GET routes |
+| `errors.py` | one error envelope `{"error": code, "message": safe_text}`; mapping for psycopg (unavailable vs undefined table), conflicts, validation |
+| `limits.py` | `RateLimit` moved here (shared with the medical API) so the web app no longer imports `app.api` |
+| `db.py` | `reader_conn()` (read-only login) / `writer_conn()` chosen by role |
+| `routers/system.py` | healthz, status, me |
+| `routers/overview.py` | overview |
+| `routers/clinical.py` | labs, documents (read) |
+| `routers/wellbeing.py` | activity, sleep, weight, bp, heart-rate |
+| `routers/profile.py` | profile, goals, muscle mass |
+| `routers/admin_intake.py`, `admin_data.py`, `admin_ops.py`, `admin_access.py` | admin areas |
+
+### 7.2 Frontend (`src/web/src/`, proposed)
+
+| Folder | Contents |
+|---|---|
+| `app/` | router (path routes), layout + sidebar built from a menu table filtered by `/api/me` role, status gate |
+| `api/` | single typed client: reads the error envelope, maps 401/403/503 globally |
+| `features/overview/`, `features/clinical/{labs,documents}/`, `features/wellbeing/{activity,sleep,body}/`, `features/profile/`, `features/admin/{intake,data,operations,access}/` | one folder per menu entry; existing chart components move under `wellbeing/` unchanged at first |
+| `components/` | shared viewers (PDF, image, Markdown), date picker, empty/error states |
+| `lib/` | `stats-time`, plot helpers (keep their node tests) |

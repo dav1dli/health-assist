@@ -1,0 +1,24 @@
+# Private data, secrets, backups, bundles, agent state — never committed
+private/
+*.env
+.env
+!*.env.example
+
+# Data artefacts
+*.dump
+*.backup
+*.sqlite*
+*.zip
+*.tar.gz
+*.tar.gz.sha256
+*.pdf
+*.PDF
+
+# Build and tooling
+node_modules/
+dist/
+*.tsbuildinfo
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
