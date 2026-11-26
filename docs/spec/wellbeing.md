@@ -284,7 +284,7 @@ Status: **D** = decided, **P** = proposed. All items were verified in code unles
 | # | Issue | Evidence (legacy) | Target |
 |---|---|---|---|
 | 1 | Wellbeing comes from a bootstrap bundle; new Huawei import is deferred | — | D |
-| 2 | Hardcoded weight unit range in code and CHECK | `app/weight_stats.py:28`, migration 027 | D: default unit kg plus optional plausibility range, see §7 (was: profile `weight_unit_rule` (§4) |
+| 2 | Hardcoded weight unit range in code and CHECK | `app/weight_stats.py:28`, migration 027 | D: default unit kg plus optional plausibility range, see §7 |
 | 3 | Imports and refreshes run as `migrator` (schema owner); only the Huawei import uses `importer` | `activity.py:331`, `*_stats.py` refresh, `huawei.py:303` | D: dedicated wellbeing writer role with INSERT/DELETE on `wellbeing_stats` only |
 | 4 | Refresh skeleton duplicated four times (range check, timeout, lock, cap, delete, insert); sleep has its own `refresh_all` | `sleep_stats.py:158-267`, `weight_stats.py:46-97`, `bp_stats.py:74-133`, `heart_rate_stats.py:47-98` | P: one refresh framework with per-metric `select/summarize/write` |
 | 5 | Three key-hashing variants: `common.digest` (sorted canonical JSON, METHOD-prefixed: activity, HR); local `json.dumps` without sort_keys or METHOD (sleep, weight, BP); BP `pair_key` from **database ids** (not stable across rebuilds) | `app/common.py:16-21`, `sleep_stats.py:30-31`, `bp_stats.py:17-18,67` | P: unify, but only together with a METHOD bump; source keys appear in UI URLs |
