@@ -256,9 +256,7 @@ empty database: only the `local` subject row is seeded.
 | Change | Status |
 |---|---|
 | Squash 001–034 into one generalized baseline; drop the legacy migrations; the baseline creates `health` and `schema_migrations` itself | decided |
-| Weight unit rule moves to `wellbeing_profile` as kind `weight_unit_rule` (`min_kg`, `max_kg`, `effective_date`, `recorded_by`, `revision`), written through a revisioned `add_*` function with the same expected-revision protocol. Metric (kg) only. | decided |
-| `weight_days` stores `unit_basis='profile-rule'` and `rule_revision`. A trigger requires the revision to exist, be a `weight_unit_rule`, and contain the value (unless ambiguous). With no rule, unverified values stay unverified. Remove the 027 CHECK and the code constant. | decided |
-| Rule applicability: a rule applies to days ≥ its `effective_date`, and the latest revision wins | proposed |
+| Remove the 027 range CHECK and the code constant. Unverified wellbeing units default to the canonical metric unit with `unit_basis='default'`. Optional per-subject plausibility ranges in `wellbeing_profile` (revisioned, same expected-revision protocol) flag outliers. See wellbeing.md §7. | decided |
 | New `health_wellbeing_writer` login (name proposed): SELECT on `health` evidence tables, INSERT on `source_files`/`source_records` for activity evidence, DML on `wellbeing_stats`; no DDL, no ownership. It replaces migrator for refreshes and activity imports. | decided |
 | New schema `access` with `access.principals(identity TEXT PK normalized lower-case, role CHECK IN ('admin','user','reader'), created_at, created_by)` and an audit of changes; written only by admin routes | decided (columns proposed) |
 | Split the web login into a read-only login for reader-role requests (as for `health_reader`) and a writer login for admin/user actions | proposed |
@@ -269,7 +267,6 @@ empty database: only the `local` subject row is seeded.
 | Add the FK indexes in §5 #8 and drop `provenance_record` | proposed |
 | CHECKs for the enumerations in §5 #11; one offset encoding (`utc_offset_minutes INTEGER`) in new tables; one day-column name (`day`) in stats tables; a unified unit-basis vocabulary (`source`, `profile-rule`, `operator-approved`) | proposed |
 | Size bounds (`octet_length`) and `jsonb_typeof` checks on JSONB columns; move per-workout HR samples to rows or bound array length | proposed |
-| BP unverified-unit basis becomes an explicit profile rule like weight, instead of an unconditional `operator-mmhg-v1` | proposed |
 | Database name and subject key become parameters of role init and the bootstrap | proposed |
 | Link `import_runs` to `source_files` (`import_run_id`) | proposed |
 
@@ -290,3 +287,20 @@ Each candidate below is **to verify with EXPLAIN (ANALYZE, BUFFERS) on real data
 | P7 | BP day detail runs about 7 history-wide queries per source (latest, current, 4 extrema) | legacy: app/bp_stats_read.py:110-136 | Precompute per-source extrema and latest at refresh |
 | P8 | Agent wellbeing summaries aggregate raw `health.observations` with a provenance join per row over large date ranges; the partial index (`metric`,`collection_date`) lacks `is_preferred` | legacy: app/medical_tools.py:60,70 | Serve from stats tables where possible; partial index including `is_preferred`; drop the per-row provenance join for counts |
 | P9 | The UI may issue several requests per graph (series, then day detail) (unverified) | see [web-app.md](web-app.md) | Batch endpoint, or client-side caching |
+
+## 8. Target: Multiple Subjects (decided)
+
+The baseline supports several subjects (people). Bootstrap creates one default subject,
+and existing data is loaded into it.
+
+| Change | Detail |
+|---|---|
+| `health.subjects` | `subject_key` (PK, slug), `display_name`, `is_default` (exactly one row true; enforced by a partial unique index), `home_timezone` (IANA, used by wellbeing defaults), `created_at` |
+| Top-level ownership | Tables without a `subject_key` today gain one (NOT NULL, FK): `source_files`, `import_runs`, `intake.documents`, the activity import tables. Child tables inherit the subject from their parent. Where a child could point at a parent of another subject, a composite FK `(parent_id, subject_key)` makes that impossible. |
+| Global definitions | Assay mappings stay global (shared definitions). Their applications are per subject through the lab result they apply to. `ops.jobs` gains a nullable `subject_key` (NULL = system job). |
+| No literal subject | Functions and queries take the subject as a parameter. A test fails if the literal default key appears in application SQL. |
+| Profile | All profile tables are keyed by subject (already true). Revision conflicts are per subject. |
+| Access | `access.principals` gains `subject_key`. It is NULL only for `admin`, which means all subjects. `user` and `reader` require a subject. |
+| Agent | The medical API token is bound to a subject (default subject unless configured). MCP tools never take a subject from the model. |
+| Bundles | Bundles carry data per subject. Import maps the bundle's subject to a target subject, which defaults to the default subject. |
+| Row-level security | Proposed, later: PostgreSQL RLS keyed on a per-transaction `app.subject` setting, as a second layer under the backend's subject scoping |

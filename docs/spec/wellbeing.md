@@ -255,12 +255,10 @@ Windows: Day, Week, Month, Year, 3 Years, 10 Years. All bounds are UTC calendar 
 - **Feeds stats**: birth date gates BP classification (age ≥18) and the BMI category (age ≥20). Height drives BMI.
   Goals drive the activity goal line. Muscle mass is display only. The profile does **not** influence refresh
   output.
-- **Target: `weight_unit_rule`** (decided). A new revisioned profile entry `weight_unit_rule(min_kg, max_kg,
-  effective_date, revision)` replaces the hardcoded range and the migration-027 CHECK. During refresh, an unverified
-  `body_weight` value is relabelled kg only if a rule is effective on its day and the value is within [min,max]. The
-  row records `unit_basis='profile-rule'` and `rule_revision`. With no rule, values stay unverified. Metric only; no
-  imperial. A rule change requires a weight re-refresh. The source_key must include the basis, and the profile
-  revision is stored but kept **out** of the key, so that bookmarks survive (proposed).
+- **Target: home timezone and plausibility ranges** (decided). The profile gains `home_timezone`, an IANA zone
+  used when a wellbeing offset is missing. It also gains optional revisioned plausibility ranges per metric (e.g. weight
+  min/max kg) that flag outliers without dropping them. Neither decides units: unverified units default to the metric
+  unit (§7). A change queues a refresh of the affected metric.
 
 ## 5. Performance
 
@@ -286,7 +284,7 @@ Status: **D** = decided, **P** = proposed. All items were verified in code unles
 | # | Issue | Evidence (legacy) | Target |
 |---|---|---|---|
 | 1 | Wellbeing comes from a bootstrap bundle; new Huawei import is deferred | — | D |
-| 2 | Hardcoded weight unit range in code and CHECK | `app/weight_stats.py:28`, migration 027 | D: profile `weight_unit_rule` (§4) |
+| 2 | Hardcoded weight unit range in code and CHECK | `app/weight_stats.py:28`, migration 027 | D: default unit kg plus optional plausibility range, see §7 (was: profile `weight_unit_rule` (§4) |
 | 3 | Imports and refreshes run as `migrator` (schema owner); only the Huawei import uses `importer` | `activity.py:331`, `*_stats.py` refresh, `huawei.py:303` | D: dedicated wellbeing writer role with INSERT/DELETE on `wellbeing_stats` only |
 | 4 | Refresh skeleton duplicated four times (range check, timeout, lock, cap, delete, insert); sleep has its own `refresh_all` | `sleep_stats.py:158-267`, `weight_stats.py:46-97`, `bp_stats.py:74-133`, `heart_rate_stats.py:47-98` | P: one refresh framework with per-metric `select/summarize/write` |
 | 5 | Three key-hashing variants: `common.digest` (sorted canonical JSON, METHOD-prefixed: activity, HR); local `json.dumps` without sort_keys or METHOD (sleep, weight, BP); BP `pair_key` from **database ids** (not stable across rebuilds) | `app/common.py:16-21`, `sleep_stats.py:30-31`, `bp_stats.py:17-18,67` | P: unify, but only together with a METHOD bump; source keys appear in UI URLs |
@@ -307,3 +305,32 @@ Status: **D** = decided, **P** = proposed. All items were verified in code unles
 | 20 | Refresh `--all` commits batch by batch; readers can see a mix of states mid-run; METHOD bumps leave old rows behind | `stats_refresh.py:27-42` | P: cleanup command for retired METHOD rows |
 | 21 | Profile conflict scope is the whole table, not the entry kind | migration 022 | P: acceptable; document |
 | 22 | `activity_workouts.activity` CHECK allows `other`, which is never produced | migration 031, `activity.py:305` | P: remove or map |
+
+## 7. Target: Pragmatic Defaults (decided)
+
+Wellbeing data favours usability over clinical strictness. Rules:
+
+- Raw values, raw units, offsets, quality flags and provenance are always **stored as received**.
+- Derived tables and views apply the defaults below **instead of discarding data**.
+- Every row that relies on a default carries a marker (`basis`/flag), so the UI and agent can tell it apart from source-confirmed values.
+- Clinical evidence is not affected.
+
+| Area | Legacy behaviour | Target default |
+|---|---|---|
+| Units | Unverified units excluded or need an operator rule (weight range rule; unconditional mmHg for BP) | Unverified units are assumed to be the metric's canonical metric unit: kg, mmHg, bpm, kcal, m. Marked `unit_basis='default'`. No imperial support. |
+| Plausibility | Hard-coded weight range decides the unit | Optional per-subject plausibility ranges in the profile, for example a weight range. Values outside the range are flagged `outlier` and shown, not dropped. Default: none. |
+| Missing or invalid offset | Row excluded from stats | The subject's home timezone from the profile is used. Marked `offset_assumed`. |
+| Offset parsing | Two parsers with different ranges | One parser accepting the ISO range ±14:00. Anything else is treated as missing, which falls back to the home timezone. |
+| Overlapping sleep sessions | All overlapping sessions discarded | Keep the session with the most asleep time and drop the duplicates it overlaps. Flag `overlap_resolved`. |
+| Overlapping stages | All discarded | Later-recorded stage wins on the overlap. Flag. |
+| Weight: different values at the same latest instant | Day marked ambiguous, no value | Take the mean of the tied values. Flag `tie_averaged`; samples are still listed. |
+| Activity interval crossing local midnight | The whole day is dropped | Split at midnight, proportionally to duration |
+| `partial` / completeness flags | Several rules can make a day permanently partial (e.g. `hourly_complete` can never be true) | Flags are informational. They are shown as a hint and never hide data. |
+| Refresh caps | A refresh that exceeds its cap raises and fails | Process in smaller batches. Never fail because of volume. |
+| Re-import | A second, different bundle is refused ("reconciliation required") | Re-import replaces overlapping data by source and time range (upsert). Provenance records which import supplied each row. |
+| Validation | Exact count equality with the bundle, otherwise failure | Summary report with counts and warnings. Only structural errors fail. |
+| Method versions | Old method rows accumulate | A refresh replaces all rows for its range regardless of method |
+
+These rules supersede the stricter legacy rules described in §2–§3, and the weight unit
+rule in [data-model.md](data-model.md) §6. The profile range becomes an optional plausibility
+check, not a unit rule.

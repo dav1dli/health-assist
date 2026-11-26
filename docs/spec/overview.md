@@ -1,9 +1,11 @@
 # System Overview
 
-Health Assist is a self-hosted, single-subject health record. It keeps two kinds of
-evidence apart, clinical documents and device wellbeing data, stores both in
-PostgreSQL, and presents them in a web app with dashboards. An optional Hermes
-agent can query the same data through a bounded, read-only tool interface.
+Health Assist is a self-hosted health record for one household: one or more
+subjects (people), with the deploying person as the default subject. It keeps two
+kinds of evidence apart, clinical documents and device wellbeing data, stores both
+in PostgreSQL, and presents them in a web app with dashboards. A Hermes agent is a
+plugged-in component that queries the same data through a bounded, read-only tool
+interface and offers chat over Telegram.
 
 This file is the entry point to the specification. Details live in:
 
@@ -19,16 +21,21 @@ Sections marked **Proposed** are recommendations still open for decision.
 
 ## Principles
 
-- **Single subject.** One person's records; the subject key is fixed. Multi-user
-  access is about who may *view or administer* that record, not about multiple patients.
+- **Subjects.** Every record belongs to a subject. A default subject is created at
+  bootstrap and used whenever none is chosen. Users and readers see their own subject;
+  admins can see and administer every subject.
 - **Evidence, not diagnosis.** Values are stored as reported, with provenance,
   units, qualifiers and reference ranges. Normalization never turns an estimate,
   comment or patient report into a measured clinical value.
 - **Two domains.** Every observation is `clinical` or `wellbeing`. They are queried
   through separate functions and endpoints and never pooled; device data is not
   treated as clinically equivalent.
-- **Unknowns stay unknown.** Missing timezones, date-only precision and unverified
-  units are recorded as such rather than guessed.
+- **Strict clinical, pragmatic wellbeing.** Clinical evidence is never guessed:
+  missing timezones, date-only precision and unverified units stay as recorded.
+  Wellbeing data favours usability: derived views apply documented defaults (metric
+  units, the subject's home timezone, deterministic tie-breaks) instead of discarding
+  data. Raw values, raw units and flags are always kept, and every applied default is
+  marked so it can be told apart from a source-confirmed value.
 - **Data is private.** Code, schema, synthetic fixtures and docs are public. Real
   documents, database contents, secrets, backups and agent state live only in the
   ignored `private/` directory and in password-protected bundles.
@@ -43,7 +50,7 @@ Sections marked **Proposed** are recommendations still open for decision.
 | Proxy | `containers/` | Nginx: TLS, authentication, trusted identity headers |
 | Google sign-in | `containers/` | oauth2-proxy in front of the web app for Google accounts |
 | Medical API | `src/backend/` | Token-authenticated read-only REST and MCP service for the agent |
-| Hermes agent | `agent/` | Optional chat agent (Telegram channel) using the medical API/MCP tools |
+| Hermes agent | `agent/` | Chat agent (Telegram channel), part of the standard deployment; uses the medical API/MCP tools, bound to a subject |
 | Scripts | `src/scripts/` | Bootstrap, bundle export/import, backup and restore |
 
 ## Communication Paths
@@ -55,7 +62,7 @@ Sections marked **Proposed** are recommendations still open for decision.
                      │     (Google accounts)
                      └─ local admin: Basic Auth on a separate LAN-only listener
 
- Telegram ──► Hermes agent ──bearer token──► medical API (REST/MCP) ──► PostgreSQL
+ Telegram ──► Hermes agent ──bearer token (bound to a subject)──► medical API (REST/MCP) ──► PostgreSQL
                     │                                                 (read-only role)
                     └──► configured LLM provider (only egress path)
 
@@ -83,7 +90,8 @@ web backend and medical API are never published directly.
 | Volume | Hundreds of observations | Millions of samples |
 | Stored as | Observations with provenance to source records and documents | Observations plus derived daily stats tables |
 | Read through | Clinical tools, Lab results, Documents | Wellbeing tools, Activity, Sleep, Body dashboards |
-| Profile input | none | Birth date, height, muscle mass, activity goals, weight unit rule |
+| Strictness | Exact as recorded; nothing assumed | Documented defaults applied and marked (see wellbeing.md) |
+| Profile input | none | Birth date, height, muscle mass, activity goals, home timezone, optional plausibility ranges |
 
 ## Identity and Roles (Target)
 
@@ -93,18 +101,21 @@ Nginx authenticates; the backend authorizes.
   Basic Auth on a separate listener reachable only from the LAN.
 - Nginx always overwrites two headers, the identity and the authentication method, so
   clients cannot supply them. The backend is reachable only through Nginx.
-- The backend maps the identity to a role using the `access.principals` table. An
-  identity with no entry gets no access. The local administrator is always `admin`.
-  A Google account becomes `admin` only by an explicit entry.
+- The backend maps the identity to a role and a subject using the `access.principals`
+  table. An identity with no entry gets no access. The local administrator is always
+  `admin`. A Google account becomes `admin` only by an explicit entry.
+- `user` and `reader` principals are bound to one subject and only ever see that
+  subject. Admins see all subjects and pick one with a subject switcher; the default
+  subject is preselected.
 - Every API route declares the role it requires and the backend checks it on every
   request. Hiding menu items in the UI is cosmetic only. Read-only roles use a
   read-only database login, as a second layer of protection.
 
 | Role | Can use |
 |---|---|
-| admin | Everything, including the Admin menu |
-| user | App Usage; can edit profile and goals |
-| reader | App Usage, view only |
+| admin | Everything, for every subject, including the Admin menu |
+| user | App Usage for their own subject; can edit its profile and goals |
+| reader | App Usage for their own subject, view only |
 
 ## Menu (Target)
 
@@ -119,13 +130,14 @@ APP USAGE                       (reader, user, admin)
     Activity                    Move, Exercise, Steps, workouts
     Sleep                       nightly sessions, stages, timing
     Body                        Weight, Blood pressure, Heart rate
-  Profile                       birth date, height, muscle mass, goals (reader: view only)
+  Profile                       birth date, height, muscle mass, goals, home timezone,
+                                plausibility ranges (reader: view only)
 
 ADMIN                           (admin)
   Intake                        approval queue (to be reworked web-first)
-  Data                          document deletion, weight unit rule, refresh and import jobs
+  Data                          document deletion, refresh and import jobs
   Operations                    job history and audit, system status
-  Access                        Google accounts and their roles
+  Access                        subjects, Google accounts, their roles and subjects
 ```
 
 ## Startup Behaviour (Target)

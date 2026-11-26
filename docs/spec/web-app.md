@@ -194,6 +194,8 @@ for a fresh database.
 | `admin` | everything, including all ADMIN screens and endpoints |
 | `user` | all APP USAGE screens; edit Profile (birth date, height, muscle mass, activity goals) |
 | `reader` | all APP USAGE screens, read-only |
+
+User and reader are bound to one subject; admin sees all subjects through a subject switcher (default subject preselected). Every data route resolves the subject from the identity (admin: the `subject` query parameter, else default) and never from the request body. See [data-model.md](data-model.md) §8.
 | (unknown) | nothing: 403 on every API route except `/api/healthz`, `/api/status`, `/api/me` |
 
 The backend enforces a required role on **every** route; hiding menu items is cosmetic.
@@ -216,7 +218,7 @@ Path routes replace `?view=`; the backend must serve `index.html` for any non-`/
 | Wellbeing › Body | `/wellbeing/body/weight`, `/…/blood-pressure`, `/…/heart-rate` | reader | `/api/wellbeing/{weight,bp,heart-rate}/*`; muscle-mass GET reader, POST user |
 | Profile | `/profile` | reader (view), user (edit) | `GET /api/profile`, `POST /api/profile/entries` (user), activity goals GET/POST (POST user) |
 | Admin › Intake | `/admin/intake`, `/admin/intake/:id` | admin | current `/api/review/*` (rework web-first later) |
-| Admin › Data | `/admin/data` | admin | document deletion plan/delete, weight unit rule (new), data refresh/import jobs (`POST /api/admin/jobs` kinds) |
+| Admin › Data | `/admin/data` | admin | document deletion plan/delete, data refresh/import jobs (`POST /api/admin/jobs` kinds) |
 | Admin › Operations | `/admin/operations`, `/admin/operations/jobs/:id` | admin | job history/detail/cancel, `GET /api/admin/system-status` (new) |
 | Admin › Access | `/admin/access` | admin | principals CRUD (new) |
 
@@ -239,7 +241,7 @@ Every existing GET is `reader`; every existing POST is `user` (profile, goals, m
 | GET | `/api/admin/system-status` | admin | DB reachable, server version, latest migration, active jobs, last backup (time + result; source unverified — backup metadata location to be defined), app/operator versions |
 | GET/POST | `/api/admin/access/principals` | admin | list; create `{subject, auth_method, role, note?}` |
 | PATCH/DELETE | `/api/admin/access/principals/{id}` | admin | change role / disable; cannot remove the last enabled admin path (local admin always remains) |
-| GET/POST | `/api/admin/data/weight-unit-rule` | admin | revisioned profile entry `{revision, min_kg, max_kg, effective_date, recorded_at, recorded_by}` (see [data-model.md](data-model.md) §6); POST with `expected_revision`; 409 on conflict; triggers/queues weight refresh. Replaces the hard-coded `operator-range-kg-v1` range (legacy: app/weight_stats.py:14, :27; database/migrations/027_weight_unit_rule.sql:4) |
+| GET/POST | `/api/profile/plausibility-ranges` | reader (GET), user (POST) | revisioned per-subject ranges (e.g. weight min/max kg) that flag outliers; POST with `expected_revision`, 409 on conflict, queues a refresh of the affected metric. Replaces the hard-coded weight range (legacy: app/weight_stats.py:14, :27; database/migrations/027_weight_unit_rule.sql:4); see wellbeing.md §7 |
 
 Lab results UI: metric list from coverage → per-metric trend chart + table; reference range shown
 as recorded text per value (no recomputation); unverified units/quality hidden unless toggled.
@@ -311,7 +313,7 @@ Lookup: `local` ⇒ admin; `google` ⇒ enabled row with matching subject ⇒ ro
 
 Writes record `google:<email>` or `local:<username>` instead of `operator:$USER`, in
 `ops.jobs.requested_by`, `ops.job_events.actor`, `intake.decisions.reviewer`,
-`wellbeing_profile.*.recorded_by`, deletion audit, principals and the weight unit rule. The actor
+`wellbeing_profile.*.recorded_by`, deletion audit, principals and profile plausibility ranges. The actor
 comes only from the verified request identity, never from the body. Existing caps differ (actor
 truncated to 100 chars, decision reviewer ≤200; legacy: app/reviewer_api.py:356,
 app/intake/store.py:542); emails can be 254 chars, so column limits must be checked (unverified per
