@@ -241,7 +241,6 @@ Every existing GET is `reader`; every existing POST is `user` (profile, goals, m
 | GET | `/api/admin/system-status` | admin | DB reachable, server version, latest migration, active jobs, last backup (time + result; source unverified — backup metadata location to be defined), app/operator versions |
 | GET/POST | `/api/admin/access/principals` | admin | list; create `{subject, auth_method, role, note?}` |
 | PATCH/DELETE | `/api/admin/access/principals/{id}` | admin | change role / disable; cannot remove the last enabled admin path (local admin always remains) |
-| GET/POST | `/api/profile/plausibility-ranges` | reader (GET), user (POST) | revisioned per-subject ranges (e.g. weight min/max kg) that flag outliers; POST with `expected_revision`, 409 on conflict, queues a refresh of the affected metric. Replaces the hard-coded weight range (legacy: app/weight_stats.py:14, :27; database/migrations/027_weight_unit_rule.sql:4); see wellbeing.md §7 |
 
 Lab results UI: metric list from coverage → per-metric trend chart + table; reference range shown
 as recorded text per value (no recomputation); unverified units/quality hidden unless toggled.
@@ -313,7 +312,7 @@ Lookup: `local` ⇒ admin; `google` ⇒ enabled row with matching subject ⇒ ro
 
 Writes record `google:<email>` or `local:<username>` instead of `operator:$USER`, in
 `ops.jobs.requested_by`, `ops.job_events.actor`, `intake.decisions.reviewer`,
-`wellbeing_profile.*.recorded_by`, deletion audit, principals and profile plausibility ranges. The actor
+`wellbeing_profile.*.recorded_by`, deletion audit, and principals. The actor
 comes only from the verified request identity, never from the body. Existing caps differ (actor
 truncated to 100 chars, decision reviewer ≤200; legacy: app/reviewer_api.py:356,
 app/intake/store.py:542); emails can be 254 chars, so column limits must be checked (unverified per

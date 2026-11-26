@@ -256,7 +256,7 @@ empty database: only the `local` subject row is seeded.
 | Change | Status |
 |---|---|
 | Squash 001–034 into one generalized baseline; drop the legacy migrations; the baseline creates `health` and `schema_migrations` itself | decided |
-| Remove the 027 range CHECK and the code constant. Unverified wellbeing units default to the canonical metric unit with `unit_basis='default'`. Optional per-subject plausibility ranges in `wellbeing_profile` (revisioned, same expected-revision protocol) flag outliers. See wellbeing.md §7. | decided |
+| Remove the 027 range CHECK and the code constant. Unverified wellbeing units default to the canonical metric unit with `unit_basis='default'`. Body weight is always kg. See wellbeing.md §7. | decided |
 | New `health_wellbeing_writer` login (name proposed): SELECT on `health` evidence tables, INSERT on `source_files`/`source_records` for activity evidence, DML on `wellbeing_stats`; no DDL, no ownership. It replaces migrator for refreshes and activity imports. | decided |
 | New schema `access` with `access.principals(identity TEXT PK normalized lower-case, role CHECK IN ('admin','user','reader'), created_at, created_by)` and an audit of changes; written only by admin routes | decided (columns proposed) |
 | Split the web login into a read-only login for reader-role requests (as for `health_reader`) and a writer login for admin/user actions | proposed |
@@ -299,7 +299,7 @@ and existing data is loaded into it.
 | Top-level ownership | Tables without a `subject_key` today gain one (NOT NULL, FK): `source_files`, `import_runs`, `intake.documents`, the activity import tables. Child tables inherit the subject from their parent. Where a child could point at a parent of another subject, a composite FK `(parent_id, subject_key)` makes that impossible. |
 | Global definitions | Assay mappings stay global (shared definitions). Their applications are per subject through the lab result they apply to. `ops.jobs` gains a nullable `subject_key` (NULL = system job). |
 | No literal subject | Functions and queries take the subject as a parameter. A test fails if the literal default key appears in application SQL. |
-| Profile | All profile tables are keyed by subject (already true). Revision conflicts are per subject. |
+| Profile | `wellbeing_profile` becomes a shared `profile` schema used by clinical and wellbeing views, keyed by subject (already true today), with `home_timezone` on the subject. Revision conflicts are per subject. |
 | Access | `access.principals` gains `subject_key`. It is NULL only for `admin`, which means all subjects. `user` and `reader` require a subject. |
 | Agent | The medical API token is bound to a subject (default subject unless configured). MCP tools never take a subject from the model. |
 | Bundles | Bundles carry data per subject. Import maps the bundle's subject to a target subject, which defaults to the default subject. |

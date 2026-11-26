@@ -1,11 +1,10 @@
 # Wellbeing domain
 
-Scope: device/app wellbeing data (sleep, weight, blood pressure, heart rate, activity) as distinct from clinical evidence.
-Covers the legacy import pipelines (Huawei SQLite bundle, activity rings/workouts, activity hours, workout heart rate),
-the derived `wellbeing_stats` tables and their refresh rules, the read API and UI views, the revisioned
-`wellbeing_profile`, read-path performance, and known issues with target changes.
-In the new repo, wellbeing data is seeded only from the private bootstrap bundle. Importing new Huawei exports is
-deferred. The pipelines are described here so they can be rebuilt.
+Scope: device wellbeing data (sleep, weight, blood pressure, heart rate, activity), kept
+apart from clinical evidence. Covers the existing data and its provenance, the derivation
+rule for each metric, the derived `wellbeing_stats` tables and their refresh, the read API
+and UI views, the profile inputs, read-path performance, and the target defaults (§7).
+Data comes from the private bundle. Import of new exports is deferred.
 
 ## 1. Domain overview and separation from clinical evidence
 
@@ -18,83 +17,31 @@ deferred. The pipelines are described here so they can be rebuilt.
 | Agent visibility | Hermes tools read raw wellbeing observations only. No tool exposes `wellbeing_stats` or `wellbeing_profile`. Only the reviewer UI API reads them. | grep: only `app/*_stats*.py`, `reviewer_api.py` |
 | No clinical equivalence | A wellbeing BP or weight value is never merged with a clinical value. BP and BMI categories are labelled "not a diagnosis". | `app/bp_reference.py:1`, `app/weight_stats_read.py:14` |
 
-Single subject: every row uses `subject_key='local'`.
+Legacy: every row uses `subject_key='local'`. Target: rows belong to a subject (data-model.md §8).
 
-## 2. Import pipelines
+## 2. Existing data and its provenance
 
-### 2.1 Upstream source
+The new app starts from the existing PostgreSQL data, carried in the private bundle.
+Import of new device exports is deferred and will be designed fresh. The legacy file
+importers are not carried over. The data already present has this shape:
 
-A Huawei Health export (JSON category folders) was normalized **outside this repo** into a mixed SQLite store. That
-store also holds reviewed clinical documents. Its observation vocabulary (`body_weight`, `sleep.session`,
-`sleep.stage`, `blood_pressure.*`, `heart_rate.*`, `ecg.mean_heart_rate`), unit mapping, `unit_status`,
-`quality_status`, `is_preferred` and `flags` were produced upstream. The legacy repo copies them and does not derive
-them (the upstream normalizer is unverified). `scripts/inspect_huawei_snapshot.py` runs a read-only preflight over an
-export, but no importer uses it.
-
-### 2.2 Huawei SQLite bundle (`import-huawei`, `validate-huawei`)
-
-| Step | Behavior | Legacy |
+| Data | Where it lives | Provenance kept |
 |---|---|---|
-| Build | `scripts/create_huawei_bundle.py build --source <sqlite>` makes a SQLite backup copy. It deletes non-allowlisted `source_files` and their records, observations and links. It also deletes quality issues that are not linked to selected rows, all `documents`, all `import_runs`, and all metadata except `schema_version`. Then it checks FKs, writes a `huawei_bundle_manifest` table with row counts, and runs VACUUM. Output is a `.tar.gz` holding `huawei-import.sqlite`, `manifest.json` (sha256 and bytes of the DB) and `import-huawei.sh`, plus a `.sha256` sidecar. Files are written with mode 0600 and O_EXCL, and the bundle is not encrypted. | `scripts/create_huawei_bundle.py:56-107,163-215` |
-| Category filter | Allowlist of 8 generic Huawei export category folder names plus **one category named after a single specific export**. Known clinical categories are explicitly excluded. Any other category aborts the build. | `create_huawei_bundle.py:14-28`, `app/ingestion/huawei.py:22-32` |
-| Archive checks | Exactly 3 members, no absolute paths or `..`, ≤3 GiB unpacked, DB hash and length match the manifest. | `create_huawei_bundle.py:139-160` |
-| Operator script | Runs verify-extracted, starts postgres, takes a backup, stops hermes/api, migrates, then `import-huawei`, `validate-huawei`, `validate` and tests. | `scripts/import_huawei_bundle.sh` |
-| Open | Opens SQLite read-only (`query_only`), checks integrity and schema_version=1. The manifest must match scope and format, counts must equal the manifest, categories must be in the allowlist, there must be no documents, and FKs and per-file record counts must be consistent. | `huawei.py:77-139` |
-| Write | Role `importer`, one transaction, `pg_advisory_xact_lock(72419303)`, and a `health.import_runs` row. Writes, in order: source_files (path `huawei/<path>`, domain wellbeing), source_records (`record_key='huawei:<index>'`, batches of 750), observations (`semantic_key=digest([ingest_source, upstream_key])`, batches of 1000), observation_sources (batches of 25k, joined by path/record_key/semantic_key), quality_issues (issue_key digest; detail keeps the upstream key). | `huawei.py:301-451` |
-| Idempotence | Every insert uses `ON CONFLICT DO NOTHING`. Each batch is then re-read and compared column by column; any difference raises "previously imported ... differs". The final DB counts for `ingest_source='huawei_health_export'` must **equal** the bundle counts, and no observation may lack a source link. In effect, only one Huawei bundle can ever be present. | `huawei.py:207-217,325-335,351-361,440-448` |
-| Validate | Re-opens the bundle and compares counts and per-file metadata (reader role). Checks semantic_key format and quality-issue provenance. | `huawei.py:464-514` |
-| Provenance | Keeps file sha256/bytes/status/duplicate_of/error/record_count, plus record hash, index, native_id, version, type/device/source codes, raw payload JSONB and epoch ms. Observation `flags` keep upstream flags plus `huawei_source_semantic_key`. | `huawei.py:220-283` |
-| Units/quality | `unit`, `raw_unit`, `unit_status` and `quality_status` are copied verbatim. No conversion is applied. Booleans and non-finite numbers are rejected. | `huawei.py:167-178,270-273` |
+| Sleep sessions and stages, weight, blood pressure, heart rate (samples) | `health.observations` with `evidence_domain='wellbeing'`, linked through `observation_sources` to `health.source_records` and `health.source_files` (paths `huawei/...`) | File hash and size; record hash, native id, version, type/device/source codes, raw payload (JSONB), raw epoch milliseconds; raw unit, unit status, quality status, `is_preferred` and source flags exactly as received |
+| Activity rings (move, exercise, steps), hourly activity, workouts, workout heart-rate tracks | Directly in `wellbeing_stats.activity_*` and `workout_heart_rate`, with evidence links to `health.source_records` (paths `huawei/activity-v1/...`) | Same record-level provenance; `raw_values` per workout; quality flags |
 
-Timestamps (`_timestamp_fields`): epoch ms become UTC instants. `collection_date` and `collection_local` are derived
-**only** when `time_zone` parses as a `±HHMM` offset. Otherwise they stay NULL, and the raw offset string is still
-stored in `timezone_name`. `time_precision` is `millisecond` if either bound has a sub-second part, `second`
-otherwise, and `unknown` when both bounds are missing (legacy: `app/ingestion/huawei.py:142-164`).
+Activity data is primary: it is not derivable from observations and must always be
+carried in the bundle. Sleep, weight, BP and heart-rate stats are derived and can be
+rebuilt by a refresh.
 
-### 2.3 Activity rings and workouts (`import-activity`)
+Observation vocabulary used by the derivations: `body_weight`, `sleep.session`,
+`sleep.stage`, `blood_pressure.systolic`/`.diastolic`, `heart_rate.dynamic`/`.resting`,
+`ecg.mean_heart_rate`.
 
-| Aspect | Behavior | Legacy |
-|---|---|---|
-| Bundle build | `scripts/build_activity_bundle.py --export --output` reads the export folders directly, not SQLite. Folders used: `Health detail data & description` (only `type=300002`; keeps COMMON fields + `samplePoints`) and `Motion path detail data & description` (COMMON fields + `summaryData`; `detailData` dropped and replaced by `detailData_omitted`). `record_hash=digest(full original record)`. Output is canonical JSON, gzip with mtime 0, format `huawei-activity-export-v1`. Limits: file ≤128 MiB, ≤512 files per category, bundle ≤64 MiB. | `app/activity_export.py:12-87` |
-| Validation | Exact key sets, sha256 format, unique (category,name,sha), unique record index below `record_count`, only allowed fields, both categories present. | `app/ingestion/activity.py:67-100` |
-| Provenance | source_files path `huawei/activity-v1/<sha>/<category>/<name>`, `source_status='activity_selected'`, **`ingest_source='huawei_health_export'`**. source_records `record_key='activity:<index>'`. A missing type/device/source is stored as the literal string `'unknown'`. Inserts use conflict-then-compare. | `activity.py:103-151` |
-| Ring derivation | `samplePoints` with key `SPORT_GOAL_ACHIEVEMENT_DATA` are grouped by (device, healthDataSource, local date of the point start). Fields: steps=`stepUserValue`, move=`calorieUserValue`/1000 (cal→kcal), exercise=`durationUserValue` (minutes). A point is `partial` unless it starts at local 00:00 and spans ≥23h59m. If snapshots disagree, value=NULL with `unavailable_reason` and flag `conflicting_snapshots`. Records with nonzero `mergedFlag` or an unknown offset are skipped and counted. | `activity.py:154-257` |
-| Workouts | Grouped by (device, dataSource, start, end, offset). Skipped if `mergedFlag` or `mDuplicated` is set, or if duplicate candidates disagree. Activity comes from the (subType, sportType) map → walking/running/cycling/swimming/rowing, else `unclassified` (`other` exists in the CHECK but is never produced). Calories ÷1000. `raw_values` keeps summaryData and unit labels. `workout_key=digest([METHOD,device,source,start,end,offset])`. | `activity.py:19-20,260-324` |
-| Source attribution | A workout is attached to the ring `source_key` (basis `operator-approved`) only when the device has exactly one ring source and one workout source and that day's ring offsets equal the workout's offset. Otherwise it gets its own key (basis `source-confirmed`). | `activity.py:280-293` |
-| Single-import guard | Role `migrator`, lock 72419331. If `activity_imports` already has a row with the same bundle sha it returns `already_imported`; a row with a different sha raises "reconciliation is required". Status is `partial` if any exclusion counter is nonzero. | `activity.py:327-351` |
-| METHOD | `huawei-activity-operator-v1` (stored in `activity_sources.mapping_version`, `activity_imports`). | `activity.py:16` |
-
-### 2.4 Activity hours (`import-activity-hours`)
-
-| Aspect | Behavior | Legacy |
-|---|---|---|
-| Bundle | Built from health detail `type=12` records plus all `Sport per minute merged data & description` records (full records). Format `huawei-activity-hours-v1`, ≤256 MiB. | `app/activity_hour_export.py` |
-| Steps/move | Each `sportDataUserData` interval is expanded into one entry per minute (`sportBasicInfos`). An interval is invalid if it is not minute-aligned, if its length ≠ number of infos, if `mergedFlag` is set, or **if it ends on a different local day than it starts**. An invalid interval excludes the whole (device, source, offset, day). Minutes are summed into local-hour buckets. Rows are written only if the day has one source per (device, offset, day), no per-minute conflicts, exactly one ring candidate, and the hourly total is **within 10%** of the ring daily value. | `app/ingestion/activity_hours.py:69-103,197-222` |
-| Exercise | One-minute `EXERCISE_INTENSITY` points are counted per hour. The total must **exactly equal** the ring exercise value, and the ring source_key must be digest(device, healthDataSource). | `activity_hours.py:104-130,225-241` |
-| Output | `activity_hours` rows always have `partial=true`, `method_version='huawei-activity-hours-operator-v1'`, and flags `source_merged_*`. Per-hour evidence goes to `activity_hour_evidence`. Any malformed record aborts the whole import (stricter than rings). | `activity_hours.py:179-194,131-132` |
-| Guard | `activity_hour_imports` single row, lock 72419332. Writes go to the same `huawei/activity-v1/...` source_files as rings (shared `_file`). | `activity_hours.py:244-265` |
-
-### 2.5 Workout heart rate (`import-workout-heart-rate`)
-
-The bundle (`huawei-workout-heart-rate-v1`) holds, per workout record, `file_sha256`, `record_hash` and the
-`detailData` lines starting with `tp=h-r`. On import, each item is matched to exactly one
-`activity_workouts`+evidence row by (file sha256, record_hash). Lines must match `tp=h-r;k=<epoch_ms>;v=<bpm>;`,
-fall within the workout's [start,end] and have 0<v≤1000. Instants with conflicting values are excluded. A track
-with more than 5000 points, or none, is marked unavailable. The import writes `workout_heart_rate` (raw lines and
-`[ms,bpm]` samples, excluded_count) with METHOD `huawei-workout-heart-rate-epoch-ms-v1`. The guard is a
-single-row `workout_heart_rate_imports` table (which has no method column) and lock 72419334. It depends on the
-activity import (legacy: `app/workout_heart_rate.py:96-175`).
-
-### 2.6 Offset parsers (two, inconsistent)
-
-| Parser | Accepts | Used by |
-|---|---|---|
-| `huawei._offset` | `^[+-]\d{2}\d{2}$`, hours ≤23, minutes ≤59 (so up to ±23:59) | Huawei import, sleep, weight, BP stats (legacy: `app/ingestion/huawei.py:142-152`) |
-| `activity._zone` | `[+-]\d{4}`, minutes <60, total ≤840 (±14:00) | activity, hours, heart-rate stats (legacy: `app/ingestion/activity.py:34-40`, `app/heart_rate_stats.py:18`) |
-| UI `localHour` | same as `_offset` | sleep timing (legacy: `reviewer-ui/src/sleep-plot.ts:47-55`) |
-
-An offset such as `+1500` is accepted by sleep/weight/BP and rejected by HR/activity. DB CHECKs on activity tables
-allow only ±840.
+**Time.** Instants are stored in UTC, together with the device's fixed UTC offset string
+(`±HHMM`) in `timezone_name`. Local dates are derived from that offset. Target: one
+offset parser accepting ±14:00. A missing or invalid offset falls back to the subject's
+home timezone (§7).
 
 ## 3. Metrics
 
@@ -255,10 +202,9 @@ Windows: Day, Week, Month, Year, 3 Years, 10 Years. All bounds are UTC calendar 
 - **Feeds stats**: birth date gates BP classification (age ≥18) and the BMI category (age ≥20). Height drives BMI.
   Goals drive the activity goal line. Muscle mass is display only. The profile does **not** influence refresh
   output.
-- **Target: home timezone and plausibility ranges** (decided). The profile gains `home_timezone`, an IANA zone
-  used when a wellbeing offset is missing. It also gains optional revisioned plausibility ranges per metric (e.g. weight
-  min/max kg) that flag outliers without dropping them. Neither decides units: unverified units default to the metric
-  unit (§7). A change queues a refresh of the affected metric.
+- **Target: common profile, home timezone** (decided). The profile moves to a shared `profile` schema, one per
+  subject, used by both clinical and wellbeing views. It gains `home_timezone`, an IANA zone used when a wellbeing
+  offset is missing (§7). Changing it queues a wellbeing refresh.
 
 ## 5. Performance
 
@@ -283,25 +229,21 @@ Status: **D** = decided, **P** = proposed. All items were verified in code unles
 
 | # | Issue | Evidence (legacy) | Target |
 |---|---|---|---|
-| 1 | Wellbeing comes from a bootstrap bundle; new Huawei import is deferred | — | D |
-| 2 | Hardcoded weight unit range in code and CHECK | `app/weight_stats.py:28`, migration 027 | D: default unit kg plus optional plausibility range, see §7 |
+| 1 | Wellbeing data comes from the bundle; import of new exports is deferred and designed fresh | — | D |
+| 2 | Hardcoded weight unit range in code and CHECK | `app/weight_stats.py:28`, migration 027 | D: body weight is always kg, see §7 |
 | 3 | Imports and refreshes run as `migrator` (schema owner); only the Huawei import uses `importer` | `activity.py:331`, `*_stats.py` refresh, `huawei.py:303` | D: dedicated wellbeing writer role with INSERT/DELETE on `wellbeing_stats` only |
 | 4 | Refresh skeleton duplicated four times (range check, timeout, lock, cap, delete, insert); sleep has its own `refresh_all` | `sleep_stats.py:158-267`, `weight_stats.py:46-97`, `bp_stats.py:74-133`, `heart_rate_stats.py:47-98` | P: one refresh framework with per-metric `select/summarize/write` |
 | 5 | Three key-hashing variants: `common.digest` (sorted canonical JSON, METHOD-prefixed: activity, HR); local `json.dumps` without sort_keys or METHOD (sleep, weight, BP); BP `pair_key` from **database ids** (not stable across rebuilds) | `app/common.py:16-21`, `sleep_stats.py:30-31`, `bp_stats.py:17-18,67` | P: unify, but only together with a METHOD bump; source keys appear in UI URLs |
-| 6 | Two offset parsers (±23:59 vs ±14:00) | §2.6 | P: one parser, ±14:00, shared by all |
-| 7 | Allowlist contains a category named after one specific export | `huawei.py:23`, `create_huawei_bundle.py:15` | P: pattern match on the export root, or drop it |
-| 8 | Activity, hours and the Huawei import share `ingest_source='huawei_health_export'`; `validate-huawei` and a Huawei re-import compare **all** such rows with the bundle counts, so they fail after an activity import | `activity.py:105`, `huawei.py:454-461,440-442` | P: new ingest_source values (new migration) or a count filter on path prefix |
+| 6 | Two offset parsers (±23:59 vs ±14:00) | legacy parsers in `huawei.py:142`, `activity.py:34` | D: one parser, ±14:00, home-timezone fallback (§7) |
 | 9 | Missing device/source/type stored as the literal `'unknown'` | `activity.py:132-134` | P: NULL + quality flag |
-| 10 | Sport intervals that cross local midnight invalidate the whole source-day | `activity_hours.py:89,203` | P: split per minute by local day |
 | 11 | `hourly_complete` can never be true (hours always partial) | `activity_hours.py:185`, `activity_stats_read.py:41` | P: define a completion rule or drop the flag |
 | 12 | Near-limit caps raise and abort the batch: sleep 5000 stages per 5-day window, HR 50 000/31 days, weight/BP 5000; display caps: HR day 2000, sleep graph 5000, workout HR 5000 | files in §3 | P: adaptive batch size; report truncation instead of failing (actual data volumes unverified) |
 | 13 | Advisory lock 72419330 shared by BP refresh and `add_activity_goals` | `bp_stats.py:80`, migration 031:129 | P: distinct lock ids in a registry |
 | 14 | BP `BANDS` boundaries (Severe starts at 180/120) disagree with `classify` (>180/>120) | `bp_reference.py:6-11,20` | P: single source of truth |
 | 15 | `wellbeing_summary` joins through `observation_sources`, so an observation with several source links is counted multiple times in `sample_count`, min/max/avg | `medical_tools.py:70` | P: aggregate observations first |
 | 16 | Activity has no refresh and no `method_version` on days; the response METHOD is hardcoded `activity-v1`; the `activity_hours` default `activity-v1` ≠ the code METHOD | `activity_stats_read.py:135`, migration 033 | P: method column, rebuild from source records |
-| 17 | Single-import guards (`*_imports` one row) block any second export without "reconciliation", which is unimplemented | `activity.py:333-337`, `activity_hours.py:249-253`, `workout_heart_rate.py:130-134` | Deferred with new imports |
 | 18 | Activity goals are not time-effective; defaults are hardcoded in two places | `wellbeing_profile.py:131-132`, `activity_stats_read.py:139` | P: `effective_date` on goals; defaults in one config |
-| 19 | Weight in-range and out-of-range values split into separate series | `weight_stats.py:30-32` | Kept by the D rule (basis is part of the key) |
+| 19 | Weight values that pass and fail the unit range split into separate series | `weight_stats.py:30-32` | D: resolved; body weight is always kg (§7) |
 | 20 | Refresh `--all` commits batch by batch; readers can see a mix of states mid-run; METHOD bumps leave old rows behind | `stats_refresh.py:27-42` | P: cleanup command for retired METHOD rows |
 | 21 | Profile conflict scope is the whole table, not the entry kind | migration 022 | P: acceptable; document |
 | 22 | `activity_workouts.activity` CHECK allows `other`, which is never produced | migration 031, `activity.py:305` | P: remove or map |
@@ -317,8 +259,7 @@ Wellbeing data favours usability over clinical strictness. Rules:
 
 | Area | Legacy behaviour | Target default |
 |---|---|---|
-| Units | Unverified units excluded or need an operator rule (weight range rule; unconditional mmHg for BP) | Unverified units are assumed to be the metric's canonical metric unit: kg, mmHg, bpm, kcal, m. Marked `unit_basis='default'`. No imperial support. |
-| Plausibility | Hard-coded weight range decides the unit | Optional per-subject plausibility ranges in the profile, for example a weight range. Values outside the range are flagged `outlier` and shown, not dropped. Default: none. |
+| Units | Unverified units excluded or need an operator rule (weight range rule; unconditional mmHg for BP) | Body weight is always kg. Other unverified units are assumed to be the metric's canonical metric unit: mmHg, bpm, kcal, m. Marked `unit_basis='default'`. No imperial support. |
 | Missing or invalid offset | Row excluded from stats | The subject's home timezone from the profile is used. Marked `offset_assumed`. |
 | Offset parsing | Two parsers with different ranges | One parser accepting the ISO range ±14:00. Anything else is treated as missing, which falls back to the home timezone. |
 | Overlapping sleep sessions | All overlapping sessions discarded | Keep the session with the most asleep time and drop the duplicates it overlaps. Flag `overlap_resolved`. |
@@ -327,10 +268,9 @@ Wellbeing data favours usability over clinical strictness. Rules:
 | Activity interval crossing local midnight | The whole day is dropped | Split at midnight, proportionally to duration |
 | `partial` / completeness flags | Several rules can make a day permanently partial (e.g. `hourly_complete` can never be true) | Flags are informational. They are shown as a hint and never hide data. |
 | Refresh caps | A refresh that exceeds its cap raises and fails | Process in smaller batches. Never fail because of volume. |
-| Re-import | A second, different bundle is refused ("reconciliation required") | Re-import replaces overlapping data by source and time range (upsert). Provenance records which import supplied each row. |
+| Re-import (future importer) | A second, different bundle is refused ("reconciliation required") | Re-import replaces overlapping data by source and time range (upsert). Provenance records which import supplied each row. |
 | Validation | Exact count equality with the bundle, otherwise failure | Summary report with counts and warnings. Only structural errors fail. |
 | Method versions | Old method rows accumulate | A refresh replaces all rows for its range regardless of method |
 
-These rules supersede the stricter legacy rules described in §2–§3, and the weight unit
-rule in [data-model.md](data-model.md) §6. The profile range becomes an optional plausibility
-check, not a unit rule.
+These rules supersede the stricter legacy rules described in §3, and the weight unit
+rule in [data-model.md](data-model.md) §6. Optional plausibility ranges are in the backlog.
