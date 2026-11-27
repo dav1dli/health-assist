@@ -373,3 +373,28 @@ table).
 | `features/overview/`, `features/clinical/{labs,documents}/`, `features/wellbeing/{activity,sleep,body}/`, `features/profile/`, `features/admin/{intake,data,operations,access}/` | one folder per menu entry; existing chart components move under `wellbeing/` unchanged at first |
 | `components/` | shared viewers (PDF, image, Markdown), date picker, empty/error states |
 | `lib/` | `stats-time`, plot helpers (keep their node tests) |
+
+## 8. Implementation decisions (core backend slice)
+
+Decisions taken while implementing `src/backend/health_assist/` where this spec left the
+choice open. Code references are to that package.
+
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Listener marker | Each nginx listener sends its own proxy token: `HEALTH_PROXY_TOKEN_FILE` (main/Google) and `HEALTH_LOCAL_PROXY_TOKEN_FILE` (local admin). `X-Health-Auth-Method: local` is accepted only with the local token, `google` only with the main token. Tokens are ≥32 characters and must differ; without the local token file, local sign-in is disabled (`web/identity.py`). |
+| 2 | Identity errors | Missing, repeated, malformed headers and wrong tokens are 401 with codes `identity_missing`, `identity_duplicated`, `identity_malformed`, `proxy_token_invalid`. Identity is required on every `/api/*` path except `/api/healthz`; non-API (static) paths need none, since nginx gates them and the SPA is public code. |
+| 3 | `/api/me` shape | `{identity, auth_method, role\|null, subject, subjects?}`: `identity` is the email or local user name, `subject` the data subject key the caller sees, `subjects` (admins only) every subject for the switcher. Replaces the `display` field of §4.3. |
+| 4 | Subject parameter | Admin: `?subject=` absent → default subject; unknown key → 404 `subject_not_found` (no silent fallback to the default); malformed → 422. User/reader: their own key is accepted, any other → 403 `subject_forbidden`. |
+| 5 | No role | Unknown identity on a role route → 403 `no_access`; insufficient role → 403 `forbidden`. Google lookups while the database is unreachable → 503 `database_unavailable` (`/api/me` answers `role: null`); with the schema absent nobody but the local admin has a role. |
+| 6 | Limits | Per-identity sliding windows: 600 reads/min (GET/HEAD) and 30 writes/min (other methods), 429 `rate_limited` with `Retry-After: 60`; no concurrency semaphore. Writes: POST/PUT/PATCH need `application/json` (415), body ≤ 8 KiB (413). All configurable. |
+| 7 | Unsupported method | A known API path with an unsupported method reaches the static mount and gets a 404 `not_found` envelope (not 405). |
+| 8 | Dev identity | `HEALTH_DEV_IDENTITY` is refused at start unless `HEALTH_BIND_HOST` is loopback, and also per request when the connection's local address is a non-loopback IP (e.g. uvicorn started by hand on `0.0.0.0`). |
+| 9 | Origins | `HEALTH_ALLOWED_ORIGINS` empty means `http://` and `https://` of each allowed host. Host entries without a port match any port. |
+| 10 | Static caching | `assets/*` (hashed) `public, max-age=31536000, immutable`; other files `no-cache`; `index.html`, the SPA fallback and all API responses `no-store`. A missing `assets/*` file is 404, not `index.html`. |
+| 11 | Principal cache | Default 30 s, configurable 0–60 s. |
+| 12 | Status check | `/api/status` opens one direct (unpooled) connection as `health_web_read` per call, so a dead server is detected at once; not cached. The web app refuses to start without the schema files, which define the expected version. |
+| 13 | Errors | Statement errors with SQLSTATE `42P01`/`3F000` that a route does not handle itself → 409 `schema_not_initialized`; other database statement errors and unexpected exceptions → 500 `internal_error`. Unexpected exceptions are logged by type only (traceback at DEBUG). |
+| 14 | Secrets | Environment variables named `HEALTH_*_PASSWORD`, `_TOKEN` or `_SECRET` are refused. File modes of password/token files are not enforced (container secret mounts are often world-readable); `config show` flags open modes. |
+| 15 | CLI logins | `subjects`/`access` `list` use `health_web_read`; changes use `health_web_write` (the same grants as the web app); `db` and `bundle export`/`load` use `health_migrator`, and the bundle commands take unset connection options from `HEALTH_DB_*`. The audit actor is `local:<os user>`. |
+| 16 | Extra commands | `web serve` (uvicorn with the configured bind address, so the dev-identity check sees the real bind) and `docs config` (generates `docs/configuration.md`). |
+| 17 | Migration runner | Holds session advisory lock 72419301 (`ops.lock_ids` 'migrations'); refuses a database that has schema `health` but no `health.schema_migrations`; refuses applied versions that have no file. |

@@ -1,0 +1,116 @@
+"""``access`` group: Google accounts allowed to use the web app (``access.principals``).
+
+The local administrator (Basic Auth listener) is not stored; it is always admin.
+Principals are never deleted: ``revoke`` disables the row, and every change is audited
+in ``access.principal_events`` by the SQL functions.
+"""
+
+from __future__ import annotations
+
+from .. import db
+from .actor import local_actor
+from .registry import CliError, Command
+
+PRINCIPAL_COLUMNS = "id, auth_method, identity, role, subject_key, enabled"
+
+
+def print_principals(rows) -> None:
+    print(f"{'ID':>4} {'METHOD':<7} {'ROLE':<7} {'SUBJECT':<16} {'ENABLED':<7} IDENTITY")
+    for row in rows:
+        print(f"{row['id']:>4} {row['auth_method']:<7} {row['role']:<7} {row['subject_key'] or '(all)':<16} "
+              f"{'yes' if row['enabled'] else 'no':<7} {row['identity']}")
+
+
+def _list(args, settings) -> int:
+    query = f"SELECT {PRINCIPAL_COLUMNS} FROM access.principals"
+    if not args.all:
+        query += " WHERE enabled"
+    with db.connect(settings, "web_read", application="cli-access") as conn:
+        rows = conn.execute(query + " ORDER BY identity").fetchall()
+    print_principals(rows)
+    return 0
+
+
+def _find(conn, email: str):
+    return conn.execute(f"SELECT {PRINCIPAL_COLUMNS} FROM access.principals "
+                        "WHERE auth_method = 'google' AND identity = lower(btrim(%s))", (email,)).fetchone()
+
+
+def _grant(args, settings) -> int:
+    if (args.role == "admin") != (args.subject is None):
+        raise CliError("admin is granted without --subject (all subjects); user and reader need --subject")
+    with db.connect(settings, "web_write", application="cli-access") as conn:
+        existing = _find(conn, args.email)
+        if existing is None:
+            row = conn.execute(f"SELECT {PRINCIPAL_COLUMNS} FROM access.create_principal(%s, %s, %s, %s, %s)",
+                               ("google", args.email, args.role, args.subject, local_actor())).fetchone()
+        else:
+            row = conn.execute(f"SELECT {PRINCIPAL_COLUMNS} FROM access.update_principal(%s, %s, %s, true, %s)",
+                               (existing["id"], args.role, args.subject, local_actor())).fetchone()
+    print_principals([row])
+    print("changes apply to running web apps within HEALTH_PRINCIPAL_CACHE_SECONDS")
+    return 0
+
+
+def _revoke(args, settings) -> int:
+    with db.connect(settings, "web_write", application="cli-access") as conn:
+        existing = _find(conn, args.email)
+        if existing is None:
+            raise CliError("no principal with that identity")
+        if not existing["enabled"]:
+            print("already disabled")
+            return 0
+        row = conn.execute(f"SELECT {PRINCIPAL_COLUMNS} FROM access.update_principal(%s, %s, %s, false, %s)",
+                           (existing["id"], existing["role"], existing["subject_key"], local_actor())).fetchone()
+    print_principals([row])
+    return 0
+
+
+def _list_arguments(parser):
+    parser.add_argument("--all", action="store_true", help="include disabled principals")
+
+
+def _grant_arguments(parser):
+    parser.add_argument("email", help="verified Google account email (stored lower-case)")
+    parser.add_argument("--role", required=True, choices=("admin", "user", "reader"), help="role to grant")
+    parser.add_argument("--subject", metavar="KEY", help="subject the account may see (required for user/reader; "
+                                                         "not allowed for admin, which sees all subjects)")
+
+
+def _revoke_arguments(parser):
+    parser.add_argument("email", help="Google account email")
+
+
+_AUDIT = "Audited in access.principal_events with the actor local:<operating-system user>."
+
+COMMANDS = (
+    Command(
+        group="access", name="list",
+        summary="List Google accounts that may sign in, with role and subject.",
+        description="Prints enabled principals from access.principals (add --all for disabled ones). The local "
+                    "administrator is not listed: it is not stored and is always admin.",
+        login="health_web_read", changes_data=False,
+        examples=("health-assist access list", "health-assist access list --all"),
+        arguments=_list_arguments, run=_list,
+    ),
+    Command(
+        group="access", name="grant",
+        summary="Give a Google account a role (creates or re-enables its principal).",
+        description="Creates the principal through access.create_principal(), or, if the account already has "
+                    "one, replaces its role and subject and enables it through access.update_principal(). "
+                    "user and reader are bound to one subject; admin sees all subjects. " + _AUDIT,
+        login="health_web_write", changes_data=True,
+        examples=("health-assist access grant someone@example.com --role reader --subject default",
+                  "health-assist access grant admin@example.com --role admin"),
+        arguments=_grant_arguments, run=_grant,
+    ),
+    Command(
+        group="access", name="revoke",
+        summary="Disable a Google account's access (the row is kept for audit).",
+        description="Disables the principal through access.update_principal(); the account gets no role from "
+                    "then on (within the web app's principal cache time). " + _AUDIT,
+        login="health_web_write", changes_data=True,
+        examples=("health-assist access revoke someone@example.com",),
+        arguments=_revoke_arguments, run=_revoke,
+    ),
+)
