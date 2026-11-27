@@ -11,7 +11,7 @@ import { Link, setQuery, useLocation } from '../../../app/router.tsx';
 import { SampleChart } from '../../../components/Chart.tsx';
 import { Async, Badge, Empty, ErrorBanner, Loading, PageHeader } from '../../../components/States.tsx';
 import { metricLabel, num, plural } from '../../../lib/format.ts';
-import { sampleSegments } from '../../../lib/plot.ts';
+import { isoTime, sampleSegments } from '../../../lib/plot.ts';
 import { formatDay } from '../../../lib/time.ts';
 
 type MetricEntry = { metric: string; units: string[]; count: number; last: string | null; flags: Set<string>; assay: number };
@@ -100,7 +100,8 @@ function History({ data }: { data: LabHistory }) {
   const [unit, setUnit] = useState<string | null>(null);
   const chosen = unit !== null && units.includes(unit) ? unit : units[0] ?? null;
   const points = exact.filter(row => (row.unit ?? '') === chosen && row.collection_date)
-    .map(row => ({ time: Date.parse(`${row.collection_date}T12:00:00Z`), value: Number(row.value_num) })).sort((a, b) => a.time - b.time);
+    .map(row => ({ time: Date.parse(`${row.collection_date}T12:00:00Z`), value: Number(row.value_num) }))
+    .filter(point => Number.isFinite(point.time) && Number.isFinite(point.value)).sort((a, b) => a.time - b.time);
   if (!data.items.length && !data.assay_items.length) return <Empty title="No values in reviewed documents.">{data.include_unverified ? '' : 'Values with unverified units or quality are hidden; use the toggle above.'}</Empty>;
   return <>
     {points.length > 0 && <>
@@ -109,7 +110,7 @@ function History({ data }: { data: LabHistory }) {
       {points.length > 1 ? <SampleChart label={`Trend in ${chosen}`} unit={chosen ?? ''} segments={sampleSegments(points, Number.MAX_SAFE_INTEGER)}
         start={points[0].time - 86400000 * 15} end={points[points.length - 1].time + 86400000 * 15} height={200} color="#7a4fa0"
         tickLabel={time => new Intl.DateTimeFormat('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' }).format(time)}
-        readout={sample => `${formatDay(new Date(sample.time).toISOString().slice(0, 10))} · ${sample.value} ${chosen}`}/>
+        readout={sample => `${formatDay(isoTime(sample.time)?.slice(0, 10) ?? '')} · ${sample.value} ${chosen}`}/>
         : <p className="muted">One value in {chosen}; a trend needs at least two.</p>}
       <p className="hint">The trend shows exact measured values of one unit; “&lt;”/“&gt;” bounds, estimates and text results appear only in the table.</p>
     </>}

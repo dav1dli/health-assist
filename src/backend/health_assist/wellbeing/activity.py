@@ -14,11 +14,16 @@ as stored with the §7 defaults applied at read time:
 * Goals come from the profile (``profile.DEFAULT_ACTIVITY_GOALS`` when unset), apply to
   every date, and exist for move (kcal) and steps; exercise has none.
 * Workouts shorter than 2 minutes are hidden from lists (``hidden_workouts`` counts them).
+* Workout heart-rate samples are stored as ``[epoch_ms, bpm]`` pairs (the legacy importer's
+  format, carried by bundles). Reads convert them to ``{t, bpm}`` with ``t`` = seconds since
+  the workout's ``start_at`` (exact, decimals for sub-second offsets); entries that are not a
+  pair of numbers with ``0 < bpm <= 1000`` are skipped and counted in ``excluded``.
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+import math
+from datetime import date, datetime, timedelta, timezone
 
 from .. import profile
 from . import series
@@ -241,10 +246,40 @@ def workout_heart_rate(conn, subject: str, source: str, workout_key: str) -> dic
     maximum = row["maximum_pulse"]
     if isinstance(maximum, bool) or not isinstance(maximum, int) or not 0 < maximum <= 1000:
         row["maximum_pulse"] = None
-    samples = row["samples"] or []
+    samples, excluded = workout_samples(row["samples"] or [], row["start_at"])
     row["samples"] = samples[:WORKOUT_HR_SAMPLES_MAX]
     row["truncated"] = len(samples) > WORKOUT_HR_SAMPLES_MAX
+    row["excluded"] = excluded
     return series.exact(row)
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def _finite_number(value) -> bool:
+    return (isinstance(value, int) and not isinstance(value, bool)) or (isinstance(value, float) and math.isfinite(value))
+
+
+def workout_samples(stored, start_at: datetime) -> tuple[list[dict], int]:
+    """Stored ``[epoch_ms, bpm]`` pairs → ``[{t: seconds since start_at, bpm}]`` and the
+    number of malformed entries skipped (not pairs, not numbers, bpm outside 0–1000]."""
+    if not isinstance(stored, list):
+        return [], 0
+    delta = start_at - _EPOCH
+    start_ms = delta.days * 86400000 + delta.seconds * 1000 + delta.microseconds // 1000
+    samples, excluded = [], 0
+    for item in stored:
+        if (not isinstance(item, list) or len(item) != 2 or not all(_finite_number(value) for value in item)
+                or not 0 < item[1] <= 1000):
+            excluded += 1
+            continue
+        offset = item[0] - start_ms
+        if isinstance(offset, int):
+            t = offset // 1000 if offset % 1000 == 0 else offset / 1000
+        else:
+            t = round(offset / 1000, 3)
+        samples.append({"t": t, "bpm": item[1]})
+    return samples, excluded
 
 
 def overview(conn, subject: str, today: date) -> dict:

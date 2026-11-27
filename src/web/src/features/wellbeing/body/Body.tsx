@@ -6,10 +6,10 @@ import { useApi } from '../../../api/client.ts';
 import type { BodyView, BpDay, BpReading, BpView, SampleView, WeightView } from '../../../api/types.ts';
 import { useSession } from '../../../app/context.ts';
 import { Link, setQuery, useLocation } from '../../../app/router.tsx';
-import { SampleChart, SlotChart, type SlotSeries } from '../../../components/Chart.tsx';
+import { SampleChart, SlotChart, type BpPoint, type SlotSeries } from '../../../components/Chart.tsx';
 import { Async, Badge, Empty, ErrorBanner, Loading, PageHeader } from '../../../components/States.tsx';
 import { dateTime, num, offsetLabel, clockAt, plural, sourceLabel, timeIn } from '../../../lib/format.ts';
-import { bpScale, sampleSegments, toNumber } from '../../../lib/plot.ts';
+import { bpScale, isoTime, pointMaxStep, sampleSegments, toNumber } from '../../../lib/plot.ts';
 import { formatDay, slotLabel, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
 import { BucketSource, FlagChips, FlagHints, PeriodControls, SourcePicker, Stat, WellbeingNote, usePeriod, useView } from '../shared.tsx';
 import { MEASUREMENTS, MeasurementForm, type Measurement } from './MeasurementForm.tsx';
@@ -68,7 +68,7 @@ function WeightBody({ data, show }: { data: WeightView; show: Show }) {
   const latest = series.buckets[series.buckets.length - 1];
   const chart: SlotSeries[] = [
     { id: 'range', label: 'Min–max', kind: 'range', color: '#7aa4ce', values: list.map(slot => { const b = byKey.get(slot.key); return b ? [Number(b.minimum), Number(b.maximum)] : null; }) },
-    { id: 'weight', label: 'Weight (latest of the period)', kind: 'line', color: '#28594e', values: list.map(slot => toNumber(byKey.get(slot.key)?.value_num)) },
+    { id: 'weight', label: 'Weight (latest of the period)', kind: 'line', color: '#28594e', maxStep: pointMaxStep(res), values: list.map(slot => toNumber(byKey.get(slot.key)?.value_num)) },
   ];
   return <>
     {data.window === 'day' ? <WeightDayCard data={data}/> : latest && <dl className="stats-row">
@@ -88,9 +88,15 @@ function WeightBody({ data, show }: { data: WeightView; show: Show }) {
             {' '}<BucketSource bucket={bucket} sources={series.sources} selected={series.selected_source}/></>;
         }}
         onSelect={index => { const bucket = byKey.get(list[index].key); if (bucket) show(res === 'day' ? 'day' : res === 'week' ? 'week' : 'month', res === 'day' ? bucket.latest_day : list[index].start); }}/>
+      <PointHint/>
       <FlagHints buckets={series.buckets}/>
     </section>
   </>;
+}
+
+/** The §9 point-series reading aid under weight, composition, heart-rate and SpO₂ charts. */
+function PointHint() {
+  return <p className="hint">Every measured value has a marker; a dashed line crosses a period longer than a week without measurements. Empty periods are not zero.</p>;
 }
 
 function WeightDayCard({ data }: { data: WeightView }) {
@@ -144,11 +150,12 @@ function Composition() {
         </dl>
         {series.buckets.length ? <section className="card"><h2>{spec.label}</h2>
           <SlotChart label={spec.label} slots={labels} zero={false} yFormat={value => num(value, 1)}
-            series={[{ id: 'value', label: spec.label, kind: 'line', color: '#a46b3d', values: list.map(slot => toNumber(byKey.get(slot.key)?.value_num)) }]}
+            series={[{ id: 'value', label: spec.label, kind: 'line', color: '#a46b3d', maxStep: pointMaxStep(res), values: list.map(slot => toNumber(byKey.get(slot.key)?.value_num)) }]}
             readout={index => { const bucket = byKey.get(list[index].key); return bucket
               ? <><strong>{slotRange(list[index])}</strong> · {num(bucket.value_num, 2)} {spec.unit} on {formatDay(bucket.latest_day)} · {bucket.origins.join(', ')}</>
               : <><strong>{slotRange(list[index])}</strong> · no entry</>; }}
             onSelect={index => { const bucket = byKey.get(list[index].key); if (bucket) state.show(res === 'day' ? 'day' : res, res === 'day' ? bucket.latest_day : list[index].start); }}/>
+          <PointHint/>
         </section> : <Empty title={`No ${spec.label.toLowerCase()} entries in this period.`}/>}
         {data.day && <section className="card"><h2>Entries on {formatDay(data.anchor)}</h2>
           {data.day.entries.length ? <table className="data-table compact"><thead><tr><th>Value</th><th>Entered</th><th>By</th></tr></thead>
@@ -165,6 +172,10 @@ function Composition() {
 const BP_WINDOWS = ['week', 'month', 'year', '3y', '10y'] as const;
 const BAND_COLORS: Record<string, string> = { Low: 'rgb(122 164 206 / 14%)', Normal: 'rgb(63 143 93 / 10%)', Elevated: 'rgb(224 170 54 / 12%)',
   'Stage 1': 'rgb(224 140 54 / 13%)', 'Stage 2': 'rgb(194 85 63 / 13%)', Severe: 'rgb(164 61 53 / 20%)' };
+/** Bar colours per reading category (stronger versions of the band colours). */
+const CATEGORY_COLORS: Record<string, string> = { Low: '#4f7fae', Normal: '#3f8f5d', Elevated: '#b98a1f', 'Stage 1': '#d0742a',
+  'Stage 2': '#b8483a', Severe: '#8a2a24' };
+const NO_CATEGORY_COLOR = '#6f7c76';
 const CATEGORY_TONE: Record<string, 'good' | 'warn' | 'bad' | 'info'> = { Normal: 'good', Elevated: 'warn', 'Stage 1': 'warn', 'Stage 2': 'bad', Severe: 'bad' };
 
 function Category({ reading }: { reading: { category: string | null; low: boolean | null; unavailable: string | null } }) {
@@ -197,22 +208,32 @@ function BpBody({ data, day, onDay, show, source }: { data: BpView; day: string 
   const latest = series.buckets[series.buckets.length - 1];
   const selectedDay = day ?? latest.latest_day;
   const pick = (key: string) => { const bucket = byKey.get(key); return bucket; };
+  const bars: (BpPoint | null)[] = list.map(slot => {
+    const b = pick(slot.key);
+    const systolic = toNumber(b?.systolic), diastolic = toNumber(b?.diastolic);
+    if (!b || systolic === null || diastolic === null) return null;
+    return { systolic, diastolic, systolicMax: toNumber(b.systolic_max), diastolicMin: toNumber(b.diastolic_min), count: b.sample_count,
+      color: b.category ? CATEGORY_COLORS[b.category] ?? NO_CATEGORY_COLOR : NO_CATEGORY_COLOR };
+  });
+  const shownCategories = data.reference.bands.systolic.map(band => band.category).filter(category => series.buckets.some(b => b.category === category));
   return <>
     <section className="card">
       <h2>Blood pressure{res === 'day' ? '' : `, latest reading per ${res}`}</h2>
-      <SlotChart label="Blood pressure" slots={labels} domain={[scaleRange.min, scaleRange.max]} zero={false} bands={bands}
-        series={[
-          { id: 'sys-range', label: 'Systolic range', kind: 'range', color: '#a43d35', values: list.map(slot => { const b = pick(slot.key); return b ? [Number(b.systolic_min), Number(b.systolic_max)] : null; }) },
-          { id: 'dia-range', label: 'Diastolic range', kind: 'range', color: '#3d5c9b', values: list.map(slot => { const b = pick(slot.key); return b ? [Number(b.diastolic_min), Number(b.diastolic_max)] : null; }) },
-          { id: 'sys', label: 'Systolic', kind: 'dot', color: '#a43d35', values: list.map(slot => toNumber(pick(slot.key)?.systolic)) },
-          { id: 'dia', label: 'Diastolic', kind: 'dot', color: '#3d5c9b', values: list.map(slot => toNumber(pick(slot.key)?.diastolic)) },
-        ]}
+      <SlotChart label="Blood pressure" slots={labels} domain={[scaleRange.min, scaleRange.max]} zero={false} bands={bands} legend={false}
+        series={[{ id: 'bp', label: 'Blood pressure', kind: 'bp', color: NO_CATEGORY_COLOR, values: bars }]}
         readout={index => { const b = pick(list[index].key); return b
-          ? <><strong>{slotRange(list[index])}</strong> · latest {num(b.systolic)}/{num(b.diastolic)} mmHg on {formatDay(b.latest_day)} · {plural(b.sample_count, 'reading')} <Category reading={b}/></>
+          ? <><strong>{slotRange(list[index])}</strong> · {b.sample_count > 1 ? 'latest ' : ''}{num(b.systolic)}/{num(b.diastolic)} mmHg on {formatDay(b.latest_day)} · {plural(b.sample_count, 'reading')}
+            {b.sample_count > 1 && ` · range ${num(b.diastolic_min)}–${num(b.systolic_max)}`} <Category reading={b}/></>
           : <><strong>{slotRange(list[index])}</strong> · no reading</>; }}
         onSelect={index => { const b = pick(list[index].key); if (!b) return; if (res === 'day') onDay(b.latest_day); else show(res === 'week' ? 'week' : 'month', list[index].start); }}
         selected={res === 'day' ? list.findIndex(slot => slot.start === selectedDay) : null}/>
-      <p className="hint">Background bands: systolic categories ({data.reference.bands.systolic.map(band => band.category).join(', ')}). {data.reference.note}
+      <div className="chart-legend bp-legend">
+        <span><i className="legend-bp"/>Bar: {res === 'day' ? 'the latest reading of the day' : `the latest reading of the ${res}`}, top = systolic, bottom = diastolic</span>
+        <span><i className="legend-whisker"/>Thin line: lowest diastolic to highest systolic when there are several readings</span>
+        {shownCategories.map(category => <span key={category}><i style={{ background: CATEGORY_COLORS[category] ?? NO_CATEGORY_COLOR }}/>{category}</span>)}
+        {series.buckets.some(b => !b.category) && <span><i style={{ background: NO_CATEGORY_COLOR }}/>No category</span>}
+      </div>
+      <p className="hint">Bar colour: the reading's category. Background bands: systolic categories ({data.reference.bands.systolic.map(band => band.category).join(', ')}). {data.reference.note}
         {' '}Policy <code>{data.reference.policy}</code>.</p>
       <FlagHints buckets={series.buckets}/>
     </section>
@@ -271,7 +292,8 @@ function SampleDayCard({ data, name }: { data: SampleView; name: string }) {
   const day = data.day;
   if (!day?.summary) return <Empty title={`No ${name.toLowerCase()} samples on ${formatDay(data.anchor)}.`}/>;
   const unit = data.unit ?? '';
-  const points = day.samples.map(sample => ({ time: Date.parse(sample.measured_at), value: Number(sample.value_num) }));
+  const points = day.samples.map(sample => ({ time: Date.parse(sample.measured_at), value: Number(sample.value_num) }))
+    .filter(point => Number.isFinite(point.time) && Number.isFinite(point.value));
   const start = points.length ? Math.min(...points.map(point => point.time)) : 0;
   const end = points.length ? Math.max(...points.map(point => point.time)) : 1;
   return <>
@@ -284,8 +306,8 @@ function SampleDayCard({ data, name }: { data: SampleView; name: string }) {
     <section className="card"><h2>{name} on {formatDay(day.day)}</h2>
       <p className="chips"><FlagChips flags={day.summary.flags}/><span className="hint">{sourceLabel(day.summary)} · times in {session.timeZone ?? 'your browser time zone'}</span></p>
       {points.length > 1 ? <SampleChart label={name} unit={unit} segments={sampleSegments(points, 2 * 3600000)} start={start} end={end === start ? start + 60000 : end}
-        tickLabel={time => timeIn(new Date(time).toISOString(), session.timeZone)}
-        readout={sample => `${timeIn(new Date(sample.time).toISOString(), session.timeZone)} · ${sample.value} ${unit}`}/> : <p className="muted">Only one sample on this day.</p>}
+        tickLabel={time => { const iso = isoTime(time); return iso ? timeIn(iso, session.timeZone) : ''; }}
+        readout={sample => `${timeIn(isoTime(sample.time) ?? '', session.timeZone)} · ${sample.value} ${unit}`}/> : <p className="muted">Only one sample on this day.</p>}
       {day.truncated && <p className="hint">The day has more samples than are drawn.</p>}
     </section>
   </>;
@@ -299,9 +321,9 @@ function SampleSeries({ data, name, show }: { data: SampleView; name: string; sh
   const resting = series.resting ? new Map(series.resting.buckets.map(bucket => [bucket.bucket_start, bucket])) : null;
   const chart: SlotSeries[] = [
     { id: 'range', label: 'Min–max', kind: 'range', color: '#c2553f', values: list.map(slot => { const b = byKey.get(slot.key); return b ? [Number(b.minimum), Number(b.maximum)] : null; }) },
-    { id: 'mean', label: 'Sample mean', kind: 'line', color: '#8b3a2b', values: list.map(slot => toNumber(byKey.get(slot.key)?.sample_mean)) },
+    { id: 'mean', label: 'Sample mean', kind: 'line', color: '#8b3a2b', maxStep: pointMaxStep(res), values: list.map(slot => toNumber(byKey.get(slot.key)?.sample_mean)) },
   ];
-  if (resting) chart.push({ id: 'resting', label: 'Resting', kind: 'line', color: '#3d5c9b', values: list.map(slot => toNumber(resting.get(slot.key)?.mean)) });
+  if (resting) chart.push({ id: 'resting', label: 'Resting', kind: 'line', color: '#3d5c9b', maxStep: pointMaxStep(res), values: list.map(slot => toNumber(resting.get(slot.key)?.mean)) });
   return <section className="card"><h2>{name}</h2>
     <SlotChart label={name} slots={labels} series={chart} zero={false} yFormat={value => num(value, 0)}
       readout={index => { const b = byKey.get(list[index].key); const r = resting?.get(list[index].key);
@@ -309,6 +331,7 @@ function SampleSeries({ data, name, show }: { data: SampleView; name: string; sh
           {r && ` · resting ${num(r.mean, 1)}`} <BucketSource bucket={b} sources={series.sources} selected={series.selected_source}/></>
           : <><strong>{slotRange(list[index])}</strong> · no samples</>; }}
       onSelect={index => show(res === 'day' ? 'day' : res === 'week' ? 'week' : 'month', list[index].start)}/>
+    <PointHint/>
     <FlagHints buckets={series.buckets}/>
   </section>;
 }

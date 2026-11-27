@@ -6,6 +6,7 @@ import {
   Activity, BarChart3, ClipboardList, Database, FileText, FlaskConical, HeartPulse, LayoutDashboard, Menu, Moon,
   ServerCog, ShieldCheck, UserRound, X,
 } from 'lucide-react';
+import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 import { Empty, Loading, Notice } from '../components/States.tsx';
 import { useSession } from './context.ts';
 import { MENU_GROUP_LABELS, hasRole, matchRoute, parentPath, visibleMenu, type Icon, type MenuItem, type Page } from './menu.ts';
@@ -155,7 +156,7 @@ export function Shell() {
       </header>
       <main id="main" ref={main} className="content" tabIndex={-1}>
         <SchemaNotice/>
-        {content}
+        <ErrorBoundary resetKey={location.href}>{content}</ErrorBoundary>
       </main>
     </div>
   </div>;

@@ -1,14 +1,25 @@
-// SVG charts. `SlotChart` draws bucketed series (bars, lines, min–max ranges, dots) over
-// calendar slots; `SampleChart` draws time-stamped samples. Both are keyboard accessible:
-// the chart is one focusable element, arrow keys move between slots/samples, Enter selects,
-// and the active value is read out in a live region above the plot.
+// SVG charts. `SlotChart` draws bucketed series (bars, point lines, min–max ranges, dots,
+// blood-pressure bars) over calendar slots; `SampleChart` draws time-stamped samples. Both are
+// keyboard accessible: the chart is one focusable element, arrow keys move between
+// slots/samples, Enter selects, and the active value is read out in a live region above the
+// plot. Each chart sits in its own error boundary, so one failing chart shows an inline error
+// instead of blanking the app. Drawing rules: docs/spec/web-app.md §9.
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { niceTicks, scale } from '../lib/plot.ts';
+import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { bpBar, niceTicks, pointLinks, safeTimeLabel, scale } from '../lib/plot.ts';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
+
+/** One blood-pressure slot: the representative reading (bar from diastolic to systolic) and
+ * the bucket's full range (whisker) with the reading's category colour. */
+export type BpPoint = { systolic: number; diastolic: number; systolicMax: number | null; diastolicMin: number | null; count: number; color: string };
 
 export type SlotSeries =
-  | { id: string; label: string; kind: 'bar' | 'line' | 'dot'; color: string; values: (number | null)[]; muted?: boolean[] }
-  | { id: string; label: string; kind: 'range'; color: string; values: ([number, number] | null)[] };
+  | { id: string; label: string; kind: 'bar' | 'dot'; color: string; values: (number | null)[]; muted?: boolean[] }
+  /** A point series: every value has a marker; values up to `maxStep` slots apart are joined
+   * by a solid line, further apart by a dashed one (default 1: any empty slot dashes). */
+  | { id: string; label: string; kind: 'line'; color: string; values: (number | null)[]; maxStep?: number }
+  | { id: string; label: string; kind: 'range'; color: string; values: ([number, number] | null)[] }
+  | { id: string; label: string; kind: 'bp'; color: string; values: (BpPoint | null)[] };
 
 export type HorizontalBand = { from: number; to: number; color: string; label: string };
 
@@ -34,9 +45,14 @@ function domainOf(series: SlotSeries[], extra: number[], zero: boolean): [number
   for (const item of series) {
     for (const value of item.values) {
       if (value === null) continue;
-      if (Array.isArray(value)) values.push(value[0], value[1]); else values.push(value);
+      if (Array.isArray(value)) values.push(value[0], value[1]);
+      else if (typeof value === 'object') values.push(value.systolic, value.diastolic, ...(value.systolicMax !== null ? [value.systolicMax] : []), ...(value.diastolicMin !== null ? [value.diastolicMin] : []));
+      else values.push(value);
     }
   }
+  const finite = values.filter(Number.isFinite);
+  values.length = 0;
+  values.push(...finite);
   if (!values.length) return [0, 1];
   let min = Math.min(...values), max = Math.max(...values);
   if (zero) min = Math.min(0, min);
@@ -45,7 +61,13 @@ function domainOf(series: SlotSeries[], extra: number[], zero: boolean): [number
   return [min, max];
 }
 
-export function SlotChart({ slots, series, label, readout, onSelect, selected, height = 220, zero = true, bands = [],
+type SlotChartProps = ComponentProps<typeof SlotChartView>;
+
+export function SlotChart(props: SlotChartProps) {
+  return <ErrorBoundary label={props.label} resetKey={props.series}><SlotChartView {...props}/></ErrorBoundary>;
+}
+
+function SlotChartView({ slots, series, label, readout, onSelect, selected, height = 220, zero = true, bands = [],
                             goal, yFormat = value => String(value), domain, legend = true }: {
   slots: { key: string; label: string }[];
   series: SlotSeries[];
@@ -124,18 +146,35 @@ export function SlotChart({ slots, series, label, readout, onSelect, selected, h
             return <g key={item.id}>{item.values.map((value, index) => value === null ? null
               : <g key={index}><line x1={x(index)} x2={x(index)} y1={clampY(value[0])} y2={clampY(value[1])} stroke={item.color} strokeWidth={Math.max(2, Math.min(8, band * 0.35))} strokeLinecap="round" opacity={0.45}/></g>)}</g>;
           }
-          const points = item.values.map((value, index) => value === null ? null : [x(index), clampY(value)] as const);
-          const paths: string[] = [];
-          let current = '';
-          for (const point of points) {
-            if (!point) { if (current) paths.push(current); current = ''; continue; }
-            current += `${current ? 'L' : 'M'}${point[0].toFixed(1)},${point[1].toFixed(1)}`;
+          if (item.kind === 'bp') {
+            return <g key={item.id} className="bp-bars">{item.values.map((value, index) => {
+              const bar = value && bpBar(value, clampY, band);
+              if (!value || !bar) return null;
+              const cx = x(index), focus = index === shown;
+              return <g key={index} className={focus ? 'bp-bar active' : 'bp-bar'}>
+                {bar.whisker && <g stroke={value.color} strokeWidth={1.2} opacity={0.75}>
+                  <line x1={cx} x2={cx} y1={bar.whisker.top} y2={bar.whisker.bottom}/>
+                  <line x1={cx - bar.barWidth / 2} x2={cx + bar.barWidth / 2} y1={bar.whisker.top} y2={bar.whisker.top}/>
+                  <line x1={cx - bar.barWidth / 2} x2={cx + bar.barWidth / 2} y1={bar.whisker.bottom} y2={bar.whisker.bottom}/>
+                </g>}
+                <rect x={cx - bar.barWidth / 2} y={bar.top} width={bar.barWidth} height={Math.max(1, bar.bottom - bar.top)} rx={bar.barWidth / 2}
+                  fill={value.color} opacity={0.85} stroke={focus ? '#17302a' : 'none'} strokeWidth={focus ? 1.5 : 0}/>
+                <circle cx={cx} cy={bar.top} r={focus ? bar.markerRadius + 1 : bar.markerRadius} fill={value.color} stroke="white" strokeWidth={1.2}/>
+                <circle cx={cx} cy={bar.bottom} r={focus ? bar.markerRadius + 1 : bar.markerRadius} fill="white" stroke={value.color} strokeWidth={1.8}/>
+              </g>;
+            })}</g>;
           }
-          if (current) paths.push(current);
+          const point = (index: number) => `${x(index).toFixed(1)},${clampY(item.values[index]!).toFixed(1)}`;
+          const links = item.kind === 'line' ? pointLinks(item.values, item.maxStep ?? 1) : null;
+          const markers = links ? links.markers : item.values.flatMap((value, index) => value === null || !Number.isFinite(value) ? [] : [index]);
+          const radius = item.kind === 'dot' ? 3.5 : count > 120 ? 1.8 : count > 62 ? 2.2 : 3;
           return <g key={item.id}>
-            {item.kind === 'line' && paths.map((path, index) => <path key={index} d={path} fill="none" stroke={item.color} strokeWidth={2} strokeLinejoin="round"/>)}
-            {points.map((point, index) => point && (item.kind === 'dot' || count <= 62 || index === shown)
-              ? <circle key={index} cx={point[0]} cy={point[1]} r={index === shown ? 4.5 : item.kind === 'dot' ? 3.5 : 2.5} fill={item.color}/> : null)}
+            {links?.solid.map(run => <path key={`s${run[0]}`} d={run.map((index, i) => `${i ? 'L' : 'M'}${point(index)}`).join('')}
+              fill="none" stroke={item.color} strokeWidth={2} strokeLinejoin="round"/>)}
+            {links?.dashed.map(([from, to]) => <path key={`d${from}`} d={`M${point(from)}L${point(to)}`} className="gap-link"
+              fill="none" stroke={item.color} strokeWidth={1.5} strokeDasharray="4 4" opacity={0.7}/>)}
+            {markers.map(index => <circle key={index} cx={x(index)} cy={clampY(item.values[index]!)} r={index === shown ? 4.5 : radius}
+              fill={item.color} stroke="white" strokeWidth={item.kind === 'line' ? 1 : 0}/>)}
           </g>;
         })}
         {slots.map((slot, index) => index % labelEvery === 0
@@ -146,20 +185,34 @@ export function SlotChart({ slots, series, label, readout, onSelect, selected, h
           onClick={() => onSelect?.(index)}/>)}
       </svg>
     </div>
-    {legend && series.length > 1 && <figcaption className="chart-legend">{series.map(item => <span key={item.id}><i style={{ background: item.color }}/>{item.label}</span>)}
+    {legend && series.length > 1 && <figcaption className="chart-legend">{series.filter(item => item.kind !== 'bp').map(item => <span key={item.id}><i style={{ background: item.color }}/>{item.label}</span>)}
       {goal && <span><i className="legend-goal"/>{goal.label}</span>}</figcaption>}
   </figure>;
 }
 
 export type Sample = { time: number; value: number };
 
-/** Samples over a time span; lines break at gaps longer than `maxGap` ms. */
-export function SampleChart({ segments, start, end, label, tickLabel, readout, height = 220, color = 'var(--pine-light)', unit }: {
+type SampleChartProps = {
   segments: Sample[][]; start: number; end: number; label: string; tickLabel: (time: number) => string;
   readout?: (sample: Sample) => ReactNode; height?: number; color?: string; unit: string;
-}) {
+};
+
+/** Samples over a time span; lines break at gaps longer than `maxGap` ms. Samples with an
+ * invalid time or value are not drawn, and tick labels are never asked for an invalid time. */
+export function SampleChart(props: SampleChartProps) {
+  return <ErrorBoundary label={props.label} resetKey={props.segments}><SampleChartView {...props}/></ErrorBoundary>;
+}
+
+function SampleChartView({ segments: rawSegments, start: rawStart, end: rawEnd, label, tickLabel: rawTickLabel, readout, height = 220, color = 'var(--pine-light)', unit }: SampleChartProps) {
   const [box, width] = useWidth<HTMLDivElement>();
+  const segments = rawSegments.map(segment => segment.filter(item => Number.isFinite(item.time) && Number.isFinite(item.value)))
+    .filter(segment => segment.length);
   const all = segments.flat();
+  const tickLabel = (time: number) => safeTimeLabel(time, rawTickLabel);
+  const times = all.map(item => item.time);
+  const start = Number.isFinite(rawStart) ? rawStart : times.length ? Math.min(...times) : 0;
+  let end = Number.isFinite(rawEnd) ? rawEnd : times.length ? Math.max(...times) : start + 1;
+  if (end <= start) end = start + 60000;
   const [activeIndex, setActive] = useState<number | null>(null);
   const values = all.map(item => item.value);
   const [y0, y1] = values.length ? domainOf([{ id: 'v', label: '', kind: 'line', color, values }], [], false) : [0, 1];

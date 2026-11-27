@@ -4,6 +4,7 @@
 import { AlertTriangle, Info, Loader2, RefreshCw } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ApiError, errorText } from '../api/client.ts';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
 
 export function Loading({ label = 'Loading…' }: { label?: string }) {
   return <div className="state state-loading" role="status" aria-live="polite"><Loader2 className="spin" size={18} aria-hidden/>{label}</div>;
@@ -48,7 +49,12 @@ export function Async<T>({ state, empty, emptyTitle, children, loadingLabel }: {
   if (state.error) return <ErrorBanner error={state.error} onRetry={state.reload}/>;
   if (state.data === null) return state.loading ? <Loading label={loadingLabel}/> : null;
   if (empty?.(state.data)) return <Empty title={emptyTitle ?? 'Nothing to show yet.'}/>;
-  return <>{children(state.data)}</>;
+  return <ErrorBoundary resetKey={state.data}><AsyncContent render={children} data={state.data}/></ErrorBoundary>;
+}
+
+/** Renders the content inside the boundary, so a render error stays in this card. */
+function AsyncContent<T>({ render, data }: { render: (data: T) => ReactNode; data: T }) {
+  return <>{render(data)}</>;
 }
 
 export function Badge({ children, tone = 'neutral', title }: { children: ReactNode; tone?: 'neutral' | 'good' | 'warn' | 'bad' | 'info' | 'clinical' | 'wellbeing'; title?: string }) {

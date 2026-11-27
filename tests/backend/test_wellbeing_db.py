@@ -69,6 +69,14 @@ def ts(text: str) -> datetime:
     return datetime.fromisoformat(text).replace(tzinfo=timezone.utc)
 
 
+# Stored workout heart-rate samples as the legacy importer writes them: [epoch ms, bpm] pairs
+# (workout starts 2024-01-10 09:00 UTC), plus malformed entries the read must skip and count.
+WORKOUT_START_MS = 1704877200000
+WORKOUT_HR_STORED = ([[WORKOUT_START_MS + i * 30000, 100 + i] for i in range(10)]
+                     + [[WORKOUT_START_MS + 301500, 111], ["x", 100], [WORKOUT_START_MS, 0], [WORKOUT_START_MS, True],
+                        [WORKOUT_START_MS], {"t": 0, "bpm": 100}])
+
+
 class Seed:
     def __init__(self, env):
         self.env = env
@@ -190,7 +198,7 @@ def seed(env) -> dict:
                  "VALUES (%s, %s, %s, %s)", (d, ACT_WATCH, key, record))
     sql(env, "INSERT INTO wellbeing.workout_heart_rate (subject_key, source_key, workout_key, method_version, record_id, "
              "source_lines, samples, excluded_count) VALUES (%s, %s, %s, 'workout-hr-v1', %s, '[]', %s, 0)",
-        (d, ACT_WATCH, WORKOUT, record, json.dumps([{"t": i, "bpm": 100 + i} for i in range(10)])))
+        (d, ACT_WATCH, WORKOUT, record, json.dumps(WORKOUT_HR_STORED)))
 
     # Profile: heights (effective dating) and birth date.
     for kind, birth, height, effective, expected in (("height", None, 170, "2020-01-01", 0),
@@ -384,7 +392,11 @@ def test_workout_routes_scoped(client):
     error(client.get(f"/api/wellbeing/activity/workout?source={ACT_WATCH}&workout={SHORT_WORKOUT}", headers=LOCAL),
           404, "workout_not_found")  # hidden (< 2 minutes)
     track = ok(client.get(f"/api/wellbeing/activity/workout-heart-rate?{query}", headers=ADMIN))
-    assert track["maximum_pulse"] == 150 and len(track["samples"]) == 10 and not track["truncated"]
+    assert track["maximum_pulse"] == 150 and not track["truncated"]
+    # Stored [epoch ms, bpm] pairs become {t: seconds since start_at, bpm}; malformed entries are counted.
+    assert track["samples"][:3] == [{"t": 0, "bpm": 100}, {"t": 30, "bpm": 101}, {"t": 60, "bpm": 102}]
+    assert len(track["samples"]) == 11 and track["samples"][-1] == {"t": 301.5, "bpm": 111}
+    assert track["excluded"] == 5
     error(client.get(f"/api/wellbeing/sleep/evidence?day=2024-01-10&source={SLEEP_WATCH}&ordinal=999", headers=LOCAL),
           404, "interval_not_found")
 

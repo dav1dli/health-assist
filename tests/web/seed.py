@@ -41,6 +41,7 @@ from conftest import cli, create_test_database, make_base_env, make_secrets_dir,
 from health_assist.wellbeing.common import source_key  # noqa: E402
 
 HUAWEI = "huawei_health_export"
+WEIGHT_GAPS = {4, 5, 21, 23, 24, 25, *range(9, 21)}  # days before today without a weighing
 RANDOM = random.Random(20240110)
 
 
@@ -152,6 +153,16 @@ def at(day: date, hours: float) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(hours=hours - 1)
 
 
+def workout_track(start: datetime) -> list:
+    """Stored workout heart-rate samples as the legacy importer writes them: ``[epoch ms, bpm]``
+    pairs (here every ~30 s over 30 minutes, with one malformed entry the read skips)."""
+    start_ms = int(start.timestamp()) * 1000
+    pairs: list = [[start_ms + i * 30000 + RANDOM.randint(0, 900), 120 + int(30 * math.sin(i / 8))]
+                   for i in range(60)]
+    pairs.insert(20, [start_ms + 600000, "n/a"])
+    return pairs
+
+
 def seed_recent(env, days: int = 120) -> None:
     today = date.today()
     first = today - timedelta(days=days)
@@ -160,7 +171,7 @@ def seed_recent(env, days: int = 120) -> None:
         bulk = Bulk(conn)
         for offset in range(days):
             day = first + timedelta(days=offset)
-            if RANDOM.random() < 0.06:
+            if RANDOM.random() < 0.06 and days - offset > 3:
                 continue  # a few nights without a recording
             # Sleep: night ending on ``day``, bedtime around 23:00 the previous evening.
             bed = -1.0 + RANDOM.uniform(-0.6, 0.8)
@@ -184,8 +195,11 @@ def seed_recent(env, days: int = 120) -> None:
                          end=at(day, 14.5))
                 bulk.obs("sleep.stage", text="PROFESSIONAL_SLEEP_NOON", unit="interval", start=at(day, 14),
                          end=at(day, 14.5))
-            # Weight most mornings, slowly trending down.
-            if RANDOM.random() < 0.8:
+            # Weight on about half the mornings, slowly trending down, with gaps in the last month:
+            # 12 days without a weighing (dashed connection), a 2-day gap (solid across the empty
+            # days) and an isolated weighing between two gaps. The last three days are always weighed.
+            back = days - offset  # 1 = yesterday
+            if back <= 3 or back == 22 or (back not in WEIGHT_GAPS and RANDOM.random() < 0.55):
                 kg = 78.0 - offset * 0.02 + RANDOM.uniform(-0.4, 0.4)
                 bulk.obs("body_weight", value=f"{kg:.1f}", unit="kg", start=at(day, 7.2), device="scale")
             # Blood pressure every third day (same record pairs systolic/diastolic and pulse).
@@ -241,8 +255,7 @@ def seed_recent(env, days: int = 120) -> None:
         conn.execute(
             "INSERT INTO wellbeing.workout_heart_rate (subject_key, source_key, workout_key, method_version, record_id, "
             "source_lines, samples, excluded_count) VALUES ('default', %s, %s, 'workout-hr-v1', %s, '[]', %s, 0)",
-            (watch, workout, record, json.dumps([{"t": i * 30, "bpm": 120 + int(30 * math.sin(i / 8))}
-                                                 for i in range(60)])))
+            (watch, workout, record, json.dumps(workout_track(at(yesterday, 18)))))
         # Manual body composition entries (through the database function, as the web app does).
         for metric, value in (("body_composition.fat_percentage", "21.4"), ("body_composition.muscle_mass", "33.2")):
             status = conn.execute("SELECT status FROM wellbeing.add_body_measurement('default', %s, %s, %s, "

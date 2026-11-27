@@ -396,6 +396,17 @@ def test_hourly_complete_rule():
     assert not activity.hourly_status(hours, True)["hourly_complete"]
 
 
+def test_workout_samples_from_epoch_ms_pairs():
+    start = at("2024-01-10T09:00:00")
+    ms = 1704877200000
+    samples, excluded = activity.workout_samples(
+        [[ms, 120], [ms + 1500, 121.5], [ms + 60000.0, 130], [ms - 2000, 99], [ms, 1001], [ms, None], [True, 80],
+         [ms, float("nan")], "t=0;hr=1", [ms, 100, 1]], start)
+    assert samples == [{"t": 0, "bpm": 120}, {"t": 1.5, "bpm": 121.5}, {"t": 60.0, "bpm": 130}, {"t": -2, "bpm": 99}]
+    assert excluded == 6
+    assert activity.workout_samples([], start) == ([], 0)
+
+
 def test_refresh_request_validation():
     assert metrics_for("all") == common.REFRESH_METRICS and metrics_for("spo2") == ("spo2",)
     with pytest.raises(RefreshError):

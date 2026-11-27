@@ -7,9 +7,10 @@ import { useApi } from '../../../api/client.ts';
 import type { ActivityView, Workout } from '../../../api/types.ts';
 import { setQuery, useLocation } from '../../../app/router.tsx';
 import { SampleChart, SlotChart } from '../../../components/Chart.tsx';
+import { ErrorBoundary } from '../../../components/ErrorBoundary.tsx';
 import { Async, Empty, ErrorBanner, Loading, PageHeader } from '../../../components/States.tsx';
 import { clockAt, duration, num, offsetLabel, plural } from '../../../lib/format.ts';
-import { sampleSegments, toNumber } from '../../../lib/plot.ts';
+import { isoTime, sampleSegments, toNumber } from '../../../lib/plot.ts';
 import { formatDay, slotLabel, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
 import { BucketSource, FlagChips, FlagHints, PeriodControls, SourcePicker, Stat, WellbeingNote, usePeriod, useView } from '../shared.tsx';
 
@@ -120,9 +121,26 @@ function DayView({ data, metric }: { data: ActivityView; metric: Metric }) {
   </>;
 }
 
+/** Samples are `{t: seconds since start_at, bpm}` (the backend converts the stored pairs);
+ * anything without a finite time or value is left out of the chart. */
+function WorkoutTrack({ track, offset }: { track: { start_at: string; end_at: string; samples: { t: number; bpm: number }[]; truncated: boolean; excluded?: number }; offset: number }) {
+  const start = Date.parse(track.start_at);
+  const points = Number.isFinite(start) ? track.samples.map(sample => ({ time: start + Number(sample.t) * 1000, value: Number(sample.bpm) }))
+    .filter(point => Number.isFinite(point.time) && Number.isFinite(point.value)).sort((a, b) => a.time - b.time) : [];
+  if (!points.length) return <p className="muted">No heart-rate samples for this workout.</p>;
+  const first = Math.min(start, points[0].time);
+  const end = Math.max(Date.parse(track.end_at) || first, points[points.length - 1].time);
+  return <>
+    <SampleChart label="Workout heart rate" unit="bpm" segments={sampleSegments(points, 5 * 60000)} start={first} end={end} height={160}
+      tickLabel={time => { const iso = isoTime(time); return iso ? clockAt(iso, offset) : ''; }} color="#c2553f"/>
+    {(track.truncated || !!track.excluded) && <p className="hint">{track.truncated ? 'The track has more samples than are drawn. ' : ''}
+      {track.excluded ? `${plural(track.excluded, 'stored sample')} could not be read and ${track.excluded === 1 ? 'is' : 'are'} not shown.` : ''}</p>}
+  </>;
+}
+
 function WorkoutItem({ workout, source }: { workout: Workout; source: string | null }) {
   const [open, setOpen] = useState(false);
-  const track = useApi<{ start_at: string; end_at: string; utc_offset_minutes: number; maximum_pulse: number | null; average_pulse: string | null; samples: { t: number; bpm: number }[]; truncated: boolean }>(
+  const track = useApi<{ start_at: string; end_at: string; utc_offset_minutes: number; maximum_pulse: number | null; average_pulse: string | null; samples: { t: number; bpm: number }[]; truncated: boolean; excluded?: number }>(
     open && source ? '/api/wellbeing/activity/workout-heart-rate' : null, { source, workout: workout.workout_key });
   const offset = workout.utc_offset_minutes;
   return <li className="workout">
@@ -136,14 +154,7 @@ function WorkoutItem({ workout, source }: { workout: Workout; source: string | n
       <FlagChips flags={workout.flags}/>
       <button type="button" className="button small" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide heart rate' : 'Heart rate'}</button>
     </div>
-    {open && (track.error ? <ErrorBanner error={track.error} title="No heart-rate track." onRetry={track.reload}/>
-      : !track.data ? <Loading label="Loading heart rate…"/>
-      : track.data.samples.length ? (() => {
-          const start = Date.parse(track.data.start_at);
-          const points = track.data.samples.map(sample => ({ time: start + sample.t * 1000, value: sample.bpm }));
-          return <SampleChart label="Workout heart rate" unit="bpm" segments={sampleSegments(points, 5 * 60000)} start={start}
-            end={Math.max(Date.parse(track.data.end_at), points[points.length - 1].time)} height={160}
-            tickLabel={time => clockAt(new Date(time).toISOString(), offset)} color="#c2553f"/>;
-        })() : <p className="muted">No heart-rate samples for this workout.</p>)}
+    {open && <ErrorBoundary label="Workout heart rate" resetKey={track.data}>{track.error ? <ErrorBanner error={track.error} title="No heart-rate track." onRetry={track.reload}/>
+      : !track.data ? <Loading label="Loading heart rate…"/> : <WorkoutTrack track={track.data} offset={offset}/>}</ErrorBoundary>}
   </li>;
 }

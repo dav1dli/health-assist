@@ -180,6 +180,26 @@ async function interactions(browser) {
   await settle(user.page);
   if (SHOTS) await user.page.screenshot({ path: 'screenshots/user--measurement-saved.png', fullPage: true });
   console.log('  ✓ user measurement saved');
+  // Workout heart rate: the seed stores the track as [epoch ms, bpm] pairs (as the legacy
+  // importer did); opening it must draw a chart, raise no page error and not blank the app.
+  await visit(user, 'user', 'activity-workout', `/wellbeing/activity?metric=steps&window=day&anchor=${YESTERDAY}`);
+  const heartRate = user.page.getByRole('button', { name: 'Heart rate', exact: true }).first();
+  if (!(await heartRate.count())) fail('user workout heart rate', 'no workout "Heart rate" button');
+  else {
+    await heartRate.click();
+    await user.page.locator('figure[aria-label="Workout heart rate"] svg path').first().waitFor({ timeout: 10000 })
+      .catch(() => fail('user workout heart rate', 'no heart-rate line drawn'));
+    await settle(user.page);
+    const errors = user.log.console.filter(entry => !/Download the React DevTools/.test(entry));
+    if (errors.length) fail('user workout heart rate', `console ${errors.join('; ')}`);
+    if (user.log.api.length) fail('user workout heart rate', `API ${user.log.api.join('; ')}`);
+    if (await user.page.locator('.banner-error').count()) fail('user workout heart rate', 'error banner');
+    if (!(await user.page.locator('#sidebar [data-menu]').count()) || !(await user.page.getByRole('heading', { name: 'Activity', level: 1 }).count())) {
+      fail('user workout heart rate', 'the app went blank');
+    }
+    if (SHOTS) await user.page.screenshot({ path: 'screenshots/user--activity-workout-heart-rate.png', fullPage: true });
+    console.log('  ✓ user workout heart rate');
+  }
   await visit(user, 'user', 'profile-edit', '/profile');
   await user.page.evaluate(async () => {
     const goals = await fetch('/api/profile/activity-goals').then(response => response.json());

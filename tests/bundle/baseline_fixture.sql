@@ -71,7 +71,7 @@ INSERT INTO wellbeing.activity_workout_evidence (subject_key, source_key, workou
     ('default', repeat('1', 64), repeat('3', 64), 10);
 
 INSERT INTO wellbeing.workout_heart_rate (subject_key, source_key, workout_key, method_version, record_id, source_lines, samples, excluded_count) VALUES
-    ('default', repeat('1', 64), repeat('3', 64), 'workout-hr-v1', 10, '["t=0;hr=100"]', '[{"t": 0, "bpm": 100}]', 0);
+    ('default', repeat('1', 64), repeat('3', 64), 'workout-hr-v1', 10, '["t=0;hr=100"]', '[[1709350200000, 100]]', 0);
 
 INSERT INTO wellbeing.activity_imports (subject_key, bundle_sha256, method_version, counts) VALUES
     ('default', repeat('5', 64), 'activity-v2', '{"days": 1}');
