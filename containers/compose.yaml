@@ -77,7 +77,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     shm_size: 128m
     pids_limit: 256
-    mem_limit: 1g
+    mem_limit: ${HEALTH_POSTGRES_MEM_LIMIT:-4g}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U postgres -d health"]
       interval: 5s

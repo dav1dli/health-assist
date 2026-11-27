@@ -10,6 +10,7 @@ back and files written by this run are removed.
 """
 
 import contextlib
+import hashlib
 import os
 
 from psycopg import sql
@@ -193,11 +194,58 @@ class _Written:
                 os.rmdir(path)
 
 
-def _write_member(reader, written, root, relative, entry):
+def _output_path(root, relative):
     root = os.path.realpath(root)
     path = os.path.join(root, *relative.split("/"))
-    if os.path.commonpath([root, os.path.realpath(os.path.dirname(path))]) != root:
+    parent = os.path.dirname(path)
+    while not os.path.exists(parent):  # check the nearest existing ancestor for escapes
+        parent = os.path.dirname(parent)
+    existing = os.path.realpath(parent)
+    # Safe when the nearest existing directory is inside root, or is an ancestor of root
+    # (root does not exist yet, so nothing below it can redirect the write).
+    if os.path.commonpath([root, existing]) not in (root, existing):
         raise BundleError(f"{relative} would be written outside {root}")
+    return path
+
+
+def _same_file(path, entry):
+    """True when path is a regular file whose size and sha256 equal the manifest entry."""
+    if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) != entry["bytes"]:
+        return False
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest() == entry["sha256"]
+
+
+def _plan_outputs(manifest, files_out, secrets_out):
+    """Check every output path BEFORE any database work.
+
+    A file that already exists with identical content is kept and skipped (re-running a
+    load or bootstrap is harmless). Any other existing file stops the load immediately,
+    so a long database load never fails at the very end. Returns the paths to skip.
+    """
+    if manifest["files"] and not files_out:
+        raise BundleError("the bundle has files; --files-out is required")
+    if manifest["secrets"] and not secrets_out:
+        raise BundleError("the bundle has secrets; --secrets-out is required")
+    skip = set()
+    for root, entries, name_of in ((files_out, manifest["files"], lambda e: check_relative_path(e["path"])),
+                                   (secrets_out, manifest["secrets"], lambda e: check_secret_name(e["name"]))):
+        for entry in entries:
+            path = _output_path(root, name_of(entry))
+            if os.path.lexists(path):
+                if not _same_file(path, entry):
+                    raise BundleError(f"{path} already exists with different content; refusing to overwrite")
+                skip.add(path)
+    return skip
+
+
+def _write_member(reader, written, root, relative, entry, skip=frozenset()):
+    path = _output_path(root, relative)
+    if path in skip:
+        return
     written.makedirs(os.path.dirname(path))
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
@@ -211,19 +259,15 @@ def _write_member(reader, written, root, relative, entry):
         os.fsync(handle.fileno())
 
 
-def _write_outputs(reader, manifest, files_out, secrets_out, written):
-    if manifest["files"] and not files_out:
-        raise BundleError("the bundle has files; --files-out is required")
-    if manifest["secrets"] and not secrets_out:
-        raise BundleError("the bundle has secrets; --secrets-out is required")
+def _write_outputs(reader, manifest, files_out, secrets_out, written, skip):
     if manifest["files"]:
         written.makedirs(os.path.abspath(files_out))
     for entry in manifest["files"]:
-        _write_member(reader, written, files_out, check_relative_path(entry["path"]), entry)
+        _write_member(reader, written, files_out, check_relative_path(entry["path"]), entry, skip)
     if manifest["secrets"]:
         written.makedirs(os.path.abspath(secrets_out))
     for entry in manifest["secrets"]:
-        _write_member(reader, written, secrets_out, check_secret_name(entry["name"]), entry)
+        _write_member(reader, written, secrets_out, check_secret_name(entry["name"]), entry, skip)
 
 
 # ---- Load -----------------------------------------------------------------------------
@@ -235,6 +279,9 @@ def load(conn, reader, args, progress=print):
     unknown = set(by_name) - set(tables.LOAD_ORDER)
     if unknown:
         raise BundleError(f"bundle carries tables this tool does not load: {sorted(unknown)}")
+    skip = _plan_outputs(manifest, args.files_out, args.secrets_out)
+    if skip:
+        progress(f"{len(skip)} output file(s) already present with identical content; kept")
     written = _Written()
     loaded = {}
     try:
@@ -272,7 +319,7 @@ def load(conn, reader, args, progress=print):
                 if not ok:
                     raise BundleError(f"{name}: {count} rows after load, manifest says {expected}")
                 loaded[name] = count
-        _write_outputs(reader, manifest, args.files_out, args.secrets_out, written)
+        _write_outputs(reader, manifest, args.files_out, args.secrets_out, written, skip)
         conn.commit()
     except BaseException:
         with contextlib.suppress(Exception):
