@@ -28,7 +28,7 @@ once the cutover is complete and the legacy app is shut down.
 | 3 | Copy the bundle to the workstation, then delete it on the legacy host | Both | done |
 | 4 | Verify the bundle | Workstation | done |
 | 5 | Create a local baseline database and load the bundle | Workstation | done |
-| 6 | Rebuild the derived wellbeing stats | Workstation | after the port |
+| 6 | Rebuild the derived wellbeing stats (`health-assist stats refresh`, about 15 min for full history) | Workstation | done |
 | 7 | Run and check the new app locally | Workstation | after the port |
 | 8 | Set up the target host from a fresh bundle | Target host | |
 | 9 | Cut over: stop the legacy app; keep its volume and last dump until the new setup is accepted | Legacy host | |
