@@ -241,10 +241,10 @@ def test_worker_runs_jobs_and_records_results(env, client):
 
     refresh = ok(request(client, "refresh_wellbeing", params={"metric": "all"}), 202)
     assert refresh["subject_key"] == "default"
-    assert run_next(env).returncode == 1
+    assert run_next(env).returncode == 0
     detail = ok(client.get(f"/api/admin/jobs/{refresh['id']}", headers=LOCAL))
-    assert (detail["job"]["state"], detail["job"]["error_code"]) == ("failed", "not_implemented")
-    assert detail["events"][-1]["reason"] == "not_implemented" and detail["result"] is not None
+    assert (detail["job"]["state"], detail["job"]["error_code"]) == ("succeeded", None)
+    assert set(detail["result"]["result"]["metrics"]) == {"sleep", "weight", "blood_pressure", "heart_rate", "spo2"}
     result = run_next(env)
     assert result.returncode == 0 and "idle" in result.stdout
 

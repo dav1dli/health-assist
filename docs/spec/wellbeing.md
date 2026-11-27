@@ -45,7 +45,10 @@ home timezone (§7).
 
 ## 3. Metrics
 
-Common refresh pattern for sleep, weight, BP and HR. Each refresh is an explicit CLI call:
+Sections 3.1–3.6 describe the **legacy** rules and endpoints; the implemented target (methods `sleep-v4`,
+`weight-v5`, `bp-v2`, `heart-rate-v2`, `spo2-v1`, the refresh framework and the `/api/wellbeing` reads) is in §9.
+
+Legacy common refresh pattern for sleep, weight, BP and HR. Each refresh is an explicit CLI call:
 `tools refresh-<sleep|weight|bp|heart-rate>-stats --all | --start D --end D` (legacy: `app/cli.py:74-132`). A
 refresh covers ≤31 days, uses role `migrator`, `statement_timeout=5s`, and a per-metric advisory lock. It reads
 inputs with a `LIMIT N+1` cap (raising if exceeded), deletes the day range for the current METHOD, and inserts. `--all`
@@ -232,19 +235,19 @@ Status: **D** = decided, **P** = proposed. All items were verified in code unles
 | 1 | Wellbeing data comes from the bundle; import of new exports is deferred and designed fresh | — | D |
 | 2 | Hardcoded weight unit range in code and CHECK | `app/weight_stats.py:28`, migration 027 | D: body weight is always kg, see §7 |
 | 3 | Imports and refreshes run as `migrator` (schema owner); only the Huawei import uses `importer` | `activity.py:331`, `*_stats.py` refresh, `huawei.py:303` | D: dedicated wellbeing writer role with INSERT/DELETE on `wellbeing_stats` only |
-| 4 | Refresh skeleton duplicated four times (range check, timeout, lock, cap, delete, insert); sleep has its own `refresh_all` | `sleep_stats.py:158-267`, `weight_stats.py:46-97`, `bp_stats.py:74-133`, `heart_rate_stats.py:47-98` | P: one refresh framework with per-metric `select/summarize/write` |
-| 5 | Three key-hashing variants: `common.digest` (sorted canonical JSON, METHOD-prefixed: activity, HR); local `json.dumps` without sort_keys or METHOD (sleep, weight, BP); BP `pair_key` from **database ids** (not stable across rebuilds) | `app/common.py:16-21`, `sleep_stats.py:30-31`, `bp_stats.py:17-18,67` | P: unify, but only together with a METHOD bump; source keys appear in UI URLs |
+| 4 | Refresh skeleton duplicated four times (range check, timeout, lock, cap, delete, insert); sleep has its own `refresh_all` | `sleep_stats.py:158-267`, `weight_stats.py:46-97`, `bp_stats.py:74-133`, `heart_rate_stats.py:47-98` | D: done, `wellbeing/refresh.py` (§9.1) |
+| 5 | Three key-hashing variants: `common.digest` (sorted canonical JSON, METHOD-prefixed: activity, HR); local `json.dumps` without sort_keys or METHOD (sleep, weight, BP); BP `pair_key` from **database ids** (not stable across rebuilds) | `app/common.py:16-21`, `sleep_stats.py:30-31`, `bp_stats.py:17-18,67` | D: done with the METHOD bump; one key function without the method (§9.1) |
 | 6 | Two offset parsers (±23:59 vs ±14:00) | legacy parsers in `huawei.py:142`, `activity.py:34` | D: one parser, ±14:00, home-timezone fallback (§7) |
 | 9 | Missing device/source/type stored as the literal `'unknown'` | `activity.py:132-134` | P: NULL + quality flag |
-| 11 | `hourly_complete` can never be true (hours always partial) | `activity_hours.py:185`, `activity_stats_read.py:41` | P: define a completion rule or drop the flag |
-| 12 | Near-limit caps raise and abort the batch: sleep 5000 stages per 5-day window, HR 50 000/31 days, weight/BP 5000; display caps: HR day 2000, sleep graph 5000, workout HR 5000 | files in §3 | P: adaptive batch size; report truncation instead of failing (actual data volumes unverified) |
-| 13 | Advisory lock 72419330 shared by BP refresh and `add_activity_goals` | `bp_stats.py:80`, migration 031:129 | P: distinct lock ids in a registry |
-| 14 | BP `BANDS` boundaries (Severe starts at 180/120) disagree with `classify` (>180/>120) | `bp_reference.py:6-11,20` | P: single source of truth |
+| 11 | `hourly_complete` can never be true (hours always partial) | `activity_hours.py:185`, `activity_stats_read.py:41` | D: rule defined (§9.3) |
+| 12 | Near-limit caps raise and abort the batch: sleep 5000 stages per 5-day window, HR 50 000/31 days, weight/BP 5000; display caps: HR day 2000, sleep graph 5000, workout HR 5000 | files in §3 | D: refresh batches adapt to volume (§9.1); display caps report `truncated` |
+| 13 | Advisory lock 72419330 shared by BP refresh and `add_activity_goals` | `bp_stats.py:80`, migration 031:129 | D: `ops.lock_ids` registry (baseline) |
+| 14 | BP `BANDS` boundaries (Severe starts at 180/120) disagree with `classify` (>180/>120) | `bp_reference.py:6-11,20` | D: one threshold table; exactly 180/120 is Stage 2 (§9.2) |
 | 15 | `wellbeing_summary` joins through `observation_sources`, so an observation with several source links is counted multiple times in `sample_count`, min/max/avg | `medical_tools.py:70` | P: aggregate observations first |
 | 16 | Activity has no refresh and no `method_version` on days; the response METHOD is hardcoded `activity-v1`; the `activity_hours` default `activity-v1` ≠ the code METHOD | `activity_stats_read.py:135`, migration 033 | P: method column, rebuild from source records |
 | 18 | Activity goals are not time-effective; defaults are hardcoded in two places | `wellbeing_profile.py:131-132`, `activity_stats_read.py:139` | P: `effective_date` on goals; defaults in one config |
 | 19 | Weight values that pass and fail the unit range split into separate series | `weight_stats.py:30-32` | D: resolved; body weight is always kg (§7) |
-| 20 | Refresh `--all` commits batch by batch; readers can see a mix of states mid-run; METHOD bumps leave old rows behind | `stats_refresh.py:27-42` | P: cleanup command for retired METHOD rows |
+| 20 | Refresh `--all` commits batch by batch; readers can see a mix of states mid-run; METHOD bumps leave old rows behind | `stats_refresh.py:27-42` | D: a refresh replaces rows of every method in its range; the full-history refresh covers existing derived rows (§9.1) |
 | 21 | Profile conflict scope is the whole table, not the entry kind | migration 022 | P: acceptable; document |
 | 22 | `activity_workouts.activity` CHECK allows `other`, which is never produced | migration 031, `activity.py:305` | P: remove or map |
 
@@ -295,3 +298,44 @@ naming the actor, and the entry time. It goes through a `SECURITY DEFINER` funct
 manual entry is corrected by a newer entry (latest wins), never edited in place.
 
 The legacy per-day muscle-mass profile entry is removed. It held no data.
+
+## 9. Implementation (Wellbeing slice, decided)
+
+Code: `src/backend/health_assist/wellbeing/`; schema `src/db/schema/004_wellbeing.sql`; web
+decisions in [web-app.md](web-app.md) §8 Wellbeing.
+
+### 9.1 Refresh framework
+
+| Topic | Rule |
+|---|---|
+| Entry points | `refresh_wellbeing` job and `health-assist stats refresh` → `wellbeing.refresh.refresh(conn, subject, metric, start, end)` as `health_stats_writer`. `metric` = `all` or `sleep`, `weight`, `blood_pressure`, `heart_rate`, `spo2`; range inclusive or omitted (full history = bounds of the input observations and of the existing derived rows). Activity is primary and not refreshed. |
+| Methods | `sleep-v4`, `weight-v5`, `bp-v2`, `heart-rate-v2` (dynamic and resting), `spo2-v1`. |
+| Batches | Per metric: session advisory lock (`sleep_refresh`, `weight_refresh`, `bp_refresh`, `heart_rate_refresh`, `spo2_refresh`); 31-day batches that halve while the input count exceeds the metric's soft cap (sleep/weight/BP 20 000, heart rate/SpO₂ 60 000) and double (≤366) after small batches; a one-day batch is always processed. Inputs are read with a margin (sleep 2 days, others 1) and only days inside the batch are written. Never fails on volume. |
+| Replace | One transaction per batch: delete every derived row of the batch's days **whatever its method_version** (children cascade), insert the new rows. Re-running gives the same rows. |
+| Inputs | Preferred, valid wellbeing observations of the metric with an instant in the window, or (day precision) a collection date in it; any ingest source, including `manual_entry`. |
+| Offsets | One parser (`common.parse_offset`): `±HH:MM`, `±HHMM`, `±HH`, `Z`/`UTC`, within ±14:00. Missing or invalid → the subject's home time zone at that instant (`offset_assumed` on the row and/or flag). |
+| Keys | `source_key` = sha256 of the canonical JSON (sorted keys, compact) of `{metric, ingest_source, device_code, source_code[, raw_unit]}`; the method is not part of it, so keys survive method bumps. BP `pair_key` = sha256 of `{record hash, systolic semantic key, diastolic semantic key}` (stable across rebuilds). |
+| Units | Confirmed canonical unit → `unit_basis='source'`; unverified → `default` (canonical unit assumed: kg, mmHg, bpm, %); a confirmed other unit is excluded (no conversion). |
+| Exclusions | Not silently dropped: the report counts them by reason (`missing_device_or_source`, `unit_not_kg`, `invalid_value`, `no_instant`, `duplicate_instant`, `unpaired_or_invalid`, `session_over_24h`, …). |
+| Flags | `partial`, `overlap_resolved`, `tie_averaged`, `tie_resolved` (new in 004), `offset_assumed`; informational only. |
+
+### 9.2 Per-metric rules (target)
+
+| Metric | Rule |
+|---|---|
+| Sleep | As §3.1 with: series per (ingest, device, source); overlapping sessions → keep the one with most contained asleep time (ties: longer, then earlier), drop those it overlaps (`conflict_count`, `overlap_resolved`); overlapping stages → the later-recorded stage (higher observation id) wins the overlap, the earlier is cut; Dream stays `dream` (not REM) and counts as asleep; naps are never asleep; `awakening_count` always computed; `partial` is a hint. |
+| Weight | Always kg; per day and series the latest sample (instant; day-precision manual entries use their entry time); different values at the latest instant → their mean (`tie_averaged`, no single observation); manual entries form their own series (`manual_entry`, device `manual`). |
+| Blood pressure | Same-record pairing as §3.3; unverified units → mmHg default; categories at read time from one threshold table: Severe >180 or >120, Stage 2 ≥140/≥90, Stage 1 ≥130/≥80, Elevated systolic ≥120, else Normal; separate low indicator <90/<60; adults ≥18 with a birth date. Policy `aha-adult-2025-08-14-low-indicator-v2`. |
+| Heart rate | Dynamic samples: one per instant (equal values collapse; different values → later-recorded wins, `tie_resolved`); day min/max/sum/count, mean = sum/count. Resting (`heart_rate.resting`): latest value per day and series → `resting_heart_rate_days`. |
+| SpO₂ | `oxygen_saturation`, %, values in (0, 100], same sample rules as heart rate → `spo2_days`, `spo2_samples`. |
+| Body measurements | Manual entry (§8) through `wellbeing.add_body_measurement()`: observation origin `manual`, ingest `manual_entry`, source file `manual/<uuid>` and record `manual entry` with `entered_by`/`entered_at`; ≤2 decimals, kg in (0, 1000], % in (0, 100]. Reads: latest value per day and source (newest entry wins). |
+| Activity | Read as stored. Interval values crossing local midnight are split proportionally (`common.split_at_midnight`, for the importer). |
+
+### 9.3 Reads
+
+| Topic | Rule |
+|---|---|
+| Auto source | Without a requested source and with several sources, per day the source with the most data that day: sleep most recorded stage time, weight/heart rate/SpO₂ most samples, BP most readings, activity a value present then the largest value, body measurements most entries; ties lowest key. Each bucket carries `source_key` (the source of most of its days) and `mixed_sources`. An explicit `source` still selects one series. |
+| `hourly_complete` | True when the day's hourly buckets are contiguous from local 00:00 to the next local 00:00 and not truncated; `partial` hour flags do not matter. `hourly_total` and `day_total` are shown side by side. |
+| Goals | From the profile (defaults when unset), for move and steps; exercise has none. |
+| Activity domain check | Dropped at read time (insert triggers guarantee wellbeing evidence). |

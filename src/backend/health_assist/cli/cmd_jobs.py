@@ -200,7 +200,8 @@ def _worker_arguments(parser):
 
 
 _KINDS = ("Kinds: database_check (connectivity, schema state, counts), validate_clinical (generic structural "
-          "checks, see `db check`), refresh_wellbeing (not implemented yet: fails with not_implemented).")
+          "checks, see `db check`), refresh_wellbeing (rebuild derived wellbeing stats of a subject; params metric "
+          "all|sleep|weight|blood_pressure|heart_rate|spo2 and optional start/end; see `stats refresh`).")
 
 COMMANDS = (
     Command(

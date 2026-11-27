@@ -38,7 +38,7 @@ sequential names because ZIP member names are not encrypted.
 A bundle of another schema version is refused. When the schema moves past the baseline,
 the loader gains a mapping step for older bundles (as the legacy exporter does today).
 Migrations that leave every carried table's columns unchanged keep the `001_baseline`
-layout (`LAYOUT_COMPATIBLE_MIGRATIONS`: `002_admin_jobs`); migrations that only remove a
+layout (`LAYOUT_COMPATIBLE_MIGRATIONS`: `002_admin_jobs`, `004_wellbeing`); migrations that only remove a
 carried table are handled as in §4 (`TABLE_REMOVING_MIGRATIONS`: `003_profile_without_muscle_mass`
 removes `profile.muscle_mass_entries`). A unit test requires every schema file to be in one
 of the two lists, so a new migration forces this decision.
@@ -80,7 +80,7 @@ migration (`profile.muscle_mass_entries`, removed by 003):
 Any other table missing from the target is an error (schema not applied).
 
 Rebuilt, never carried: the derived wellbeing tables (sleep, weight, blood pressure, heart
-rate). After a load they are empty; a `refresh_wellbeing` job per subject rebuilds them.
+rate including resting heart rate, SpO₂ from 004). After a load they are empty; a `refresh_wellbeing` job per subject rebuilds them.
 Also not carried: `schema_migrations` (the runner writes its own rows), `ops.lock_ids` (seeded
 by the baseline) and database roles (created by `roles.sql`).
 

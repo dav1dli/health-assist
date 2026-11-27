@@ -36,6 +36,7 @@ from health_assist import clinical
 from health_assist.agent_api import create_app as create_agent_app
 from health_assist.config import Settings
 from health_assist.web import create_app
+from health_assist.wellbeing import views as wellbeing_views
 
 pytestmark = pytest.mark.skipif(not HAS_TEST_DB, reason="needs the throwaway database (tests/backend/run_backend_tests.sh)")
 
@@ -448,7 +449,8 @@ def test_originals_without_documents_dir(env, ids):
 
 def test_overview_populated(client, ids):
     body = ok(client.get("/api/overview", headers=LOCAL))
-    assert set(body) == {"subject", "clinical", "wellbeing"} and body["wellbeing"] == {"available": False}
+    assert set(body) == {"subject", "clinical", "wellbeing"} and body["wellbeing"]["available"] is False
+    assert set(body["wellbeing"]) == set(wellbeing_views.empty_overview()) | {"today"}
     labs = body["clinical"]["latest_labs"]
     assert {(lab["metric"], lab["unit"]) for lab in labs} == {(METRIC, "mmol/L"), (METRIC, "mg/dL")}
     latest = next(lab for lab in labs if lab["unit"] == "mmol/L")
@@ -463,7 +465,8 @@ def test_overview_populated(client, ids):
 def test_overview_and_reads_on_empty_schema(fresh_db):
     with TestClient(create_app(Settings.from_env(fresh_db))) as other:
         assert ok(other.get("/api/overview", headers=LOCAL)) == {
-            "subject": None, "clinical": {"latest_labs": [], "recent_documents": []}, "wellbeing": {"available": False}}
+            "subject": None, "clinical": {"latest_labs": [], "recent_documents": []},
+            "wellbeing": wellbeing_views.empty_overview()}
         assert ok(other.get("/api/clinical/labs", headers=LOCAL)) == {"items": [], "assay_items": []}
         assert ok(other.get("/api/clinical/documents", headers=LOCAL))["items"] == []
         error(other.get("/api/clinical/documents/1", headers=LOCAL), 404, "document_not_found")
@@ -471,8 +474,9 @@ def test_overview_and_reads_on_empty_schema(fresh_db):
 
 def test_overview_on_empty_subject(env, client):
     sql(env, "SELECT health.create_subject('empty', 'Empty', 'UTC', 'test')")
-    assert ok(client.get("/api/overview?subject=empty", headers=ADMIN)) == {
-        "subject": "empty", "clinical": {"latest_labs": [], "recent_documents": []}, "wellbeing": {"available": False}}
+    body = ok(client.get("/api/overview?subject=empty", headers=ADMIN))
+    assert (body["subject"], body["clinical"]) == ("empty", {"latest_labs": [], "recent_documents": []})
+    assert body["wellbeing"]["available"] is False and set(body["wellbeing"]) == set(wellbeing_views.empty_overview())
 
 
 # ---- Agent API against the database --------------------------------------------------------

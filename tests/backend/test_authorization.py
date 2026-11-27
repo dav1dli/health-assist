@@ -182,6 +182,9 @@ def test_every_registered_route_declares_a_requirement(settings):
         ("GET", "/api/clinical/labs/{metric}/summary"): {"reader"},
         ("GET", "/api/clinical/documents"): {"reader"}, ("GET", "/api/clinical/documents/{document_id}"): {"reader"},
         ("GET", "/api/clinical/documents/{document_id}/original"): {"reader"},
+        # Wellbeing: every read requires reader, the manual body measurement user (test_wellbeing_unit.py).
+        **{key: {"reader"} for key in routes if key[1].startswith("/api/wellbeing/") and key[0] == "GET"},
+        ("POST", "/api/wellbeing/body/measurements"): {"user"},
         # Every /api/admin route requires admin (listed in test_admin_unit.py).
         **{key: {"admin"} for key in routes if key[1].startswith("/api/admin/")},
     }

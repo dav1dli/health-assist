@@ -352,7 +352,8 @@ rebuilt intake and importers will add their own logins in later migrations.
 - Wellbeing derived rows carry `unit` and `unit_basis IN ('source','default')`. Body weight is always kg. Other canonical units: mmHg (BP), bpm (heart rate), kcal (move), min (exercise), count (steps).
 - Every derived table has `method_version` in its primary key. A refresh replaces all rows for its range, whatever their method.
 - Day column is named `day`. Offsets are `utc_offset_minutes INTEGER CHECK (BETWEEN -840 AND 840)`, plus `offset_assumed BOOLEAN` where the home timezone was used.
-- Flags column on derived rows: `flags TEXT[]` from a fixed vocabulary (`partial`, `overlap_resolved`, `tie_averaged`, `offset_assumed`, `split_at_midnight`, …), checked against a list.
+- Flags column on derived rows: `flags TEXT[]` from a fixed vocabulary (`partial`, `overlap_resolved`, `tie_averaged`, `tie_resolved` (004), `offset_assumed`, `split_at_midnight`, …), checked against a list.
+- `004_wellbeing` adds `ingest_source = 'manual_entry'` (manual body measurements), the derived tables `resting_heart_rate_days`, `spo2_days`, `spo2_samples`, read indexes on `(subject_key, source_key, day)` and `wellbeing.add_body_measurement()` (wellbeing.md §9).
 
 ### 9.5 Data carried in the bundle vs. rebuilt
 

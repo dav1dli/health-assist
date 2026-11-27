@@ -19,7 +19,7 @@ from ..config import ConfigError, Settings
 from ..db import DatabaseUnavailable
 from ..migrate import MigrationError
 from . import (cmd_access, cmd_agent, cmd_bundle, cmd_clinical, cmd_config, cmd_db, cmd_documents, cmd_intake,
-               cmd_jobs, cmd_profile, cmd_subjects, cmd_web, docs)
+               cmd_jobs, cmd_profile, cmd_stats, cmd_subjects, cmd_web, docs)
 from .registry import CliError, Command, no_arguments
 
 GROUPS = {
@@ -29,6 +29,7 @@ GROUPS = {
     "profile": "A subject's profile: birth date, height, activity goals, home time zone",
     "clinical": "Lab results of reviewed clinical documents and mapped intake results (read-only)",
     "access": "Google accounts allowed to use the web app",
+    "stats": "Derived wellbeing stats: refresh and status",
     "jobs": "Operator job queue and the job worker",
     "documents": "Filed clinical documents: search, read, deletion",
     "intake": "Intake uploads waiting for review (read-only until intake is rebuilt)",
@@ -74,7 +75,7 @@ _DOCS_COMMANDS = (
 
 COMMANDS: tuple[Command, ...] = (
     *cmd_db.COMMANDS, *cmd_config.COMMANDS, *cmd_subjects.COMMANDS, *cmd_profile.COMMANDS,
-    *[c for c in cmd_clinical.COMMANDS if c.group == "clinical"], *cmd_access.COMMANDS,
+    *[c for c in cmd_clinical.COMMANDS if c.group == "clinical"], *cmd_access.COMMANDS, *cmd_stats.COMMANDS,
     *cmd_jobs.COMMANDS, *[c for c in cmd_clinical.COMMANDS if c.group == "documents"], *cmd_documents.COMMANDS,
     *cmd_intake.COMMANDS, *cmd_bundle.COMMANDS, *cmd_web.COMMANDS, *cmd_agent.COMMANDS,
     *_DOCS_COMMANDS,

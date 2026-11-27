@@ -22,12 +22,13 @@ from .authorization import check_route_requirements
 from .identity import ProxyTokens
 from .middleware import BoundaryMiddleware
 from .principals import DatabasePrincipals, PrincipalDirectory
-from .routers import admin_access, admin_data, admin_intake, admin_ops, clinical, overview, profile, subjects, system
+from .routers import (admin_access, admin_data, admin_intake, admin_ops, clinical, overview, profile, subjects, system,
+                      wellbeing)
 from .static import SpaApp
 
 ROUTERS = (system.public, system.identified, subjects.router, profile.read_router, profile.write_router,
-           overview.router, clinical.router, admin_ops.router, admin_data.router, admin_access.router,
-           admin_intake.router)
+           overview.router, clinical.router, wellbeing.read_router, wellbeing.write_router, admin_ops.router,
+           admin_data.router, admin_access.router, admin_intake.router)
 
 
 def create_app(

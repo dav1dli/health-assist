@@ -159,7 +159,16 @@ def test_migration_003_removes_only_muscle_mass():
     assert "refusing to drop" in text  # never drops recorded values
 
 
-def test_refresh_wellbeing_handler_is_not_implemented():
-    with pytest.raises(jobs.JobFailed) as failure:
-        jobs.refresh_wellbeing(None)
-    assert failure.value.error_code == "not_implemented"
+def test_refresh_wellbeing_handler_rejects_bad_requests():
+    class Ctx:
+        settings = None
+        conn = None
+
+    for job in ({"subject_key": None, "params": {"metric": "all"}},
+                {"subject_key": "default", "params": {"metric": "nonsense"}},
+                {"subject_key": "default", "params": {"metric": "sleep", "start": "2024-02-01", "end": "2024-01-01"}}):
+        ctx = Ctx()
+        ctx.job = job
+        with pytest.raises(jobs.JobFailed) as failure:
+            jobs.refresh_wellbeing(ctx)
+        assert failure.value.error_code == "validation_failed"

@@ -18,7 +18,7 @@ raise ``JobFailed(error_code, result)``. Any other exception fails the job with
 |-------------------|-------------------------------------------------------------------------|
 | database_check    | connectivity, database state and row counts                              |
 | validate_clinical | ``validation.validate_clinical``; ``validation_failed`` when a check fails |
-| refresh_wellbeing | not implemented yet: fails with ``not_implemented`` (Wellbeing slice)     |
+| refresh_wellbeing | ``wellbeing.refresh.refresh`` for the job's subject (metric, optional range) |
 
 A queued kind without a handler (e.g. ``import_clinical`` from history) also fails with
 ``not_implemented``.
@@ -33,12 +33,14 @@ import socket
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Callable, Iterator
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from . import db, migrate, validation
+from .wellbeing import refresh as wellbeing_refresh
 from .config import Settings
 
 log = logging.getLogger(__name__)
@@ -108,8 +110,23 @@ def validate_clinical(ctx: JobContext) -> dict:
 
 
 def refresh_wellbeing(ctx: JobContext) -> dict:
-    """Placeholder until the Wellbeing slice wires the stats refresh."""
-    raise JobFailed("not_implemented", {"message": "the wellbeing refresh is not implemented yet"})
+    """Rebuild derived wellbeing stats of the job's subject (wellbeing/refresh.py).
+
+    Params: ``metric`` all|sleep|weight|blood_pressure|heart_rate|spo2 and optional
+    ``start``/``end`` (inclusive YYYY-MM-DD); without a range the subject's full history is
+    refreshed in bounded batches. Each batch commits on its own, so a failure keeps the
+    batches already done. Result: per metric the method, range, batches, inputs, rows
+    written/deleted, excluded inputs by reason and flag counts."""
+    params = ctx.job["params"] or {}
+    subject = ctx.job["subject_key"]
+    if subject is None:
+        raise JobFailed("validation_failed", {"message": "refresh_wellbeing needs a subject"})
+    try:
+        start = date.fromisoformat(params["start"]) if params.get("start") else None
+        end = date.fromisoformat(params["end"]) if params.get("end") else None
+        return wellbeing_refresh.refresh(ctx.conn, subject, params.get("metric", "all"), start, end)
+    except (wellbeing_refresh.RefreshError, ValueError) as exc:
+        raise JobFailed("validation_failed", {"message": str(exc)}) from None
 
 
 REGISTRY: dict[str, Handler] = {
