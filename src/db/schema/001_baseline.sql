@@ -214,7 +214,8 @@ CREATE TABLE health.source_files (
     path            TEXT NOT NULL CHECK (length(path) BETWEEN 1 AND 1024),
     sha256          TEXT NOT NULL CHECK (sha256 ~ '^[a-f0-9]{64}$'),
     bytes           BIGINT NOT NULL CHECK (bytes >= 0),
-    kind            TEXT NOT NULL CHECK (kind ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$'),
+    -- kind keeps the source's own category label verbatim (provenance), e.g. a device export folder name.
+    kind            TEXT NOT NULL CHECK (kind ~ '^[^[:cntrl:]]{1,200}$' AND kind = btrim(kind)),
     imported_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     evidence_domain TEXT NOT NULL DEFAULT 'clinical' CHECK (evidence_domain IN ('clinical', 'wellbeing')),
     ingest_source   TEXT NOT NULL DEFAULT 'reviewed_medical'
