@@ -321,7 +321,7 @@ this section wins.
 | `wellbeing` | derived daily stats (sleep, weight, BP, heart rate) and primary activity data | `wellbeing_stats` |
 | `profile` | per-subject revisioned profile: birth date, height, activity goals (muscle mass removed by `003_profile_without_muscle_mass`; it is a body measurement, wellbeing.md §8) | `wellbeing_profile` |
 | `access` | web principals and their audit | new |
-| `ops` | job queue and job audit | `ops` |
+| `ops` | job queue and job audit; backup history `ops.backups` (005, not carried in bundles) | `ops` |
 
 ### 9.2 Database logins
 

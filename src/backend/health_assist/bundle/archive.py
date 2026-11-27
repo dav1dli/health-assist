@@ -23,8 +23,9 @@ SCHEMA = "001_baseline"
 # A migration that changes a carried table's columns must not be listed here; it needs a
 # new bundle schema (and a mapping step for older bundles) instead.
 # 004_wellbeing only widens CHECKs (ingest_source 'manual_entry'), adds indexes and
-# derived (never carried) tables.
-LAYOUT_COMPATIBLE_MIGRATIONS = ("001_baseline", "002_admin_jobs", "004_wellbeing")
+# derived (never carried) tables. 005_backups adds ops.backups (backup history, never
+# carried) and a lock id.
+LAYOUT_COMPATIBLE_MIGRATIONS = ("001_baseline", "002_admin_jobs", "004_wellbeing", "005_backups")
 # Applied schema files that remove carried tables (and change nothing else a bundle
 # carries). Bundles stay SCHEMA bundles: export from such a database omits the removed
 # tables, and load into it requires their members to be empty (bundle/load.py).

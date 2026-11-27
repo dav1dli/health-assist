@@ -1,0 +1,370 @@
+# Health Assist: local deployment (docs/deployment-local.md).
+#
+# Run Compose from the repository root: `.env` there sets COMPOSE_FILE=containers/compose.yaml,
+# the project name and every variable used below (.env.example lists them). Relative paths
+# here are relative to this directory. Secrets are files under ${HEALTH_PRIVATE_DIR}/secrets
+# (private/secrets), one per need, created by `src/scripts/bootstrap.sh` / `secrets init`.
+#
+# Services and profiles:
+#   postgres, web, agent-api, worker, proxy   always
+#   oauth2-proxy                              profile google  (with HEALTH_GOOGLE_SIGNIN=on)
+#   hermes                                    profile agent
+#   hermes-register                           profile agent-setup (one-off: MCP registration)
+#   tools                                     profile tools   (the CLI: docker compose run --rm tools ...)
+#
+# Networks (docs/spec/overview.md): database, proxy and agent are internal (no internet);
+# ingress carries the published proxy ports (and oauth2-proxy's calls to Google);
+# model_egress is Hermes's only way out. Only the proxy publishes ports.
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:mode=1777,size=64m"]
+
+x-app: &app
+  <<: *hardening
+  image: ${HEALTH_IMAGE:-health-assist:local}
+  build:
+    context: ..
+    dockerfile: containers/Dockerfile
+  # The host user that owns private/ (bootstrap writes `id -u`/`id -g` to .env), so secret
+  # files can stay mode 0600 on the host and be read without extra capabilities.
+  user: "${HEALTH_UID:?set HEALTH_UID (id -u) in .env}:${HEALTH_GID:?set HEALTH_GID (id -g) in .env}"
+  restart: unless-stopped
+  pids_limit: 64
+  mem_limit: 512m
+  cpus: 1.0
+
+x-db-env: &db-env
+  HEALTH_DB_HOST: postgres
+  HEALTH_DB_PORT: "5432"
+  HEALTH_DB_NAME: health
+  HEALTH_LOG_LEVEL: ${HEALTH_LOG_LEVEL:-INFO}
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17-bookworm}
+    entrypoint: ["/bin/sh", "/opt/health-assist/postgres-entrypoint.sh"]
+    command: ["postgres"]
+    environment:
+      POSTGRES_DB: health
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/health-postgres-secrets/postgres_superuser_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/entrypoint.sh:/opt/health-assist/postgres-entrypoint.sh:ro
+      # Logins are created at first start (empty volume) and re-applied by bootstrap.
+      - ../src/db/roles.sql:/docker-entrypoint-initdb.d/10-roles.sql:ro
+      - ../src/db/roles.sql:/opt/health-assist/roles.sql:ro
+    secrets:
+      - postgres_superuser_password
+      - postgres_migrator_password
+      - postgres_agent_password
+      - postgres_web_read_password
+      - postgres_web_write_password
+      - postgres_stats_writer_password
+    read_only: true
+    tmpfs:
+      - /run/health-postgres-secrets:mode=0700
+      - /var/run/postgresql
+      - /tmp
+    # The official entrypoint starts as root (stages secrets, fixes ownership) and drops to
+    # the postgres user with gosu.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    shm_size: 128m
+    pids_limit: 256
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U postgres -d health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    stop_grace_period: 60s
+    restart: unless-stopped
+    networks: [database]
+
+  web:
+    <<: *app
+    command: ["web", "serve"]
+    environment:
+      <<: *db-env
+      HEALTH_BIND_HOST: 0.0.0.0
+      HEALTH_BIND_PORT: "8600"
+      HEALTH_ALLOWED_HOSTS: ${HEALTH_PUBLIC_HOST:-localhost},${HEALTH_ADMIN_HOST:-localhost},127.0.0.1
+      HEALTH_ALLOWED_ORIGINS: >-
+        https://${HEALTH_PUBLIC_HOST:-localhost}:${HEALTH_HTTPS_PORT:-8443},https://${HEALTH_PUBLIC_HOST:-localhost},https://${HEALTH_ADMIN_HOST:-localhost}:${HEALTH_ADMIN_PORT:-9443},https://${HEALTH_ADMIN_HOST:-localhost}
+      HEALTH_PROXY_TOKEN_FILE: /run/secrets/health_proxy_token
+      HEALTH_LOCAL_PROXY_TOKEN_FILE: /run/secrets/health_local_proxy_token
+      HEALTH_DOCUMENTS_DIR: /documents
+    secrets:
+      - postgres_web_read_password
+      - postgres_web_write_password
+      - health_proxy_token
+      - health_local_proxy_token
+    volumes:
+      - ${HEALTH_PRIVATE_DIR:-../private}/documents:/documents:ro
+    # No depends_on postgres: the app starts with the database down and shows
+    # "database unavailable" until it is reachable (web-app.md §4.4).
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8600/api/healthz', headers={'Host': '127.0.0.1'}), timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks: [database, proxy]
+
+  agent-api:
+    <<: *app
+    command: ["agent", "serve"]
+    environment:
+      <<: *db-env
+      HEALTH_AGENT_BIND_HOST: 0.0.0.0
+      HEALTH_AGENT_BIND_PORT: "8000"
+      HEALTH_AGENT_ALLOWED_HOSTS: agent-api:8000,agent-api,127.0.0.1:8000
+      HEALTH_AGENT_SUBJECT: ${HEALTH_AGENT_SUBJECT:-}
+      HEALTH_AGENT_TOKEN_FILE: /run/secrets/medical_api_token
+    secrets:
+      - postgres_agent_password
+      - medical_api_token
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/healthz', headers={'Host': '127.0.0.1:8000'}), timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks: [database, agent]
+
+  worker:
+    <<: *app
+    command: ["jobs", "worker"]
+    environment:
+      <<: *db-env
+      HEALTH_WORKER_POLL_SECONDS: ${HEALTH_WORKER_POLL_SECONDS:-5}
+    secrets:
+      - postgres_stats_writer_password
+    # SIGTERM stops the worker after the current job; a job cut off here is marked
+    # interrupted by the next worker.
+    stop_grace_period: 120s
+    networks: [database]
+
+  proxy:
+    image: ${NGINX_IMAGE:-nginx:1.28-alpine}
+    <<: *hardening
+    user: "${HEALTH_UID:?set HEALTH_UID (id -u) in .env}:${HEALTH_GID:?set HEALTH_GID (id -g) in .env}"
+    entrypoint: ["/bin/sh", "/etc/health-assist/render.sh"]
+    environment:
+      HEALTH_PUBLIC_HOST: ${HEALTH_PUBLIC_HOST:-localhost}
+      HEALTH_ADMIN_HOST: ${HEALTH_ADMIN_HOST:-localhost}
+      HEALTH_GOOGLE_SIGNIN: ${HEALTH_GOOGLE_SIGNIN:-off}
+      HEALTH_HTTPS_ALLOW_CIDRS: ${HEALTH_HTTPS_ALLOW_CIDRS:-all}
+      HEALTH_ADMIN_ALLOW_CIDRS: ${HEALTH_ADMIN_ALLOW_CIDRS:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      WEB_UPSTREAM: web:8600
+      OAUTH2_UPSTREAM: oauth2-proxy:4180
+    volumes:
+      - ./nginx:/etc/health-assist:ro
+    secrets:
+      - health_proxy_token
+      - health_local_proxy_token
+      - local_admin_htpasswd
+      - tls_crt
+      - tls_key
+    ports:
+      - "${HEALTH_HTTPS_BIND:-0.0.0.0}:${HEALTH_HTTPS_PORT:-8443}:8443"
+      - "${HEALTH_ADMIN_BIND:-127.0.0.1}:${HEALTH_ADMIN_PORT:-9443}:9443"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      web:
+        condition: service_started
+    restart: unless-stopped
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    networks: [proxy, ingress]
+
+  oauth2-proxy:
+    profiles: ["google"]
+    image: ${OAUTH2_PROXY_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.15.0@sha256:d963570b1f7e399bc42caace45433aab09e7ae76de5610fde97ba32029b6150a}
+    <<: *hardening
+    user: "${HEALTH_UID:?set HEALTH_UID (id -u) in .env}:${HEALTH_GID:?set HEALTH_GID (id -g) in .env}"
+    # web-app.md §5.2: nginx asks /oauth2/auth (auth_request) and takes the verified email
+    # from X-Auth-Request-Email; the upstream is a static 202. The allowlist file is the
+    # outer gate; access.principals decides the role (no entry, no access).
+    command:
+      - --provider=google
+      - --client-id=${HEALTH_GOOGLE_CLIENT_ID:-not-configured}
+      - --client-secret-file=/run/secrets/oauth2_client_secret
+      - --cookie-secret-file=/run/secrets/oauth2_cookie_secret
+      - --authenticated-emails-file=/run/secrets/oauth2_allowed_emails
+      - --redirect-url=${HEALTH_GOOGLE_REDIRECT_URL:-https://${HEALTH_PUBLIC_HOST:-localhost}:${HEALTH_HTTPS_PORT:-8443}/oauth2/callback}
+      - --http-address=0.0.0.0:4180
+      - --reverse-proxy=true
+      - --set-xauthrequest=true
+      - --upstream=static://202
+      - --scope=openid email
+      - --code-challenge-method=S256
+      - --skip-provider-button=true
+      - --cookie-name=__Host-health_session
+      - --cookie-secure=true
+      - --cookie-httponly=true
+      - --cookie-samesite=lax
+      - --cookie-expire=8h
+      - --cookie-refresh=1h
+      - --pass-basic-auth=false
+      - --pass-user-headers=false
+      - --request-logging=false
+      - --auth-logging=false
+      - --standard-logging-format=oauth2-proxy event (details suppressed)
+    secrets:
+      - oauth2_client_secret
+      - oauth2_cookie_secret
+      - oauth2_allowed_emails
+    restart: unless-stopped
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    networks: [proxy, ingress]
+
+  hermes:
+    profiles: ["agent"]
+    image: ${HERMES_IMAGE:-nousresearch/hermes-agent:v0.22.2@sha256:36099926da316742423544e055d4734777105ffe6341873af5459b957d0c2919}
+    command: ["gateway", "run"]
+    working_dir: /workspace
+    environment:
+      HERMES_HOME: /opt/data
+      HERMES_DASHBOARD: ${HERMES_DASHBOARD:-1}
+      MEDICAL_API_URL: http://agent-api:8000
+      MEDICAL_API_TOKEN_FILE: /run/secrets/medical_api_token
+    ports:
+      - "${HERMES_DASHBOARD_BIND:-127.0.0.1}:${HERMES_DASHBOARD_PORT:-19119}:9119"
+    volumes:
+      - hermes_home:/opt/data
+      - ../agent/instructions/AGENTS.md:/workspace/AGENTS.md:ro
+      - ../agent/skills/medical-evidence:/opt/data/skills/medical-evidence:ro
+      - ../agent/skills/clinician-visit-preparation:/opt/data/skills/clinician-visit-preparation:ro
+      - ../agent/check_skills.py:/opt/health-assist/check_skills.py:ro
+    secrets:
+      - medical_api_token
+    # The official image initialises its home and drops privileges itself; only
+    # no-new-privileges and resource limits are added here (agent/README.md).
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: 2.0
+    stdin_open: true
+    tty: true
+    restart: "on-failure:3"
+    depends_on:
+      agent-api:
+        condition: service_healthy
+    networks: [agent, model_egress]
+
+  hermes-register:
+    profiles: ["agent-setup"]
+    image: ${HEALTH_IMAGE:-health-assist:local}
+    build:
+      context: ..
+      dockerfile: containers/Dockerfile
+    entrypoint: ["python", "/opt/health-assist/agent/register_medical_mcp.py"]
+    command: ["--home", "/opt/data", "--token-file", "/run/secrets/medical_api_token"]
+    # Root only to write the Hermes home with its owner's uid; no network at all.
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - hermes_home:/opt/data
+      - ../agent:/opt/health-assist/agent:ro
+    secrets:
+      - medical_api_token
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 32
+    mem_limit: 256m
+    restart: "no"
+
+  tools:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    command: ["--help"]
+    environment:
+      <<: *db-env
+      USER: ${USER:-operator}
+      HEALTH_DB_MIGRATOR_PASSWORD_FILE: /secrets/postgres_migrator_password
+      HEALTH_DB_AGENT_PASSWORD_FILE: /secrets/postgres_agent_password
+      HEALTH_DB_WEB_READ_PASSWORD_FILE: /secrets/postgres_web_read_password
+      HEALTH_DB_WEB_WRITE_PASSWORD_FILE: /secrets/postgres_web_write_password
+      HEALTH_DB_STATS_WRITER_PASSWORD_FILE: /secrets/postgres_stats_writer_password
+      HEALTH_AGENT_TOKEN_FILE: /secrets/medical_api_token
+      HEALTH_AGENT_URL: http://agent-api:8000
+      HEALTH_SECRETS_DIR: /secrets
+      HEALTH_DOCUMENTS_DIR: /documents
+      HEALTH_BACKUP_DIR: /backups
+      HEALTH_BACKUP_PASSWORD_FILE: /secrets/backup_password
+      HEALTH_BACKUP_KEEP: ${HEALTH_BACKUP_KEEP:-7}
+      HEALTH_BACKUP_MIN_FREE_MB: ${HEALTH_BACKUP_MIN_FREE_MB:-1024}
+    # The operator's CLI: bind mounts instead of Compose secrets, because `secrets init`
+    # creates the files and bundle load / backup read and write the private directories.
+    volumes:
+      - ${HEALTH_PRIVATE_DIR:-../private}/secrets:/secrets
+      - ${HEALTH_PRIVATE_DIR:-../private}/documents:/documents
+      - ${HEALTH_PRIVATE_DIR:-../private}/backups:/backups
+    mem_limit: 2g
+    networks: [database]
+
+volumes:
+  pgdata:
+  hermes_home:
+
+networks:
+  database:
+    internal: true
+  proxy:
+    internal: true
+  agent:
+    internal: true
+  ingress: {}
+  model_egress: {}
+
+secrets:
+  postgres_superuser_password:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_superuser_password
+  postgres_migrator_password:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_migrator_password
+  postgres_agent_password:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_agent_password
+  postgres_web_read_password:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_web_read_password
+  postgres_web_write_password:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_web_write_password
+  postgres_stats_writer_password:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_stats_writer_password
+  health_proxy_token:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/health_proxy_token
+  health_local_proxy_token:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/health_local_proxy_token
+  medical_api_token:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/medical_api_token
+  local_admin_htpasswd:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/local_admin.htpasswd
+  tls_crt:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/tls.crt
+  tls_key:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/tls.key
+  oauth2_client_secret:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/oauth2_client_secret
+  oauth2_cookie_secret:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/oauth2_cookie_secret
+  oauth2_allowed_emails:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/oauth2_allowed_emails

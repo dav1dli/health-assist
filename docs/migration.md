@@ -30,7 +30,7 @@ once the cutover is complete and the legacy app is shut down.
 | 5 | Create a local baseline database and load the bundle | Workstation | done |
 | 6 | Rebuild the derived wellbeing stats (`health-assist stats refresh`, about 15 min for full history) | Workstation | done |
 | 7 | Run and check the new app locally | Workstation | after the port |
-| 8 | Set up the target host from a fresh bundle | Target host | |
+| 8 | Set up the target host from a fresh bundle: `bash src/scripts/bootstrap.sh --bundle … --password-file …` ([deployment-local.md](deployment-local.md) §5) | Target host | |
 | 9 | Cut over: stop the legacy app; keep its volume and last dump until the new setup is accepted | Legacy host | |
 | 10 | Delete this file | Repo | |
 

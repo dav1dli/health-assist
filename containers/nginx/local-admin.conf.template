@@ -1,0 +1,23 @@
+# Local-admin listener: Basic Auth against private/secrets/local_admin.htpasswd, reachable
+# only from HEALTH_ADMIN_ALLOW_CIDRS and published on HEALTH_ADMIN_BIND (a LAN address or
+# loopback). Never the Google path. The backend treats the identity as the local admin
+# only together with this listener's own token.
+server {
+    listen 9443 ssl;
+    http2 on;
+    server_name ${HEALTH_ADMIN_HOST};
+    include /tmp/nginx/snippets/tls.conf;
+    include /tmp/nginx/snippets/admin-allow.conf;
+
+    auth_basic "Health Assist local admin";
+    auth_basic_user_file /run/secrets/local_admin_htpasswd;
+
+    location / {
+        include /tmp/nginx/snippets/proxy-common.conf;
+        proxy_set_header X-Health-Auth-Method "local";
+        proxy_set_header X-Health-Subject $remote_user;
+        proxy_set_header X-Health-Proxy-Token "${HEALTH_LOCAL_PROXY_TOKEN}";
+        set $health_web http://${WEB_UPSTREAM};
+        proxy_pass $health_web;
+    }
+}

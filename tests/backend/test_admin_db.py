@@ -171,7 +171,7 @@ def test_system_status(env, client):
     assert body["database"]["schema_version"] == versions[-1] and body["database"]["server_version"]
     assert body["migrations"] == {"applied": versions, "pending": [], "changed": [], "unknown": []}
     assert body["jobs"]["worker_running"] is False and body["jobs"]["queue_limit"] == 4
-    assert body["backup"]["status"] == "not_configured"
+    assert body["backup"]["status"] in ("never", "ok", "failed") and "note" not in body["backup"]
     with superuser(env["HEALTH_DB_NAME"]) as holder:
         holder.execute("SELECT pg_advisory_lock(%s)", (WORKER_LOCK,))
         assert ok(client.get("/api/admin/system-status", headers=LOCAL))["jobs"]["worker_running"] is True

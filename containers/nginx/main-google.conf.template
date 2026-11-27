@@ -1,0 +1,62 @@
+# Main HTTPS listener with Google sign-in (HEALTH_GOOGLE_SIGNIN=on, Compose profile google).
+# nginx asks oauth2-proxy (auth_request) whether the session is valid and takes the verified
+# email from its answer; the backend maps it to a role through access.principals.
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name ${HEALTH_PUBLIC_HOST};
+    include /tmp/nginx/snippets/tls.conf;
+    include /tmp/nginx/snippets/https-allow.conf;
+
+    # Session check (internal only: a client asking for /oauth2/auth gets 404).
+    location = /oauth2/auth {
+        internal;
+        set $health_oauth2 http://${OAUTH2_UPSTREAM};
+        proxy_pass $health_oauth2;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Uri $request_uri;
+        proxy_connect_timeout 5s;
+    }
+
+    # Sign-in, callback and sign-out pages of oauth2-proxy.
+    location /oauth2/ {
+        set $health_oauth2 http://${OAUTH2_UPSTREAM};
+        proxy_pass $health_oauth2;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Auth-Request-Redirect "";
+        proxy_connect_timeout 5s;
+    }
+
+    location / {
+        auth_request /oauth2/auth;
+        auth_request_set $health_email $upstream_http_x_auth_request_email;
+        auth_request_set $health_session_cookie $upstream_http_set_cookie;
+        add_header Set-Cookie $health_session_cookie;
+        error_page 401 = @sign_in;
+
+        include /tmp/nginx/snippets/proxy-common.conf;
+        proxy_set_header X-Health-Auth-Method "google";
+        proxy_set_header X-Health-Subject $health_email;
+        proxy_set_header X-Health-Proxy-Token "${HEALTH_PROXY_TOKEN}";
+        set $health_web http://${WEB_UPSTREAM};
+        proxy_pass $health_web;
+    }
+
+    location @sign_in {
+        default_type application/json;
+        if ($uri ~ ^/api/) {
+            return 401 '{"error":"sign_in_required","message":"Sign-in is required."}';
+        }
+        return 302 /oauth2/start?rd=$uri;
+    }
+}

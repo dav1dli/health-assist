@@ -53,7 +53,7 @@ Sections marked **Proposed** are recommendations still open for decision.
 | Google sign-in | `containers/` | oauth2-proxy in front of the web app for Google accounts |
 | Medical API | `src/backend/` | Token-authenticated read-only REST and MCP service for the agent |
 | Hermes agent | `agent/` | Chat agent (Telegram channel), part of the standard deployment; uses the medical API/MCP tools, bound to a subject |
-| Scripts | `src/scripts/` | Bootstrap, bundle export/import, backup and restore |
+| Scripts | `src/scripts/`, CLI | `bootstrap.sh` (host); `secrets`, `backup` and `bundle` CLI groups (tools container) |
 
 ## Communication Paths
 
@@ -103,6 +103,8 @@ Nginx authenticates; the backend authorizes.
   Basic Auth on a separate listener reachable only from the LAN.
 - Nginx always overwrites two headers, the identity and the authentication method, so
   clients cannot supply them. The backend is reachable only through Nginx.
+- Without Google sign-in configured, the main listener answers 503 and never proxies: there is
+  no unauthenticated way in, and the local administrator uses the LAN-only listener.
 - The backend maps the identity to a role and a subject using the `access.principals`
   table. An identity with no entry gets no access. The local administrator is always
   `admin`. A Google account becomes `admin` only by an explicit entry.

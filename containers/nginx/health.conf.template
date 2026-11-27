@@ -1,0 +1,10 @@
+# Container health check (loopback only, plain HTTP, no backend involved).
+server {
+    listen 127.0.0.1:8081;
+    location = /healthz {
+        return 204;
+    }
+    location / {
+        return 404;
+    }
+}

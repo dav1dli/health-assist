@@ -1,0 +1,14 @@
+# Main HTTPS listener without Google sign-in (HEALTH_GOOGLE_SIGNIN=off, the default). It
+# never proxies to the backend: there is no unauthenticated way in. Use the local-admin
+# listener (Basic Auth) until Google sign-in is configured (docs/deployment-local.md).
+server {
+    listen 8443 ssl;
+    server_name ${HEALTH_PUBLIC_HOST};
+    include /tmp/nginx/snippets/tls.conf;
+    include /tmp/nginx/snippets/https-allow.conf;
+
+    location / {
+        default_type text/plain;
+        return 503 "Google sign-in is not enabled on this host (HEALTH_GOOGLE_SIGNIN=off). Use the local admin listener.\n";
+    }
+}

@@ -7,10 +7,30 @@ import { useApi } from '../../../api/client.ts';
 import type { Job, SystemStatus } from '../../../api/types.ts';
 import { Link } from '../../../app/router.tsx';
 import { Async, Badge, PageHeader } from '../../../components/States.tsx';
-import { dateTime } from '../../../lib/format.ts';
+import { dateTime, shortHash } from '../../../lib/format.ts';
 import { JOB_LABELS, JobRequestForm } from './JobRequestForm.tsx';
 
 const STATE_TONE: Record<string, 'good' | 'warn' | 'bad' | 'info' | 'neutral'> = { succeeded: 'good', queued: 'info', running: 'info', failed: 'bad', cancelled: 'neutral', interrupted: 'warn' };
+
+const BACKUP_TONE: Record<string, 'good' | 'warn' | 'bad' | 'neutral'> = { ok: 'good', failed: 'bad', never: 'warn', unknown: 'neutral' };
+const BACKUP_LABEL: Record<string, string> = { ok: 'ok', failed: 'last attempt failed', never: 'no backup yet', unknown: 'unknown' };
+
+function megabytes(bytes: number): string {
+  return `${(bytes / 1048576).toFixed(bytes < 10485760 ? 1 : 0)} MB`;
+}
+
+// Last good backup (time, size, file and a short hash); a failed latest attempt adds its error code.
+function backupDetail(backup: SystemStatus['backup']): string {
+  if (backup.note) return backup.note;
+  const parts: string[] = [];
+  if (backup.last_backup_at) parts.push(`last ${dateTime(backup.last_backup_at)}`);
+  if (backup.size_bytes != null) parts.push(megabytes(backup.size_bytes));
+  if (backup.file_name) parts.push(backup.file_name);
+  if (backup.sha256) parts.push(`sha256 ${shortHash(backup.sha256)}`);
+  if (backup.status === 'failed' && backup.last_attempt_at) parts.push(`failed ${dateTime(backup.last_attempt_at)} (${backup.last_error ?? 'error'})`);
+  if (backup.status === 'never') parts.push('run health-assist backup create');
+  return parts.join(' · ');
+}
 
 export function JobState({ state }: { state: string }) {
   return <Badge tone={STATE_TONE[state] ?? 'neutral'}>{state}</Badge>;
@@ -31,7 +51,8 @@ export default function Operations() {
           <dd className="muted">{data.migrations ? `${data.migrations.pending.length} pending · ${data.migrations.changed.length} changed · ${data.migrations.unknown.length} unknown` : 'database unavailable'}</dd></div>
         <div><dt>Job worker</dt><dd>{data.jobs ? <Badge tone={data.jobs.worker_running ? 'good' : 'warn'}>{data.jobs.worker_running ? 'running' : 'not running'}</Badge> : '—'}</dd>
           <dd className="muted">{data.jobs ? `${data.jobs.active.length} of ${data.jobs.queue_limit} active` : ''}</dd></div>
-        <div><dt>Backups</dt><dd><Badge tone="warn">{data.backup.status.replace(/_/g, ' ')}</Badge></dd><dd className="muted">{data.backup.note ?? (data.backup.last_backup_at ? dateTime(data.backup.last_backup_at) : '')}</dd></div>
+        <div><dt>Backups</dt><dd><Badge tone={BACKUP_TONE[data.backup.status] ?? 'neutral'}>{BACKUP_LABEL[data.backup.status] ?? data.backup.status.replace(/_/g, ' ')}</Badge></dd>
+          <dd className="muted">{backupDetail(data.backup)}</dd></div>
         <div><dt>App</dt><dd>{data.app_version}</dd></div>
       </dl>
       {data.migrations && (data.migrations.pending.length > 0 || data.migrations.changed.length > 0) && <div className="banner banner-warning" role="alert"><div>

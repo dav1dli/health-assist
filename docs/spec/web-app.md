@@ -267,8 +267,12 @@ local admin can be resolved (`auth_method=local` ⇒ admin without a DB lookup).
 | Local admin listener | nginx `auth_basic` with a dedicated htpasswd | separate port or hostname, LAN-only `allow`/`deny`; never the Google path |
 | Backend | uvicorn on an `internal` network, no published port | reachable only from nginx |
 
-(Proposed) Use `auth_request` instead of today's "oauth2-proxy as upstream" so nginx, not
-oauth2-proxy, sets the identity headers.
+Implemented with `auth_request` (not "oauth2-proxy as upstream"), so nginx, not oauth2-proxy,
+sets the identity headers (`containers/nginx/`). Without Google sign-in (`HEALTH_GOOGLE_SIGNIN=off`,
+the default) the main listener answers 503 and never proxies; only the local-admin listener
+reaches the app. With oauth2-proxy down the main listener fails closed (500). The oauth2-proxy
+allowlist file stays as the outer gate; `access.principals` decides the role
+([deployment-local.md](../deployment-local.md)).
 
 ### 5.2 Header contract (nginx → backend)
 
@@ -447,7 +451,7 @@ Decisions for the admin slice (`health_assist/{operations,jobs,validation,deleti
 | # | Topic | Decision |
 |---|---|---|
 | 1 | Roles | Every `/api/admin/*` route requires `admin` (checked once per router; a unit test enumerates every admin route and asserts user, reader and unknown identities get 403). Data that belongs to a subject (deletion, intake) is scoped by §8 #4: `?subject=` or the default subject; another subject's row is 404. Reads use `health_web_read`; writes and the principal audit use `health_web_write`. |
-| 2 | System status | `GET /api/admin/system-status` → `{app_version, database:{state, server_version, schema_version, latest_schema_file}, migrations:{applied, pending, changed, unknown}, jobs:{active, queue_limit, worker_running, kinds}, backup}`. Always 200 for admins: with the database down `state` is `unavailable` and `migrations`/`jobs` are null (only the local admin can reach it then). `worker_running` = some session holds the `ops_worker` advisory lock (`pg_locks`). `backup` is explicitly `{status:'not_configured', last_backup_at:null, last_result:null}` until the backup slice exists. |
+| 2 | System status | `GET /api/admin/system-status` → `{app_version, database:{state, server_version, schema_version, latest_schema_file}, migrations:{applied, pending, changed, unknown}, jobs:{active, queue_limit, worker_running, kinds}, backup}`. Always 200 for admins: with the database down `state` is `unavailable` and `migrations`/`jobs` are null (only the local admin can reach it then). `worker_running` = some session holds the `ops_worker` advisory lock (`pg_locks`). `backup` (005) = `{status, last_backup_at, file_name, size_bytes, sha256, last_attempt_at, last_result, last_error}` from `ops.backups`: `status` is `ok` (latest attempt succeeded), `failed` (latest attempt failed; the last good backup is still reported) or `never`; `unknown` with a `note` when the database is unavailable, the schema is empty or `ops.backups` is missing. |
 | 3 | Job requests | `POST /api/admin/jobs {kind, params, reason 5–500, confirmed:true, request_id}`; kinds `database_check`, `validate_clinical`, `refresh_wellbeing` (`import_clinical` is not requestable). The subject comes only from `?subject=`: `database_check` takes none (400), `validate_clinical` without one checks every subject, `refresh_wellbeing` without one uses the default subject. New → 202, identical repeat of the same `request_id` → 200 with the existing job, same id with other content → 409 `request_conflict`, ≥4 queued/running → 409 `queue_full`, function rejects → 400 `invalid_job_request`. |
 | 4 | Jobs list/detail/cancel | `GET /api/admin/jobs?before=<job id>&limit=1–100 (25)` → `{items, next_cursor}` newest first; `GET /api/admin/jobs/{id}` → `{job, result, events≤100, events_truncated}`. `POST …/{id}/cancel {reason}`: unknown → 404 `job_not_found`, not queued → 409 `job_not_cancellable`. |
 | 5 | Worker | `health_assist/jobs.py`: registry `{kind: handler}`; runs as `health_stats_writer` holding the session lock `ops_worker` on a control connection, recovers interrupted jobs when it takes the lock, claims with `ops.start_next_job`, runs the handler on a separate connection (10 min statement timeout), then `ops.record_job_result` + `ops.finish_job` in one transaction. Handler exceptions fail the job with `operation_failed` (type name only stored/logged); a kind without a handler fails with `not_implemented`. Actor `worker:<host name>`. `jobs worker` polls every `HEALTH_WORKER_POLL_SECONDS` (default 5), waits out a held lock or a lost connection, and stops after the current job on SIGTERM/SIGINT. `jobs run-next` exits 1 when busy or when the job failed. |

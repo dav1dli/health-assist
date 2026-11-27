@@ -202,7 +202,11 @@ export type SystemStatus = {
   database: { state: string; server_version: string | null; schema_version: string | null; latest_schema_file: string | null };
   migrations: { applied: string[]; pending: string[]; changed: string[]; unknown: string[] } | null;
   jobs: { active: Job[]; queue_limit: number; worker_running: boolean; kinds: string[] } | null;
-  backup: { status: string; last_backup_at: string | null; last_result: string | null; note?: string };
+  backup: {
+    status: 'ok' | 'failed' | 'never' | 'unknown' | string; last_backup_at: string | null; file_name: string | null;
+    size_bytes: number | null; sha256: string | null; last_attempt_at: string | null; last_result: string | null;
+    last_error: string | null; note?: string;
+  };
 };
 export type DeletionPlan = {
   document_id: number; subject: string; filename: string; source_sha256: string; upload_id: string | null; revision: number | null;

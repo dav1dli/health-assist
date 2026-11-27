@@ -145,8 +145,31 @@ def cancel_job(conn: psycopg.Connection, job_id: uuid.UUID, reason: str, actor: 
 
 # ---- System status --------------------------------------------------------------------------
 
-BACKUP_NOT_CONFIGURED = {"status": "not_configured", "last_backup_at": None, "last_result": None,
-                         "note": "backups are not tracked yet"}
+BACKUP_FIELDS = ("last_backup_at", "file_name", "size_bytes", "sha256", "last_attempt_at", "last_result",
+                 "last_error")
+
+
+def _backup_unknown(note: str) -> dict:
+    return {"status": "unknown", **dict.fromkeys(BACKUP_FIELDS), "note": note}
+
+
+def backup_status(conn: psycopg.Connection) -> dict:
+    """The backup history in ``ops.backups`` (005): ``status`` is ``ok`` (the latest attempt
+    succeeded), ``failed`` (the latest attempt failed; the last good backup is still
+    reported) or ``never``. ``last_backup_at``/``file_name``/``size_bytes``/``sha256``
+    describe the latest successful backup."""
+    last = conn.execute("SELECT finished_at, result, error_code FROM ops.backups "
+                        "ORDER BY finished_at DESC, id DESC LIMIT 1").fetchone()
+    good = conn.execute("SELECT finished_at, file_name, size_bytes, sha256 FROM ops.backups "
+                        "WHERE result = 'succeeded' ORDER BY finished_at DESC, id DESC LIMIT 1").fetchone()
+    body = {"status": "never", **dict.fromkeys(BACKUP_FIELDS)}
+    if last is not None:
+        body.update(status="ok" if last["result"] == "succeeded" else "failed", last_attempt_at=last["finished_at"],
+                    last_result=last["result"], last_error=last["error_code"])
+    if good is not None:
+        body.update(last_backup_at=good["finished_at"], file_name=good["file_name"], size_bytes=good["size_bytes"],
+                    sha256=good["sha256"])
+    return body
 
 
 def worker_running(conn: psycopg.Connection) -> bool:
@@ -172,7 +195,7 @@ def system_status(settings, conn: psycopg.Connection | None, app_version: str) -
                      "latest_schema_file": latest},
         "migrations": None,
         "jobs": None,
-        "backup": BACKUP_NOT_CONFIGURED,
+        "backup": _backup_unknown("database unavailable"),
     }
     if conn is None:
         return body
@@ -183,7 +206,15 @@ def system_status(settings, conn: psycopg.Connection | None, app_version: str) -
     body["migrations"] = {"applied": list(listing.applied), "pending": list(listing.pending),
                           "changed": list(listing.changed), "unknown": list(listing.unknown)}
     if state.state == "schema_empty":
+        body["backup"] = _backup_unknown("schema not initialized")
         return body
+    try:
+        with conn.transaction():  # a savepoint: a schema before 005 has no ops.backups
+            body["backup"] = backup_status(conn)
+    except psycopg.Error as exc:
+        if exc.sqlstate not in db.SCHEMA_MISSING_SQLSTATES and exc.sqlstate != "42501":
+            raise
+        body["backup"] = _backup_unknown("no backup history in this schema version (run db migrate)")
     try:
         with conn.transaction():  # a savepoint: an outdated schema may lack a table or grant
             body["jobs"] = {"active": active_jobs(conn), "queue_limit": QUEUE_LIMIT,

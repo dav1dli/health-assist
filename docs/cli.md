@@ -4,8 +4,8 @@
 
 `health-assist` is the one command line for operating Health Assist: database state,
 migrations and validation, settings, subjects and their profiles, web access, derived
-wellbeing stats, the job queue and worker, document deletion, the intake queue (read-only), data bundles and the web
-server. Every command below has a summary, a description, the database login it uses and
+wellbeing stats, the job queue and worker, document deletion, the intake queue (read-only), data bundles, backups,
+deployment secrets and the web server. Every command below has a summary, a description, the database login it uses and
 whether it changes data.
 
 ## Running it
@@ -68,6 +68,10 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`bundle verify`](#bundle-verify) | Check a bundle's members against its manifest (no database). | none | no |
 | [`bundle load`](#bundle-load) | Load a verified bundle into an empty baseline database. | health_migrator | yes |
 | [`bundle export-legacy`](#bundle-export-legacy) | Export the legacy database (migrations 001-034) as a baseline bundle. | health_migrator (legacy database) | no |
+| [`backup create`](#backup-create) | Write an encrypted backup bundle, apply retention and record it. | health_migrator | yes |
+| [`backup list`](#backup-list) | Show the recorded backups, newest first, and whether each file is still on disk. | health_web_read | no |
+| [`secrets init`](#secrets-init) | Create the missing deployment secret files; never overwrites one. | none | no |
+| [`secrets status`](#secrets-status) | List the deployment secret files: present or missing, and their mode. | none | no |
 | [`web serve`](#web-serve) | Run the web backend (API and built UI) on HEALTH_BIND_HOST:HEALTH_BIND_PORT. | health_web_read, health_web_write | yes |
 | [`agent serve`](#agent-serve) | Run the agent API for Hermes (token-authenticated REST and MCP, read-only). | health_agent | no |
 | [`agent smoke`](#agent-smoke) | Call every agent API endpoint and MCP tool once and report status and shape only. | none | no |
@@ -1127,6 +1131,113 @@ Examples:
 
 ```sh
 health-assist bundle export-legacy --pg-host 127.0.0.1 --pg-port 5432 --pg-dbname health_assistant --pg-user health_migrator --pg-password-file private/legacy-migrator.pw --documents private/documents --output private/legacy.bundle --password-file private/bundle.pw
+```
+
+### `backup create`
+
+Write an encrypted backup bundle, apply retention and record it.
+
+Takes the backup lock, checks that HEALTH_BACKUP_DIR has at least three times the size of the last backup and at least --min-free-mb free, then runs `bundle export` into health-assist-backup-<UTC timestamp>.bundle with the password from HEALTH_BACKUP_PASSWORD_FILE: every carried table, the evidence files of HEALTH_DOCUMENTS_DIR and the carried secrets of HEALTH_SECRETS_DIR (TLS, local-admin htpasswd, agent token, Google sign-in files; database passwords and proxy tokens are not carried). Everything is streamed into encrypted members; a failed run leaves no file. Only after success the oldest health-assist-backup-*.bundle files beyond --keep are deleted. The attempt (time, result, file name, size, SHA-256 of the encrypted file or an error code) is recorded in ops.backups and shown in Admin > Operations. Restore with `bundle load` into an empty database.
+
+- Login: health_migrator
+- Changes data: yes
+
+```text
+health-assist backup create [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--keep N` | backups to keep, newest first (default: HEALTH_BACKUP_KEEP) |
+| `--min-free-mb MIB` | refuse unless this much space is free (default: HEALTH_BACKUP_MIN_FREE_MB) |
+| `--no-documents` | leave out the evidence files of HEALTH_DOCUMENTS_DIR (database only) |
+| `--no-secrets` | leave out the carried secrets (TLS, htpasswd, agent token, Google sign-in) |
+| `--verbose` | print one line per table (to stderr) |
+
+Examples:
+
+```sh
+health-assist backup create
+health-assist backup create --keep 14 --min-free-mb 4096
+```
+
+### `backup list`
+
+Show the recorded backups, newest first, and whether each file is still on disk.
+
+Reads ops.backups: finish time, result, size, file name, whether the file is still in HEALTH_BACKUP_DIR (retention deletes old ones) and the SHA-256 of the encrypted file or the error code.
+
+- Login: health_web_read
+- Changes data: no
+
+```text
+health-assist backup list [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--limit N` | rows to show (default: 20) (default: 20) |
+| `--json` | print as JSON |
+
+Examples:
+
+```sh
+health-assist backup list
+health-assist backup list --limit 5 --json
+```
+
+### `secrets init`
+
+Create the missing deployment secret files; never overwrites one.
+
+In HEALTH_SECRETS_DIR (private/secrets): first copies the secrets a loaded bundle carried (--adopt-from: TLS pair, local_admin.htpasswd, medical_api_token, oauth2_* files; legacy names are accepted and a legacy JSON agent token is unwrapped), then generates what is still missing: the six PostgreSQL passwords, both proxy tokens, the agent token, the oauth2-proxy cookie secret, the backup password, a self-signed TLS certificate for --hosts (ECDSA P-256, 825 days) and the local-admin htpasswd (SHA-512 crypt) from a password on stdin or in a file. Files are created 0600 with O_EXCL. Prints one line per secret with its state, never a value. oauth2_client_secret and oauth2_allowed_emails come from the operator (Google sign-in only). Exit status 1 when a required secret is still missing.
+
+- Login: none
+- Changes data: no
+
+```text
+health-assist secrets init [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--dir DIR` | secrets directory (default: HEALTH_SECRETS_DIR) |
+| `--hosts LIST` | comma-separated host names and IP addresses for a self-signed certificate (first one is the common name; default: localhost,127.0.0.1) (default: localhost,127.0.0.1) |
+| `--admin-user NAME` | local admin user name for a new htpasswd (default: admin) (default: admin) |
+| `--admin-password-stdin` | read the local admin password from the first line of standard input |
+| `--admin-password-file FILE` | read the local admin password from FILE |
+| `--only NAMES` | generate only these comma-separated secrets (adoption is not restricted), e.g. the database passwords before PostgreSQL first starts |
+| `--adopt-from DIR` | secrets written by `bundle load --secrets-out`: carried secrets (TLS, htpasswd, agent token, Google sign-in) are copied from here where missing |
+
+Examples:
+
+```sh
+health-assist secrets init --hosts health.example.lan,192.168.1.20 --admin-password-stdin
+health-assist secrets init --only postgres_superuser_password,postgres_migrator_password
+health-assist secrets init --adopt-from /secrets/from-bundle --admin-password-file /run/pw
+```
+
+### `secrets status`
+
+List the deployment secret files: present or missing, and their mode.
+
+Shows every secret file the deployment uses with whether it exists and its mode (flags files readable by group or others), never a value. Exit status 1 when a secret other than the optional Google sign-in files is missing.
+
+- Login: none
+- Changes data: no
+
+```text
+health-assist secrets status [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--dir DIR` | secrets directory (default: HEALTH_SECRETS_DIR) |
+
+Examples:
+
+```sh
+health-assist secrets status
 ```
 
 ### `web serve`

@@ -14,7 +14,7 @@ Code: `src/backend/health_assist/bundle/`. Test: `tests/bundle/run_bundle_test.s
 | Bootstrap from the legacy system | legacy database (migrations 001–034) | `export-legacy`, then `load` |
 | Recovery after loss of a host | backup bundle | `load` into a fresh baseline database |
 | Move to another host or the cloud | running baseline database | `export`, then `load` |
-| Backup | running baseline database | `export` (retention and free-space checks are handled by the backup job) |
+| Backup | running baseline database | `backup create` (wraps `export`: free-space preflight, retention, history in `ops.backups`; docs/deployment-local.md) |
 
 ## 2. Format (`health-assist-bundle-v1`)
 
@@ -38,7 +38,7 @@ sequential names because ZIP member names are not encrypted.
 A bundle of another schema version is refused. When the schema moves past the baseline,
 the loader gains a mapping step for older bundles (as the legacy exporter does today).
 Migrations that leave every carried table's columns unchanged keep the `001_baseline`
-layout (`LAYOUT_COMPATIBLE_MIGRATIONS`: `002_admin_jobs`, `004_wellbeing`); migrations that only remove a
+layout (`LAYOUT_COMPATIBLE_MIGRATIONS`: `002_admin_jobs`, `004_wellbeing`, `005_backups`); migrations that only remove a
 carried table are handled as in §4 (`TABLE_REMOVING_MIGRATIONS`: `003_profile_without_muscle_mass`
 removes `profile.muscle_mass_entries`). A unit test requires every schema file to be in one
 of the two lists, so a new migration forces this decision.
@@ -82,7 +82,8 @@ Any other table missing from the target is an error (schema not applied).
 Rebuilt, never carried: the derived wellbeing tables (sleep, weight, blood pressure, heart
 rate including resting heart rate, SpO₂ from 004). After a load they are empty; a `refresh_wellbeing` job per subject rebuilds them.
 Also not carried: `schema_migrations` (the runner writes its own rows), `ops.lock_ids` (seeded
-by the baseline) and database roles (created by `roles.sql`).
+by the baseline), `ops.job_results`, `ops.backups` (005; a restored host starts its own backup
+history) and database roles (created by `roles.sql`).
 
 ## 5. Load Procedure
 

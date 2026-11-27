@@ -44,4 +44,9 @@ Defaults suit the container deployment (`/run/secrets/...`). Lists are comma-sep
 | `HEALTH_AGENT_RATE_LIMIT` | `120` | Agent API requests per client address per minute (429 beyond). |
 | `HEALTH_AGENT_URL` | `http://medical-api:8000` | Base URL `agent smoke` calls. |
 | `HEALTH_WORKER_POLL_SECONDS` | `5` | Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker holds the lock, and after a lost database connection. |
+| `HEALTH_SECRETS_DIR` | `/run/secrets` | Directory of the deployment secret files: `secrets init` creates the missing ones there and `backup create` copies the carried ones (TLS, local-admin htpasswd, agent token, Google sign-in) into the bundle. The tools container mounts `private/secrets` here. |
+| `HEALTH_BACKUP_DIR` | `/backups` | Directory `backup create` writes encrypted backup bundles to (the tools container mounts `private/backups` here). Retention only ever deletes `health-assist-backup-*.bundle` files in it. |
+| `HEALTH_BACKUP_PASSWORD_FILE` | `/run/secrets/backup_password` | File holding the backup bundle password (mode 0600). Keep a copy off the host: without it a backup cannot be restored. |
+| `HEALTH_BACKUP_KEEP` | `7` | Backups `backup create` keeps (the newest N; older ones are deleted only after a successful new backup). |
+| `HEALTH_BACKUP_MIN_FREE_MB` | `1024` | Free space (MiB) the backup directory must have before a backup starts; the check also requires three times the size of the last backup. |
 | `HEALTH_LOG_LEVEL` | `INFO` | Log level: DEBUG, INFO, WARNING or ERROR. |

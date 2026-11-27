@@ -1,0 +1,13 @@
+# Optional overlay: publish PostgreSQL on the host loopback interface for administration
+# (psql, a GUI client). Enable it by adding it to COMPOSE_FILE in .env:
+#   COMPOSE_FILE=containers/compose.yaml:containers/compose.db-admin.yaml
+# The database network is internal (no published ports), so the overlay adds a separate
+# bridge network for the published port. Bound to 127.0.0.1 only.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${HEALTH_POSTGRES_PORT:-55432}:5432"
+    networks: [database, db_admin]
+
+networks:
+  db_admin: {}

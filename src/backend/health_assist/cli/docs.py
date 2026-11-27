@@ -19,8 +19,8 @@ CLI_INTRO = """\
 
 `health-assist` is the one command line for operating Health Assist: database state,
 migrations and validation, settings, subjects and their profiles, web access, derived
-wellbeing stats, the job queue and worker, document deletion, the intake queue (read-only), data bundles and the web
-server. Every command below has a summary, a description, the database login it uses and
+wellbeing stats, the job queue and worker, document deletion, the intake queue (read-only), data bundles, backups,
+deployment secrets and the web server. Every command below has a summary, a description, the database login it uses and
 whether it changes data.
 
 ## Running it

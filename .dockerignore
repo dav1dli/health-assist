@@ -1,0 +1,12 @@
+# Build context of containers/Dockerfile is the repository root. Send only what the image
+# needs: never private/ (data, secrets, backups), node_modules, builds or git history.
+*
+!src/backend/pyproject.toml
+!src/backend/health_assist/
+!src/db/
+!src/web/
+src/web/node_modules/
+src/web/dist/
+src/web/tests/
+**/__pycache__/
+**/*.pyc

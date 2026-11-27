@@ -63,6 +63,13 @@ def _positive(value: str, name: str) -> int:
     return number
 
 
+def _non_negative(value: str, name: str) -> int:
+    number = _integer(value, name)
+    if number < 0:
+        raise ConfigError(f"{name} must not be negative")
+    return number
+
+
 def _cache_seconds(value: str, name: str) -> int:
     number = _integer(value, name)
     if not 0 <= number <= 60:
@@ -205,6 +212,24 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("HEALTH_WORKER_POLL_SECONDS", "5",
             "Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker "
             "holds the lock, and after a lost database connection.", "worker_poll_seconds", _positive),
+    Setting("HEALTH_SECRETS_DIR", "/run/secrets",
+            "Directory of the deployment secret files: `secrets init` creates the missing ones there and "
+            "`backup create` copies the carried ones (TLS, local-admin htpasswd, agent token, Google sign-in) "
+            "into the bundle. The tools container mounts `private/secrets` here.",
+            "secrets_dir", _optional_path),
+    Setting("HEALTH_BACKUP_DIR", "/backups",
+            "Directory `backup create` writes encrypted backup bundles to (the tools container mounts "
+            "`private/backups` here). Retention only ever deletes `health-assist-backup-*.bundle` files in it.",
+            "backup_dir", _optional_path),
+    Setting("HEALTH_BACKUP_PASSWORD_FILE", "/run/secrets/backup_password",
+            "File holding the backup bundle password (mode 0600). Keep a copy off the host: without it a backup "
+            "cannot be restored.", "backup_password_file", _optional_path, secret_file=True),
+    Setting("HEALTH_BACKUP_KEEP", "7",
+            "Backups `backup create` keeps (the newest N; older ones are deleted only after a successful new "
+            "backup).", "backup_keep", _positive),
+    Setting("HEALTH_BACKUP_MIN_FREE_MB", "1024",
+            "Free space (MiB) the backup directory must have before a backup starts; the check also requires "
+            "three times the size of the last backup.", "backup_min_free_mb", _non_negative),
     Setting("HEALTH_LOG_LEVEL", "INFO", "Log level: DEBUG, INFO, WARNING or ERROR.", "log_level", _log_level),
 )
 
@@ -248,6 +273,11 @@ class Settings:
     agent_rate_limit: int
     agent_url: str
     worker_poll_seconds: int
+    secrets_dir: Path | None
+    backup_dir: Path | None
+    backup_password_file: Path | None
+    backup_keep: int
+    backup_min_free_mb: int
     log_level: str
     sources: Mapping[str, str] = field(default_factory=dict, compare=False)
 

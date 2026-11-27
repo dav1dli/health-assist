@@ -1,0 +1,4 @@
+name: medical-intake
+version: 0.2.3
+description: Explicitly consented private Telegram medical uploads to the draft-only intake service.
+author: local
