@@ -9,14 +9,14 @@ legacy database) and the bundle importer (loads the baseline). Scope and rules c
 
 | Topic | Rule |
 |---|---|
-| Subject | Every legacy row belongs to subject `'local'`. The exporter writes it as the bundle's source subject. The importer maps it to the target subject (default: the subject with `is_default`, seeded as `'default'`). Tables that had no `subject_key` get the target subject. |
+| Subject | Every legacy row belongs to subject `'local'`. The exporter writes it as `'default'`, the bundle's only subject. The importer maps it to the target subject (default: the subject with `is_default`, seeded as `'default'`). Tables that had no `subject_key` get the target subject. |
 | Schema renames | `wellbeing_stats` → `wellbeing`; `wellbeing_profile` → `profile`. `health`, `intake`, `assay`, `ops` keep their names. New: `access` (empty after load). |
 | Day columns | `sleep_day`, `weight_day`, `bp_day`, `heart_day`, `activity_day` → `day`. |
 | Identity ids | Ids are preserved, so every FK stays valid. Insert with `OVERRIDING SYSTEM VALUE`, then `setval` each identity sequence to `max(id)` (tables: `health.import_runs`, `source_files`, `source_records`, `observations`, `documents`, `medication_orders`, `pharmacy_items`, `intake_laboratory_results`, `intake.decisions`, `intake.review_intents`, `ops.job_events`, `profile.*` `revision`). |
 | Load order | Parents before children: subjects (seed exists) → `import_runs` → `source_files` → `source_records` → `observations` → `observation_sources` → `quality_issues` → `health.documents` → `intake.documents` → `proposals` → `decisions` → `review_cards` → `review_intents` → `accepted_intakes` → `medication_orders`, `pharmacy_sales` → `pharmacy_items`, `intake_laboratory_results` → `document_deletions` → `assay.*` → `profile.*` → `wellbeing.activity_sources` → activity days/hours/workouts → their evidence → `workout_heart_rate` → `*_imports` → `ops.jobs` → `ops.job_events`. Load in one transaction as `health_migrator`. |
 | Actor columns | Limits grow from 120/200 to 320 characters. Values are copied unchanged. |
 | Raw values | Raw units, offsets (`timezone_name`), payloads, flags JSONB on observations, epoch milliseconds, hashes and reference text are copied verbatim. Clinical evidence is never re-normalized. |
-| New CHECKs | The baseline adds size and format checks (§6). The exporter validates every row against them and stops with a structural error report instead of truncating or rewriting data. |
+| New CHECKs | The baseline adds size and format checks (§6). The exporter's preflight counts rows that break them and stops with a structural error report instead of truncating or rewriting data; the load re-checks every row against the baseline constraints in its transaction. |
 | Not carried | `health.schema_migrations` (the runner writes its own rows); all derived wellbeing tables (§4); legacy database roles. |
 
 ### 1.1 Offset conversion

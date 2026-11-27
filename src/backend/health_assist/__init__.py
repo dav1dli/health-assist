@@ -1,0 +1,1 @@
+"""Health Assist backend package."""

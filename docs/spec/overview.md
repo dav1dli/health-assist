@@ -13,6 +13,7 @@ This file is the entry point to the specification. Details live in:
 |---|---|
 | [data-model.md](data-model.md) | Schemas, tables, database roles, invariants, baseline changes |
 | [legacy-mapping.md](legacy-mapping.md) | Table and column mapping from the legacy schema to the baseline, for the bundle exporter |
+| [bundle.md](bundle.md) | Encrypted data bundle: format, export/verify/load commands, security properties, carried vs rebuilt data |
 | [clinical.md](clinical.md) | Clinical documents: bundle format, import, normalization, assays, deletion, read tools, current intake |
 | [wellbeing.md](wellbeing.md) | Device data: import pipelines, per-metric derivation rules, profile, stats refresh |
 | [web-app.md](web-app.md) | Web backend and UI: endpoints, screens, menu, roles, identity, startup behaviour |

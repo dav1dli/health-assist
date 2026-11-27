@@ -1,0 +1,63 @@
+"""Which tables a bundle carries, in foreign-key load order (data-model.md §9.5).
+
+Derived wellbeing tables (sleep, weight, blood pressure, heart rate) are never carried:
+the stats refresh rebuilds them from the carried evidence after a load.
+"""
+
+# Primary data carried by every bundle, parents before children.
+CARRIED_TABLES = (
+    "health.import_runs",
+    "health.source_files",
+    "health.source_records",
+    "health.observations",
+    "health.observation_sources",
+    "health.quality_issues",
+    "health.documents",
+    "intake.documents",
+    "intake.proposals",
+    "intake.decisions",
+    "intake.review_cards",
+    "intake.review_intents",
+    "health.accepted_intakes",
+    "health.medication_orders",
+    "health.pharmacy_sales",
+    "health.pharmacy_items",
+    "health.intake_laboratory_results",
+    "health.document_deletions",
+    "assay.mapping_versions",
+    "assay.mapping_decisions",
+    "assay.mapping_revocations",
+    "assay.result_applications",
+    "assay.application_revocations",
+    "profile.entries",
+    "profile.muscle_mass_entries",
+    "profile.activity_goal_entries",
+    "wellbeing.activity_sources",
+    "wellbeing.activity_days",
+    "wellbeing.activity_day_evidence",
+    "wellbeing.activity_hours",
+    "wellbeing.activity_hour_evidence",
+    "wellbeing.activity_workouts",
+    "wellbeing.activity_workout_evidence",
+    "wellbeing.workout_heart_rate",
+    "wellbeing.activity_imports",
+    "wellbeing.activity_hour_imports",
+    "wellbeing.workout_heart_rate_imports",
+    "ops.jobs",
+    "ops.job_events",
+)
+
+# Subjects are upserted (the baseline seeds 'default'), not required to be empty.
+SUBJECTS_TABLE = "health.subjects"
+
+# Web principals: empty after a legacy load, but part of a backup of a running system.
+ACCESS_TABLES = ("access.principals", "access.principal_events")
+
+# Every table a bundle may contain, in load order.
+LOAD_ORDER = (SUBJECTS_TABLE,) + CARRIED_TABLES + ACCESS_TABLES
+
+# A new-schema export ("health-assist" source) carries all of them.
+NEW_SCHEMA_EXPORT = LOAD_ORDER
+
+# Tables that must be empty in the target before a load.
+MUST_BE_EMPTY = CARRIED_TABLES + ACCESS_TABLES
