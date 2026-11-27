@@ -11,12 +11,13 @@
 # The legacy migrations are read from $LEGACY_DB_DIR (default: ../health-assistant/database,
 # the legacy repository next to this one). Without them the legacy part prints SKIP and
 # new1 is seeded from tests/bundle/baseline_fixture.sql instead; everything else runs.
-# Containers are named ha-bundle-test-* and are removed on exit. Prints PASS or FAIL.
+# Containers are named ha-bundle-test-* (HEALTH_TEST_CONTAINER_PREFIX overrides the prefix) and are
+# removed on exit. Prints PASS or FAIL.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 LEGACY_DB_DIR=${LEGACY_DB_DIR:-$ROOT/../health-assistant/database}
-PREFIX=ha-bundle-test
+PREFIX=${HEALTH_TEST_CONTAINER_PREFIX:-ha-bundle-test}
 NET=$PREFIX-net
 LEGACY=$PREFIX-legacy
 NEW1=$PREFIX-new1

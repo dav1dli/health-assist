@@ -22,10 +22,10 @@ from .authorization import check_route_requirements
 from .identity import ProxyTokens
 from .middleware import BoundaryMiddleware
 from .principals import DatabasePrincipals, PrincipalDirectory
-from .routers import subjects, system
+from .routers import profile, subjects, system
 from .static import SpaApp
 
-ROUTERS = (system.public, system.identified, subjects.router)
+ROUTERS = (system.public, system.identified, subjects.router, profile.read_router, profile.write_router)
 
 
 def create_app(

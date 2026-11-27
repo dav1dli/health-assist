@@ -216,7 +216,7 @@ Path routes replace `?view=`; the backend must serve `index.html` for any non-`/
 | Wellbeing › Activity | `/wellbeing/activity?metric=move\|exercise\|steps` | reader | `/api/wellbeing/activity/*`, `GET /api/profile/activity-goals` |
 | Wellbeing › Sleep | `/wellbeing/sleep` | reader | `/api/wellbeing/sleep/*` |
 | Wellbeing › Body | `/wellbeing/body/weight`, `/…/blood-pressure`, `/…/heart-rate` | reader | `/api/wellbeing/{weight,bp,heart-rate}/*`; muscle-mass GET reader, POST user |
-| Profile | `/profile` | reader (view), user (edit) | `GET /api/profile`, `POST /api/profile/entries` (user), activity goals GET/POST (POST user) |
+| Profile | `/profile` | reader (view), user (edit) | `GET /api/profile`, `GET /api/profile/history`, `POST /api/profile/entries` (user), activity goals and muscle mass GET/POST (POST user), `PUT /api/profile/timezone` (user); see §8 Profile |
 | Admin › Intake | `/admin/intake`, `/admin/intake/:id` | admin | current `/api/review/*` (rework web-first later) |
 | Admin › Data | `/admin/data` | admin | document deletion plan/delete, data refresh/import jobs (`POST /api/admin/jobs` kinds) |
 | Admin › Operations | `/admin/operations`, `/admin/operations/jobs/:id` | admin | job history/detail/cancel, `GET /api/admin/system-status` (new) |
@@ -398,3 +398,24 @@ choice open. Code references are to that package.
 | 15 | CLI logins | `subjects`/`access` `list` use `health_web_read`; changes use `health_web_write` (the same grants as the web app); `db` and `bundle export`/`load` use `health_migrator`, and the bundle commands take unset connection options from `HEALTH_DB_*`. The audit actor is `local:<os user>`. |
 | 16 | Extra commands | `web serve` (uvicorn with the configured bind address, so the dev-identity check sees the real bind) and `docs config` (generates `docs/configuration.md`). |
 | 17 | Migration runner | Holds session advisory lock 72419301 (`ops.lock_ids` 'migrations'); refuses a database that has schema `health` but no `health.schema_migrations`; refuses applied versions that have no file. |
+
+### Profile
+
+Decisions for the profile slice (`health_assist/profile.py`, `web/routers/profile.py`,
+`cli/cmd_profile.py`). No schema change was needed: writes use the baseline functions
+`profile.add_entry`, `add_muscle_mass`, `add_activity_goals` and `health.update_subject`.
+
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Routes | `GET /api/profile`, `GET /api/profile/history`, `GET /api/profile/activity-goals`, `GET /api/profile/muscle-mass` need `reader`; `POST /api/profile/entries`, `POST /api/profile/activity-goals`, `POST /api/profile/muscle-mass`, `PUT /api/profile/timezone` need `user`. All are subject-scoped by §8 #4 (admins `?subject=`); bodies forbid unknown fields and never carry subject or actor. Reads use `health_web_read`, writes `health_web_write`. |
+| 2 | `GET /api/profile` | `{subject, display_name, is_default, home_timezone, today, revision, birth_date, height, muscle_mass:{revision, latest}, activity_goals}`. `birth_date` = `{value, age_years, revision, recorded_at, recorded_by}`, `height` = `{height_cm, effective_date, revision, recorded_at, recorded_by}`; each is `null` when never set, and its value is `null` when cleared. `revision` is the expected revision for `/entries`; muscle mass and goals carry their own. The legacy `before`/`entries` paging moved to `/history`. |
+| 3 | Today and age | "Today" is the date in the subject's home time zone, computed by the database (`now() AT TIME ZONE home_timezone`). Height is the entry with the greatest `effective_date ≤ today`, ties to the newest revision. Age is completed years; a 29 February birthday is reached on 1 March in non-leap years; a birth date after today gives `age_years: null`. The write functions still bound dates by the database's `CURRENT_DATE`. |
+| 4 | Entries body | Discriminated by `kind`: `{kind:'birth_date', birth_date, expected_revision}` or `{kind:'height', height_cm, effective_date, expected_revision}`. Clearing is an explicit `null` value (the key is required), so an omitted field never clears. Dates are `YYYY-MM-DD` strings only. |
+| 5 | Validation split | Malformed input (types, unknown fields, impossible dates, NaN, integers outside 32 bits) → 422 `invalid_request`. Well-formed values the database function rejects (ranges, future dates, more than 2 decimals, kind combination) → 400 `invalid_profile_entry`, so the ranges live only in SQL. |
+| 6 | Conflict | 409 `{"error":"profile_conflict","message":…,"revision":<current>}`; the error envelope may carry extra safe fields (`ApiError(extra=…)`). Saved → `{"status":"saved","revision":n}`. |
+| 7 | Muscle mass | `GET ?day=` returns `{revision, day, entry}` with the newest entry of that day (`mass_kg` null when cleared); without `day`, `entry` is the newest day whose current value is not cleared. |
+| 8 | Goals | Defaults (230 kcal, 10000 steps) are defined once, in `profile.DEFAULT_ACTIVITY_GOALS`; `is_default` is true when the subject has no goal entry. |
+| 9 | History | `GET /api/profile/history?table=entries\|muscle_mass\|activity_goals&before=&limit=` (default `entries`, limit 1–100, default 50): `{table, revision, items, next_cursor}`, newest first; `next_cursor` is the `before` of the next page, `null` on the last. Revisions of different tables are separate sequences, so they are not merged. |
+| 10 | Time zone | `PUT /api/profile/timezone {home_timezone}` → the subject row; unknown names → 400 `invalid_timezone` (checked by `health.update_subject` against `pg_timezone_names`). Not revisioned (last write wins). It does **not** queue a wellbeing refresh yet (wellbeing.md §4): there is no worker, and `subjects set-timezone` behaves the same; the job request can be added when the refresh worker exists. |
+| 11 | Empty schema | Reads answer their normal shape with no subject, revision 0 and the default goals; writes → 409 `schema_not_initialized`. |
+| 12 | CLI | `profile show\|history\|set-birth-date\|set-height\|clear-height\|set-goals\|set-muscle-mass\|set-timezone`, `--subject` defaulting to the default subject, actor `local:<os user>`. Writes take `--expected-revision`; without it the current revision is read first and printed, so the write applies to whatever is current. Conflicts and invalid values exit 1 and save nothing. Dates default to the database's `CURRENT_DATE`. |

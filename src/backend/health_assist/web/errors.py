@@ -24,17 +24,23 @@ log = logging.getLogger(__name__)
 class ApiError(Exception):
     """Raise from routes and dependencies to answer with the envelope."""
 
-    def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None):
+    def __init__(self, status: int, code: str, message: str, headers: dict[str, str] | None = None,
+                 extra: dict | None = None):
         super().__init__(code)
         self.status = status
         self.code = code
         self.message = message
         self.headers = headers or {}
+        self.extra = extra or {}  # additional, safe envelope fields (e.g. the current revision on a conflict)
 
 
-def envelope(status: int, code: str, message: str, headers: dict[str, str] | None = None) -> JSONResponse:
-    """The error response. API errors are never cached."""
-    return JSONResponse({"error": code, "message": message}, status_code=status,
+def envelope(status: int, code: str, message: str, headers: dict[str, str] | None = None,
+             extra: dict | None = None) -> JSONResponse:
+    """The error response. API errors are never cached. ``extra`` adds fields after
+    ``error`` and ``message`` (never overriding them)."""
+    body = {"error": code, "message": message}
+    body.update({key: value for key, value in (extra or {}).items() if key not in body})
+    return JSONResponse(body, status_code=status,
                         headers={"Cache-Control": "no-store", **(headers or {})})
 
 
@@ -79,7 +85,7 @@ def install(app: FastAPI) -> None:
 
     @app.exception_handler(ApiError)
     async def _api_error(request: Request, exc: ApiError):
-        return envelope(exc.status, exc.code, exc.message, exc.headers)
+        return envelope(exc.status, exc.code, exc.message, exc.headers, exc.extra)
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(request: Request, exc: StarletteHTTPException):
@@ -95,7 +101,7 @@ def install(app: FastAPI) -> None:
 
     async def _mapped(request: Request, exc: Exception):
         error = error_for_exception(exc)
-        return envelope(error.status, error.code, error.message, error.headers)
+        return envelope(error.status, error.code, error.message, error.headers, error.extra)
 
     # Database errors are handled inside the app (so they are never re-raised to the
     # server); any other exception is caught by BoundaryMiddleware, and the Exception

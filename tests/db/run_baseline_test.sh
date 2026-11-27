@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Apply src/db/roles.sql and src/db/schema/001_baseline.sql to a throwaway PostgreSQL 17
 # container and run tests/db/baseline_checks.sql. Prints PASS or FAIL.
+# HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
 set -euo pipefail
 
-CONTAINER=ha-baseline-test
+CONTAINER=${HEALTH_TEST_CONTAINER_PREFIX:-ha-baseline-test}
 IMAGE=postgres:17-bookworm
 DATABASE=health_test
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)

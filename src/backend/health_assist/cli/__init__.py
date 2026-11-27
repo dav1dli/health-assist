@@ -18,13 +18,14 @@ from ..bundle.commands import _describe_db_error
 from ..config import ConfigError, Settings
 from ..db import DatabaseUnavailable
 from ..migrate import MigrationError
-from . import cmd_access, cmd_bundle, cmd_config, cmd_db, cmd_subjects, cmd_web, docs
+from . import cmd_access, cmd_bundle, cmd_config, cmd_db, cmd_profile, cmd_subjects, cmd_web, docs
 from .registry import CliError, Command, no_arguments
 
 GROUPS = {
     "db": "Database state and schema migrations",
     "config": "Effective settings",
     "subjects": "People whose data is stored",
+    "profile": "A subject's profile: birth date, height, muscle mass, activity goals, home time zone",
     "access": "Google accounts allowed to use the web app",
     "bundle": "Encrypted data bundles (backup, restore, legacy export)",
     "web": "Web backend",
@@ -66,7 +67,7 @@ _DOCS_COMMANDS = (
 )
 
 COMMANDS: tuple[Command, ...] = (
-    *cmd_db.COMMANDS, *cmd_config.COMMANDS, *cmd_subjects.COMMANDS, *cmd_access.COMMANDS,
+    *cmd_db.COMMANDS, *cmd_config.COMMANDS, *cmd_subjects.COMMANDS, *cmd_profile.COMMANDS, *cmd_access.COMMANDS,
     *cmd_bundle.COMMANDS, *cmd_web.COMMANDS, *_DOCS_COMMANDS,
 )
 

@@ -168,9 +168,16 @@ def test_only_healthz_may_be_public(settings):
 def test_every_registered_route_declares_a_requirement(settings):
     app = create_app(settings, principals=FakePrincipals())
     check_route_requirements(app)
-    paths = {path: route_requirements(dependant) for path, _, dependant in api_routes(app)}
-    assert paths == {"/api/healthz": {"public"}, "/api/status": {"identified"}, "/api/me": {"identified"},
-                     "/api/subjects": {"reader"}}
+    routes = {(method, path): route_requirements(dependant)
+              for path, methods, dependant in api_routes(app) for method in methods}
+    assert routes == {
+        ("GET", "/api/healthz"): {"public"}, ("GET", "/api/status"): {"identified"},
+        ("GET", "/api/me"): {"identified"}, ("GET", "/api/subjects"): {"reader"},
+        ("GET", "/api/profile"): {"reader"}, ("GET", "/api/profile/history"): {"reader"},
+        ("GET", "/api/profile/activity-goals"): {"reader"}, ("GET", "/api/profile/muscle-mass"): {"reader"},
+        ("POST", "/api/profile/entries"): {"user"}, ("POST", "/api/profile/activity-goals"): {"user"},
+        ("POST", "/api/profile/muscle-mass"): {"user"}, ("PUT", "/api/profile/timezone"): {"user"},
+    }
 
 
 def test_check_ignores_non_api_routes():

@@ -10,11 +10,12 @@
 #   4. removes the containers and the network.
 #
 # Usage (from anywhere): bash tests/backend/run_backend_tests.sh [extra pytest args]
+# HEALTH_TEST_CONTAINER_PREFIX overrides the container, network and image name prefix (default ha-core-test).
 # Prints PASS or FAIL.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-PREFIX=ha-core-test
+PREFIX=${HEALTH_TEST_CONTAINER_PREFIX:-ha-core-test}
 NET=$PREFIX-net
 DB=$PREFIX-db
 RUNNER=$PREFIX-runner

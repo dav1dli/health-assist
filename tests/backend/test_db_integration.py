@@ -11,16 +11,13 @@ superuser), so the migration runner is exercised from the bootstrap case every t
 
 from __future__ import annotations
 
-import os
 import shutil
-import subprocess
-import sys
-import uuid
 from pathlib import Path
 
 import psycopg
 import pytest
-from conftest import ROOT, google_headers, local_headers
+from conftest import HAS_TEST_DB, ROOT, cli, google_headers, local_headers, superuser_query
+from conftest import superuser as _superuser
 from fastapi.testclient import TestClient
 
 from health_assist import db, migrate
@@ -28,51 +25,7 @@ from health_assist.config import Settings
 from health_assist.web import create_app
 from health_assist.web.principals import DatabasePrincipals
 
-pytestmark = pytest.mark.skipif(not os.environ.get("HEALTH_TEST_DB_HOST"),
-                                reason="needs the throwaway database (tests/backend/run_backend_tests.sh)")
-
-LOGINS = ("migrator", "agent", "web_read", "web_write", "stats_writer")
-
-
-def _secrets() -> Path:
-    return Path(os.environ["HEALTH_TEST_SECRETS_DIR"])
-
-
-def _superuser(dbname: str) -> psycopg.Connection:
-    password = (_secrets() / "postgres_superuser_password").read_text().strip()
-    return psycopg.connect(host=os.environ["HEALTH_TEST_DB_HOST"], port=int(os.environ.get("HEALTH_TEST_DB_PORT", "5432")),
-                           dbname=dbname, user="postgres", password=password, autocommit=True)
-
-
-@pytest.fixture
-def fresh_db(base_env):
-    """Environment for a new database holding only the roles (no schema)."""
-    name = f"ha_test_{uuid.uuid4().hex[:12]}"
-    with _superuser("postgres") as conn:
-        conn.execute(f'CREATE DATABASE "{name}"')
-    with _superuser(name) as conn:
-        conn.execute((ROOT / "src" / "db" / "roles.sql").read_text())
-    env = {**base_env, "HEALTH_DB_HOST": os.environ["HEALTH_TEST_DB_HOST"],
-           "HEALTH_DB_PORT": os.environ.get("HEALTH_TEST_DB_PORT", "5432"), "HEALTH_DB_NAME": name,
-           "HEALTH_DB_CONNECT_TIMEOUT": "5"}
-    for login in LOGINS:
-        env[f"HEALTH_DB_{login.upper()}_PASSWORD_FILE"] = str(_secrets() / f"postgres_{login}_password")
-    yield env
-    with _superuser("postgres") as conn:
-        conn.execute(f'DROP DATABASE "{name}" WITH (FORCE)')
-
-
-def cli(env, *args):
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("HEALTH_")}
-    environment.update(env)
-    environment["PYTHONPATH"] = str(ROOT / "src" / "backend")
-    return subprocess.run([sys.executable, "-m", "health_assist", *args], capture_output=True, text=True,
-                          env=environment, timeout=120)
-
-
-def superuser_query(env, query, params=()):
-    with _superuser(env["HEALTH_DB_NAME"]) as conn:
-        return conn.execute(query, params).fetchall()
+pytestmark = pytest.mark.skipif(not HAS_TEST_DB, reason="needs the throwaway database (tests/backend/run_backend_tests.sh)")
 
 
 ADMIN = local_headers()
