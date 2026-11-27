@@ -128,6 +128,10 @@ _COUNTS = (
 )
 
 
+# Per-statement limit for a validation run (each check is one statement).
+VALIDATION_TIMEOUT_SECONDS = 600
+
+
 def run_check(conn: psycopg.Connection, check: Check, subject: str | None) -> dict:
     row = conn.execute(
         f"WITH offenders AS ({check.offenders}) "
@@ -145,6 +149,10 @@ def validate_clinical(conn: psycopg.Connection, subject: str | None = None) -> d
     """Run every check on one snapshot; ``subject`` None checks all subjects."""
     if not conn.autocommit and conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+    if not conn.autocommit:
+        # Whole-database checks scan millions of rows. The login's short timeout is meant for
+        # web requests; this deliberate admin operation gets its own, for this transaction only.
+        conn.execute(f"SET LOCAL statement_timeout = '{VALIDATION_TIMEOUT_SECONDS}s'")
     checks = [run_check(conn, check, subject) for check in CHECKS]
     counts = {name: int(conn.execute(query.format(s=_subject("t")), {"subject": subject}).fetchone()["count"])
               for name, query in _COUNTS}
