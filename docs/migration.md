@@ -109,6 +109,10 @@ docker run -d --name ha-dev-db --network ha-dev --restart unless-stopped -p 127.
   postgres:17-bookworm
 docker exec ha-dev-db psql -U postgres -d health_assist -v ON_ERROR_STOP=1 -f /db/roles.sql
 # baseline as health_migrator, recorded in health.schema_migrations (the migration runner will do this later)
+sha=$(shasum -a 256 src/db/schema/001_baseline.sql | cut -c1-64)
+printf "BEGIN;\nSET ROLE health_migrator;\n\\\\i /db/schema/001_baseline.sql\nINSERT INTO health.schema_migrations(version,sha256) VALUES ('001_baseline','%s');\nCOMMIT;\n" "$sha" \
+  | docker exec -i ha-dev-db psql -U postgres -d health_assist -v ON_ERROR_STOP=1 -q
+# load the bundle
 docker run --rm --network ha-dev -v "$PWD/src/backend:/opt/ha:ro" -v "$PWD/private/bundles:/b:ro" \
   -v "$PWD/private/secrets/bundle-password:/pw:ro" -v "$PWD/$S/postgres_migrator_password:/dbpw:ro" \
   -v "$PWD/private:/out" -e PYTHONPATH=/opt/ha python:3.13-slim sh -c \
