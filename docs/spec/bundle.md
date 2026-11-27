@@ -37,6 +37,11 @@ sequential names because ZIP member names are not encrypted.
 
 A bundle of another schema version is refused. When the schema moves past the baseline,
 the loader gains a mapping step for older bundles (as the legacy exporter does today).
+Migrations that leave every carried table's columns unchanged keep the `001_baseline`
+layout (`LAYOUT_COMPATIBLE_MIGRATIONS`: `002_admin_jobs`); migrations that only remove a
+carried table are handled as in §4 (`TABLE_REMOVING_MIGRATIONS`: `003_profile_without_muscle_mass`
+removes `profile.muscle_mass_entries`). A unit test requires every schema file to be in one
+of the two lists, so a new migration forces this decision.
 
 ## 3. Commands
 
@@ -61,6 +66,19 @@ Carried (data-model.md §9.5): `health.*` except `schema_migrations`; `intake.*`
 activity import tables; `ops.jobs` and `ops.job_events`. A new-schema export also carries
 `health.subjects` and `access.principals`/`principal_events`.
 
+Removed tables. A table carried by the `001_baseline` layout but removed by a later
+migration (`profile.muscle_mass_entries`, removed by 003):
+
+| Case | Behaviour |
+|---|---|
+| `export` from a database where the table is gone | The table is omitted from the manifest (the bundle stays `001_baseline`; the progress output says so) |
+| `export` from a database that still has it, `export-legacy` | The member is written as usual (legacy: the table holds no data, so it is empty) |
+| `load` into a database where the table is gone, member empty | The member is skipped (reported as `empty, removed by 003_…; skipped`) |
+| `load` into a database where the table is gone, member has rows | Refused before anything is written: `profile.muscle_mass_entries: the bundle carries N row(s), but the target schema removed this table (003_profile_without_muscle_mass); refusing to load` |
+| `load` of a bundle without the member into a database that has the table | The table stays empty |
+
+Any other table missing from the target is an error (schema not applied).
+
 Rebuilt, never carried: the derived wellbeing tables (sleep, weight, blood pressure, heart
 rate). After a load they are empty; a `refresh_wellbeing` job per subject rebuilds them.
 Also not carried: `schema_migrations` (the runner writes its own rows), `ops.lock_ids` (seeded
@@ -69,8 +87,9 @@ by the baseline) and database roles (created by `roles.sql`).
 ## 5. Load Procedure
 
 1. Verify the whole bundle (§3).
-2. In ONE transaction: refuse unless every carried and access table in the target is empty;
-   check that each table's bundle columns equal the target's columns in order.
+2. In ONE transaction: apply the removed-table rule of §4; refuse unless every carried and
+   access table present in the target is empty; check that each table's bundle columns equal
+   the target's columns in order.
 3. For each table in foreign-key order (`tables.py`): stream the member into a staging table
    created in a transient schema (`COPY … FROM STDIN (FORMAT csv, HEADER MATCH)`), checking
    size and hash on the way; then `INSERT INTO target OVERRIDING SYSTEM VALUE SELECT …`, so

@@ -26,9 +26,37 @@ def _target_columns(cur, name):
     return [row[0] for row in cur.fetchall()]
 
 
+def _table_exists(cur, name):
+    cur.execute("SELECT to_regclass(%s) IS NOT NULL", (name,))
+    return cur.fetchone()[0]
+
+
+def _removed_in_target(cur, by_name):
+    """Bundle tables the target schema no longer has (removed by a later migration).
+
+    Their members must be empty: a non-empty member would lose rows, so the load is
+    refused. Any other table missing from the target is an error.
+    """
+    removed = []
+    for name, entry in by_name.items():
+        if _table_exists(cur, name):
+            continue
+        if name not in tables.REMOVED_TABLES:
+            raise BundleError(f"target database has no table {name}; is the schema applied?")
+        if entry["rows"]:
+            raise BundleError(
+                f"{name}: the bundle carries {entry['rows']} row(s), but the target schema removed this table "
+                f"({tables.REMOVED_TABLES[name]}); refusing to load. Load into a database before that migration, "
+                "move the rows, then migrate.")
+        removed.append(name)
+    return removed
+
+
 def _check_empty(cur):
     busy = []
     for name in tables.MUST_BE_EMPTY:
+        if name in tables.REMOVED_TABLES and not _table_exists(cur, name):
+            continue
         cur.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(quote_table(name)))
         if cur.fetchone()[0]:
             busy.append(name)
@@ -207,11 +235,14 @@ def load(conn, reader, args, progress=print):
     unknown = set(by_name) - set(tables.LOAD_ORDER)
     if unknown:
         raise BundleError(f"bundle carries tables this tool does not load: {sorted(unknown)}")
-    order = [name for name in tables.LOAD_ORDER if name in by_name]
     written = _Written()
     loaded = {}
     try:
         with conn.cursor() as cur:
+            removed = _removed_in_target(cur, by_name)
+            for name in removed:
+                progress(f"table {name}: empty, removed by {tables.REMOVED_TABLES[name]}; skipped")
+            order = [name for name in tables.LOAD_ORDER if name in by_name and name not in removed]
             _check_empty(cur)
             cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(STAGE_SCHEMA)))
             for name in order:

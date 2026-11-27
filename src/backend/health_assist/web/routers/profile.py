@@ -1,19 +1,19 @@
-"""Profile routes: birth date, height, muscle mass, activity goals and home time zone.
+"""Profile routes: birth date, height, activity goals and home time zone.
 
 | Method | Path                           | Role   | Body / query                                              |
 |--------|--------------------------------|--------|-----------------------------------------------------------|
 | GET    | /api/profile                   | reader | current profile                                           |
-| GET    | /api/profile/history           | reader | `table=entries\\|muscle_mass\\|activity_goals`, `before`, `limit` |
+| GET    | /api/profile/history           | reader | `table=entries\\|activity_goals`, `before`, `limit`       |
 | POST   | /api/profile/entries           | user   | birth date or height entry, `expected_revision`           |
 | GET    | /api/profile/activity-goals    | reader | current goals (defaults when unset)                       |
 | POST   | /api/profile/activity-goals    | user   | `move_kcal`, `steps`, `expected_revision`                 |
-| GET    | /api/profile/muscle-mass       | reader | `day` (optional; latest value without it)                 |
-| POST   | /api/profile/muscle-mass       | user   | `day`, `mass_kg` (null clears), `expected_revision`       |
 | PUT    | /api/profile/timezone          | user   | `home_timezone`                                           |
 
 The subject comes from the caller (admins: ``?subject=``, else the default subject),
 never from the body; the actor is the verified identity (``google:<email>`` /
-``local:<name>``). Bodies reject unknown fields. Outcomes of writes:
+``local:<name>``). Bodies reject unknown fields. Muscle mass is a body measurement, not
+a profile attribute (migration 003 removed it; ``/api/profile/muscle-mass`` is 404).
+Outcomes of writes:
 
 * malformed body or parameters: 422 ``invalid_request``;
 * values the database function rejects (out of range, future date, wrong combination):
@@ -87,12 +87,6 @@ class ActivityGoalsEntry(_Body):
     expected_revision: Revision
 
 
-class MuscleMassEntry(_Body):
-    day: IsoDate
-    mass_kg: Measurement | None = Field(description="null clears the value of that day")
-    expected_revision: Revision
-
-
 class TimezoneChange(_Body):
     home_timezone: str = Field(min_length=1, max_length=64)
 
@@ -148,7 +142,7 @@ def _empty_goals():
 @read_router.get("")
 def get_profile(request: Request, subject: str | None = Depends(resolve_subject)):
     """Current profile: subject, display name, home time zone, birth date and age,
-    height effective today, latest muscle mass, activity goals."""
+    height effective today, activity goals."""
     return _read(request, subject, lambda conn: profile.read_profile(conn, subject), profile.empty_profile)
 
 
@@ -156,7 +150,7 @@ def get_profile(request: Request, subject: str | None = Depends(resolve_subject)
 def get_history(
     request: Request,
     subject: str | None = Depends(resolve_subject),
-    table: Literal["entries", "muscle_mass", "activity_goals"] = Query("entries"),
+    table: Literal["entries", "activity_goals"] = Query("entries"),
     before: int | None = Query(None, ge=1, le=profile.MAX_REVISION),
     limit: int = Query(profile.HISTORY_PAGE_DEFAULT, ge=1, le=profile.HISTORY_PAGE_MAX),
 ):
@@ -169,17 +163,6 @@ def get_history(
 def get_activity_goals(request: Request, subject: str | None = Depends(resolve_subject)):
     """``{revision, move_kcal, steps, is_default, recorded_at, recorded_by}``."""
     return _read(request, subject, lambda conn: profile.read_activity_goals(conn, subject), _empty_goals)
-
-
-@read_router.get("/muscle-mass")
-def get_muscle_mass(
-    request: Request,
-    subject: str | None = Depends(resolve_subject),
-    day: IsoDate | None = Query(None, description="YYYY-MM-DD; without it the latest recorded value"),
-):
-    """``{revision, day, entry}``."""
-    return _read(request, subject, lambda conn: profile.read_muscle_mass(conn, subject, day),
-                 lambda: {"revision": 0, "day": day, "entry": None})
 
 
 # ---- Writes ---------------------------------------------------------------------------------
@@ -202,14 +185,6 @@ def post_activity_goals(body: ActivityGoalsEntry, request: Request, subject: str
     """Set the daily move and step goals."""
     return _write(request, subject, lambda conn: profile.add_activity_goals(
         conn, subject, body.move_kcal, body.steps, expected=body.expected_revision, actor=caller.identity.key))
-
-
-@write_router.post("/muscle-mass")
-def post_muscle_mass(body: MuscleMassEntry, request: Request, subject: str | None = Depends(resolve_subject),
-                     caller: Caller = Depends(current_caller)):
-    """Record or clear the muscle mass of one day."""
-    return _write(request, subject, lambda conn: profile.add_muscle_mass(
-        conn, subject, body.day, body.mass_kg, expected=body.expected_revision, actor=caller.identity.key))
 
 
 @write_router.put("/timezone")

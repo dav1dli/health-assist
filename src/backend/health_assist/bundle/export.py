@@ -11,7 +11,7 @@ import psycopg
 from psycopg import sql
 
 from . import legacy_mapping, tables
-from .archive import (LAYOUT_COMPATIBLE_MIGRATIONS, SCHEMA, BundleError, BundleWriter, check_relative_path,
+from .archive import (BUNDLE_COMPATIBLE_MIGRATIONS, SCHEMA, BundleError, BundleWriter, check_relative_path,
                       check_secret_name)
 from .db import quote_table
 
@@ -136,9 +136,18 @@ def export_current(conn, args, password, progress=print):
     with conn.cursor() as cur:
         cur.execute("SELECT version FROM health.schema_migrations ORDER BY version")
         applied = [row[0] for row in cur.fetchall()]
-        if applied and (applied[0] != SCHEMA or not set(applied) <= set(LAYOUT_COMPATIBLE_MIGRATIONS)):
+        if applied and (applied[0] != SCHEMA or not set(applied) <= set(BUNDLE_COMPATIBLE_MIGRATIONS)):
             raise BundleError(f"database has migrations {applied}; this tool writes schema {SCHEMA} only")
         cur.execute("SELECT subject_key FROM health.subjects ORDER BY subject_key")
         subjects = [row[0] for row in cur.fetchall()]
-    queries = [(name, sql.SQL("SELECT * FROM {}").format(quote_table(name))) for name in tables.NEW_SCHEMA_EXPORT]
+        names = []
+        for name in tables.NEW_SCHEMA_EXPORT:
+            cur.execute("SELECT to_regclass(%s) IS NOT NULL", (name,))
+            if cur.fetchone()[0]:
+                names.append(name)
+            elif name in tables.REMOVED_TABLES:
+                progress(f"table {name}: removed by {tables.REMOVED_TABLES[name]}; not exported")
+            else:
+                raise BundleError(f"database has no table {name}; is the schema applied?")
+    queries = [(name, sql.SQL("SELECT * FROM {}").format(quote_table(name))) for name in names]
     return _write_bundle(conn, args, password, "health-assist", queries, subjects, progress)

@@ -61,7 +61,7 @@ SELECT pg_temp.check('access empty', NOT EXISTS (SELECT 1 FROM access.principals
 
 -- Profile: revisions and cleared values kept.
 SELECT pg_temp.check('cleared height kept', (SELECT height_cm IS NULL AND effective_date = '2024-01-01' FROM profile.entries WHERE revision = 103));
-SELECT pg_temp.check('cleared muscle mass kept', (SELECT mass_kg IS NULL FROM profile.muscle_mass_entries WHERE revision = 112));
+SELECT pg_temp.check('muscle mass table removed (003)', to_regclass('profile.muscle_mass_entries') IS NULL);
 SELECT pg_temp.check('profile revisions', (SELECT array_agg(revision ORDER BY revision) FROM profile.entries) = ARRAY[101, 102, 103, 104]::bigint[]);
 
 -- Intake, filing, deletion, assay.

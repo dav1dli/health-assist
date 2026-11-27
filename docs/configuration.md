@@ -35,5 +35,13 @@ Defaults suit the container deployment (`/run/secrets/...`). Lists are comma-sep
 | `HEALTH_READ_RATE_LIMIT` | `600` | Read requests (GET/HEAD) per identity per minute. |
 | `HEALTH_WRITE_RATE_LIMIT` | `30` | Write requests (other methods) per identity per minute. |
 | `HEALTH_MAX_BODY_BYTES` | `8192` | Largest accepted request body for API writes. |
+| `HEALTH_DOCUMENTS_DIR` | (empty) | Directory holding the evidence files of bundle-imported documents (what `bundle load --files-out` wrote). The original of such a document is served from here only when its relative path and SHA-256 match `health.source_files`. Empty: those originals are unavailable. |
+| `HEALTH_AGENT_TOKEN_FILE` | `/run/secrets/medical_api_token` | File holding the bearer token of the agent API (URL-safe, 43-256 characters): the token itself or the legacy secret `{"medical_api_token": "..."}` that the Hermes MCP registration reads. |
+| `HEALTH_AGENT_SUBJECT` | (empty) | Subject the agent API answers for. Empty: the default subject (looked up per request). |
+| `HEALTH_AGENT_BIND_HOST` | `127.0.0.1` | Address `agent serve` binds to (a container sets 0.0.0.0 on its internal network). |
+| `HEALTH_AGENT_BIND_PORT` | `8000` | Port `agent serve` listens on. |
+| `HEALTH_AGENT_ALLOWED_HOSTS` | `medical-api:8000,medical-api,localhost:8000,127.0.0.1:8000` | Comma-separated `Host` values the agent API's MCP endpoint accepts (DNS-rebinding protection). |
+| `HEALTH_AGENT_RATE_LIMIT` | `120` | Agent API requests per client address per minute (429 beyond). |
+| `HEALTH_AGENT_URL` | `http://medical-api:8000` | Base URL `agent smoke` calls. |
 | `HEALTH_WORKER_POLL_SECONDS` | `5` | Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker holds the lock, and after a lost database connection. |
 | `HEALTH_LOG_LEVEL` | `INFO` | Log level: DEBUG, INFO, WARNING or ERROR. |

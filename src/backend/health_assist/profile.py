@@ -8,10 +8,11 @@ A profile belongs to one subject and is made of:
 | home time zone  | ``health.subjects.home_timezone``  | the column (IANA name)                                 |
 | birth date      | ``profile.entries`` kind birth_date | latest revision; NULL means cleared                   |
 | height          | ``profile.entries`` kind height    | greatest effective_date <= today, then latest revision |
-| muscle mass     | ``profile.muscle_mass_entries``    | per day the latest revision; "latest" = newest day with a value |
 | activity goals  | ``profile.activity_goal_entries``  | latest revision, else ``DEFAULT_ACTIVITY_GOALS``       |
 
 "Today" is the current date in the subject's home time zone, computed by the database.
+Muscle mass is not part of the profile: it is a body measurement (wellbeing.md §8;
+migration 003 removed the legacy per-day table).
 
 Writes go through the SECURITY DEFINER functions of the baseline with optimistic
 concurrency: the caller passes the revision it last saw for that table ("expected").
@@ -41,14 +42,12 @@ HISTORY_PAGE_DEFAULT = 50
 HISTORY_PAGE_MAX = 100
 MAX_REVISION = 9223372036854775807
 
-HistoryTable = Literal["entries", "muscle_mass", "activity_goals"]
+HistoryTable = Literal["entries", "activity_goals"]
 
 # table name -> (SQL table, columns returned in history rows)
 _TABLES: dict[str, tuple[str, str]] = {
     "entries": ("profile.entries",
                 "revision, kind, birth_date, height_cm, effective_date, recorded_at, recorded_by"),
-    "muscle_mass": ("profile.muscle_mass_entries",
-                    "revision, measured_day, mass_kg, recorded_at, recorded_by"),
     "activity_goals": ("profile.activity_goal_entries",
                        "revision, move_kcal, steps, recorded_at, recorded_by"),
 }
@@ -143,29 +142,10 @@ def _activity_goals(conn, subject_key: str) -> dict:
             "recorded_at": row["recorded_at"], "recorded_by": row["recorded_by"]}
 
 
-def _muscle_mass_entry(row) -> dict | None:
-    if row is None:
-        return None
-    return {"measured_day": row["measured_day"], "mass_kg": _number(row["mass_kg"]), "revision": row["revision"],
-            "recorded_at": row["recorded_at"], "recorded_by": row["recorded_by"]}
-
-
-def _latest_muscle_mass(conn, subject_key: str) -> dict | None:
-    """The newest day whose current value (latest revision of that day) is not cleared."""
-    row = conn.execute(
-        """SELECT measured_day, mass_kg, revision, recorded_at, recorded_by FROM (
-               SELECT DISTINCT ON (measured_day) measured_day, mass_kg, revision, recorded_at, recorded_by
-                 FROM profile.muscle_mass_entries WHERE subject_key = %s
-                ORDER BY measured_day DESC, revision DESC) per_day
-            WHERE mass_kg IS NOT NULL ORDER BY measured_day DESC LIMIT 1""", (subject_key,)).fetchone()
-    return _muscle_mass_entry(row)
-
-
 def empty_profile() -> dict:
     """The profile shape when there is no subject (schema not initialized)."""
     return {"subject": None, "display_name": None, "is_default": None, "home_timezone": None, "today": None,
             "revision": 0, "birth_date": None, "height": None,
-            "muscle_mass": {"revision": 0, "latest": None},
             "activity_goals": {"revision": 0, **DEFAULT_ACTIVITY_GOALS, "is_default": True,
                                "recorded_at": None, "recorded_by": None}}
 
@@ -174,7 +154,7 @@ def read_profile(conn: psycopg.Connection, subject_key: str) -> dict:
     """The current profile of a subject. Raises SubjectNotFound.
 
     ``revision`` is the expected revision for ``add_entry`` (birth date and height);
-    ``muscle_mass.revision`` and ``activity_goals.revision`` are those of their tables.
+    ``activity_goals.revision`` is that of the goals table.
     ``birth_date``/``height`` are null when never set; their value is null when cleared.
     """
     _begin_read(conn)
@@ -203,8 +183,6 @@ def read_profile(conn: psycopg.Connection, subject_key: str) -> dict:
         "height": None if height is None else {
             "height_cm": _number(height["height_cm"]), "effective_date": height["effective_date"],
             "revision": height["revision"], "recorded_at": height["recorded_at"], "recorded_by": height["recorded_by"]},
-        "muscle_mass": {"revision": current_revision(conn, subject_key, "muscle_mass"),
-                        "latest": _latest_muscle_mass(conn, subject_key)},
         "activity_goals": _activity_goals(conn, subject_key),
     }
 
@@ -213,19 +191,6 @@ def read_activity_goals(conn: psycopg.Connection, subject_key: str) -> dict:
     """Current goals: ``{revision, move_kcal, steps, is_default, recorded_at, recorded_by}``."""
     _begin_read(conn)
     return _activity_goals(conn, subject_key)
-
-
-def read_muscle_mass(conn: psycopg.Connection, subject_key: str, day: date | None) -> dict:
-    """``{revision, day, entry}``: the value for ``day`` (latest revision of that day; its
-    ``mass_kg`` is null when cleared), or without ``day`` the latest recorded value."""
-    _begin_read(conn)
-    revision = current_revision(conn, subject_key, "muscle_mass")
-    if day is None:
-        return {"revision": revision, "day": None, "entry": _latest_muscle_mass(conn, subject_key)}
-    row = conn.execute(
-        "SELECT measured_day, mass_kg, revision, recorded_at, recorded_by FROM profile.muscle_mass_entries "
-        "WHERE subject_key = %s AND measured_day = %s ORDER BY revision DESC LIMIT 1", (subject_key, day)).fetchone()
-    return {"revision": revision, "day": day, "entry": _muscle_mass_entry(row)}
 
 
 def read_history(conn: psycopg.Connection, subject_key: str, table: HistoryTable = "entries",
@@ -270,14 +235,6 @@ def add_entry(conn: psycopg.Connection, subject_key: str, kind: Literal["birth_d
     marks it unknown from that date)."""
     row = conn.execute("SELECT status, revision FROM profile.add_entry(%s, %s, %s, %s, %s, %s, %s)",
                        (subject_key, kind, birth_date, height_cm, effective_date, expected, actor)).fetchone()
-    return _result(row)
-
-
-def add_muscle_mass(conn: psycopg.Connection, subject_key: str, day: date, mass_kg: Decimal | None, *,
-                    expected: int, actor: str) -> Saved:
-    """Record the muscle mass of a day (None clears that day)."""
-    row = conn.execute("SELECT status, revision FROM profile.add_muscle_mass(%s, %s, %s, %s, %s)",
-                       (subject_key, day, mass_kg, expected, actor)).fetchone()
     return _result(row)
 
 

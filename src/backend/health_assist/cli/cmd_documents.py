@@ -1,4 +1,5 @@
-"""``documents`` group: filed-document deletion (health_assist/deletion.py).
+"""``documents`` group: filed-document deletion (health_assist/deletion.py). The read
+commands of the group (``search``, ``show``) live in cmd_clinical.py.
 
 The plan reads with ``health_web_read``; the deletion runs through
 ``health.delete_filed_document()`` as ``health_web_write`` with the actor

@@ -6,6 +6,9 @@
 #   round trip: export (backup) from new1 -> load into a second baseline DB (new2) -> compare
 #   plus negative tests (wrong password, tampered members, non-empty target, unsafe
 #   password file, escaping symlink, existing output) and an opaque-member-name check.
+#   Baseline databases get every schema file (001...); a 001-only database checks how
+#   001-layout bundles meet migration 003 (profile.muscle_mass_entries removed): an empty
+#   member loads, a non-empty one is refused.
 #
 # Usage (from the repository root): bash tests/bundle/run_bundle_test.sh
 # The legacy migrations are read from $LEGACY_DB_DIR (default: ../health-assistant/database,
@@ -78,11 +81,31 @@ query() {  # query <container> <database> <sql>  -> unaligned single value(s)
     psql_in "$1" "$2" -A -t -c "$3"
 }
 
+apply_schema() {  # apply_schema <container> <database> [last version prefix, e.g. 001]: schema files in order
+    local file name
+    for file in "$ROOT"/src/db/schema/[0-9][0-9][0-9]_*.sql; do
+        name=$(basename "$file" .sql)
+        if [ -n "${3:-}" ] && [ "$((10#${name%%_*}))" -gt "$((10#$3))" ]; then break; fi
+        docker exec -i "$1" psql -X -q -v ON_ERROR_STOP=1 -U health_migrator -d "$2" --single-transaction \
+            < "$file" || fail "$name on $1/$2"
+    done
+}
+
 start_baseline() {  # start_baseline <container>
     start_db "$1" health migrator agent web_read web_write stats_writer
     psql_in "$1" health < "$ROOT/src/db/roles.sql" || fail "roles.sql on $1"
-    docker exec -i "$1" psql -X -q -v ON_ERROR_STOP=1 -U health_migrator -d health --single-transaction \
-        < "$ROOT/src/db/schema/001_baseline.sql" || fail "001_baseline.sql on $1"
+    apply_schema "$1" health
+}
+
+create_database() {  # create_database <container> <database> [last version prefix]
+    psql_in "$1" health -c "CREATE DATABASE $2" >/dev/null || fail "create database $2"
+    psql_in "$1" "$2" < "$ROOT/src/db/roles.sql" >/dev/null || fail "roles.sql on $1/$2"
+    apply_schema "$1" "$2" "${3:-}"
+}
+
+# A table the current schema removed (migration 003) is skipped by the round-trip checks.
+table_exists() {  # table_exists <container> <database> <table>
+    [ "$(query "$1" "$2" "SELECT to_regclass('$3') IS NOT NULL")" = t ]
 }
 
 if [ "$HAVE_LEGACY" = 1 ]; then
@@ -161,6 +184,8 @@ if [ "$HAVE_LEGACY" = 1 ]; then
     grep -q "^files: 5 " "$TMP/verify.txt" || fail "verify summary: expected 5 files"
     grep -q "^secrets: 2$" "$TMP/verify.txt" || fail "verify summary: expected 2 secrets"
     grep -q "synthetic\|Synthetic" "$TMP/verify.txt" && fail "verify printed member contents"
+    grep -Eq "^  profile\.muscle_mass_entries +0$" "$TMP/verify.txt" \
+        || fail "legacy bundle must carry an empty profile.muscle_mass_entries member (001 layout)"
 
     step "load into $NEW1"
     bundle load --bundle /work/legacy.bundle --password-file /work/bundle.pw "${CONNECT_NEW1[@]}" \
@@ -180,7 +205,7 @@ if [ "$HAVE_LEGACY" = 1 ]; then
     assay.mapping_versions=assay.mapping_versions assay.mapping_decisions=assay.mapping_decisions
     assay.mapping_revocations=assay.mapping_revocations assay.result_applications=assay.result_applications
     assay.application_revocations=assay.application_revocations
-    profile.entries=wellbeing_profile.entries profile.muscle_mass_entries=wellbeing_profile.muscle_mass_entries
+    profile.entries=wellbeing_profile.entries
     profile.activity_goal_entries=wellbeing_profile.activity_goal_entries
     wellbeing.activity_sources=wellbeing_stats.activity_sources wellbeing.activity_days=wellbeing_stats.activity_days
     wellbeing.activity_day_evidence=wellbeing_stats.activity_day_evidence wellbeing.activity_hours=wellbeing_stats.activity_hours
@@ -198,7 +223,8 @@ if [ "$HAVE_LEGACY" = 1 ]; then
         [ "$want" = "$got" ] || fail "$target has $got rows, legacy $source has $want"
         checked=$((checked + 1))
     done
-    [ "$checked" = 39 ] || fail "expected 39 carried tables, checked $checked"
+    # 39 carried tables minus profile.muscle_mass_entries (empty legacy table, removed by 003).
+    [ "$checked" = 38 ] || fail "expected 38 carried tables, checked $checked"
     echo "   $checked tables match"
 
     step "spot checks"
@@ -254,6 +280,10 @@ done
 step "round trip: every table identical in $NEW1 and $NEW2"
 TABLES=$(in_tools python -c 'from health_assist.bundle.tables import LOAD_ORDER; print(" ".join(LOAD_ORDER))')
 for table in $TABLES; do
+    if ! table_exists "$NEW1" health "$table"; then
+        table_exists "$NEW2" health "$table" && fail "$table exists in $NEW2 only"
+        continue
+    fi
     digest="SELECT count(*) || ':' || coalesce(md5(string_agg(t::text, E'\n' ORDER BY t::text)), '') FROM $table t"
     a=$(query "$NEW1" health "$digest"); b=$(query "$NEW2" health "$digest")
     [ "$a" = "$b" ] || fail "$table differs after round trip ($a vs $b)"
@@ -266,6 +296,45 @@ in_tools sh -euc '
 ' || fail "files differ after round trip"
 [ "$(query "$NEW2" health "SELECT nextval(pg_get_serial_sequence('health.observations', 'id')) = max(id) + 1 FROM health.observations")" = t ] \
     || fail "sequence not reset after round trip"
+
+# ---- 001-layout bundles and migration 003 ------------------------------------------------
+
+step "backup of a >=003 database omits profile.muscle_mass_entries"
+grep -q "muscle_mass" "$TMP/verify-backup.txt" && fail "backup lists the removed muscle mass table"
+table_exists "$NEW2" health profile.muscle_mass_entries && fail "$NEW2 still has the muscle mass table"
+
+step "001-layout bundles into a >=003 database"
+create_database "$NEW2" health_v001 001
+psql_in "$NEW2" health_v001 < "$ROOT/tests/bundle/baseline_fixture.sql" >/dev/null || fail "baseline fixture (001)"
+query "$NEW2" health_v001 "INSERT INTO profile.muscle_mass_entries (subject_key, measured_day, mass_kg, recorded_by)
+    VALUES ('default', '2024-01-05', 35.2, 'local:test')" >/dev/null
+CONNECT_V001=(--pg-host "$NEW2" --pg-dbname health_v001 --pg-user health_migrator --pg-password-file /work/db.pw)
+CONNECT_TARGET=(--pg-host "$NEW2" --pg-dbname health_target --pg-user health_migrator --pg-password-file /work/db.pw)
+bundle export "${CONNECT_V001[@]}" --output /work/v001-rows.bundle --password-file /work/bundle.pw >/dev/null 2>&1 \
+    || fail "export from a 001 database"
+bundle verify --bundle /work/v001-rows.bundle --password-file /work/bundle.pw | grep -Eq "^  profile\.muscle_mass_entries +1$" \
+    || fail "001 export must carry the muscle mass member"
+create_database "$NEW2" health_target
+if bundle load --bundle /work/v001-rows.bundle --password-file /work/bundle.pw "${CONNECT_TARGET[@]}" \
+        > "$TMP/load-003.out" 2>&1; then
+    fail "a non-empty muscle mass member loaded into a >=003 database"
+fi
+grep -q "profile.muscle_mass_entries: the bundle carries 1 row(s), but the target schema removed this table" \
+    "$TMP/load-003.out" || { cat "$TMP/load-003.out"; fail "unclear refusal message"; }
+[ "$(query "$NEW2" health_target "SELECT count(*) FROM health.observations")" = 0 ] || fail "refused load wrote rows"
+echo "   ok: non-empty profile.muscle_mass_entries refused"
+query "$NEW2" health_v001 "DELETE FROM profile.muscle_mass_entries" >/dev/null
+bundle export "${CONNECT_V001[@]}" --output /work/v001-empty.bundle --password-file /work/bundle.pw >/dev/null 2>&1 \
+    || fail "export from a 001 database (empty muscle mass)"
+bundle load --bundle /work/v001-empty.bundle --password-file /work/bundle.pw "${CONNECT_TARGET[@]}" \
+    > "$TMP/load-003.out" 2>&1 || { cat "$TMP/load-003.out"; fail "empty muscle mass member must load"; }
+grep -q "profile.muscle_mass_entries: empty, removed by 003_profile_without_muscle_mass; skipped" "$TMP/load-003.out" \
+    || fail "skipped table not reported"
+for table in health.observations health.documents profile.entries ops.jobs access.principals; do
+    [ "$(query "$NEW2" health_v001 "SELECT count(*) FROM $table")" = "$(query "$NEW2" health_target "SELECT count(*) FROM $table")" ] \
+        || fail "$table differs after loading a 001-layout bundle"
+done
+echo "   ok: empty profile.muscle_mass_entries skipped, data loaded"
 
 # ---- Negative tests ----------------------------------------------------------------------
 

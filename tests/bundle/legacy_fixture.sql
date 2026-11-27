@@ -135,9 +135,8 @@ INSERT INTO wellbeing_profile.entries (revision, subject_key, kind, birth_date, 
     (103, 'local', 'height', NULL, NULL, '2024-01-01', '2024-01-01 10:02+00', 'local:admin'),
     (104, 'local', 'birth_date', NULL, NULL, NULL, '2024-01-01 10:03+00', 'local:admin');
 
-INSERT INTO wellbeing_profile.muscle_mass_entries (revision, subject_key, measured_day, mass_kg, recorded_at, recorded_by) OVERRIDING SYSTEM VALUE VALUES
-    (111, 'local', '2024-01-05', 35.20, '2024-01-05 10:00+00', 'local:admin'),
-    (112, 'local', '2024-01-05', NULL, '2024-01-05 10:01+00', 'local:admin');
+-- wellbeing_profile.muscle_mass_entries stays empty, as in the real legacy database:
+-- migration 003 removed the table, and a 001-layout bundle loads into it only when empty.
 
 INSERT INTO wellbeing_profile.activity_goal_entries (revision, subject_key, move_kcal, steps, recorded_at, recorded_by) OVERRIDING SYSTEM VALUE VALUES
     (121, 'local', 600, 10000, '2024-01-01 11:00+00', 'local:admin'),

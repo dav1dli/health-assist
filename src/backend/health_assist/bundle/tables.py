@@ -47,6 +47,12 @@ CARRIED_TABLES = (
     "ops.job_events",
 )
 
+# Carried by SCHEMA (001_baseline) bundles but removed from the database by a later
+# migration (archive.TABLE_REMOVING_MIGRATIONS): table -> migration that removed it.
+REMOVED_TABLES = {
+    "profile.muscle_mass_entries": "003_profile_without_muscle_mass",
+}
+
 # Subjects are upserted (the baseline seeds 'default'), not required to be empty.
 SUBJECTS_TABLE = "health.subjects"
 

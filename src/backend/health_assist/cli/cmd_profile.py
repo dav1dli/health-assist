@@ -14,7 +14,7 @@ from .. import db, profile
 from .actor import local_actor
 from .registry import CliError, Command
 
-_TABLE_CHOICES = {"entries": "entries", "muscle-mass": "muscle_mass", "activity-goals": "activity_goals"}
+_TABLE_CHOICES = {"entries": "entries", "activity-goals": "activity_goals"}
 
 
 # ---- Argument types -------------------------------------------------------------------------
@@ -125,7 +125,7 @@ def _show(args, settings) -> int:
         subject_key = _resolve_subject(conn, args.subject)
         data = profile.read_profile(conn, subject_key)
     birth, height = data["birth_date"], data["height"]
-    mass, goals = data["muscle_mass"], data["activity_goals"]
+    goals = data["activity_goals"]
     lines = [
         f"subject:          {data['subject']}{' (default)' if data['is_default'] else ''}",
         f"display name:     {data['display_name']}",
@@ -134,12 +134,9 @@ def _show(args, settings) -> int:
             f", age {birth['age_years']}" if birth["age_years"] is not None else "")),
         "height:           " + ("not set" if height is None else
                                 f"{_value(height['height_cm'], ' cm')} from {height['effective_date']}"),
-        "muscle mass:      " + ("not set" if mass["latest"] is None else
-                                f"{mass['latest']['mass_kg']} kg on {mass['latest']['measured_day']}"),
         f"activity goals:   move {goals['move_kcal']} kcal, {goals['steps']} steps"
         + (" (defaults)" if goals["is_default"] else ""),
-        f"revisions:        entries {data['revision']}, muscle mass {mass['revision']}, "
-        f"activity goals {goals['revision']}",
+        f"revisions:        entries {data['revision']}, activity goals {goals['revision']}",
     ]
     print("\n".join(lines))
     return 0
@@ -160,8 +157,6 @@ def _history(args, settings) -> int:
             text = f"birth date {_value(item['birth_date'])}"
         elif table == "entries":
             text = f"height {_value(item['height_cm'], ' cm')} from {item['effective_date']}"
-        elif table == "muscle_mass":
-            text = f"muscle mass {_value(item['mass_kg'], ' kg')} on {item['measured_day']}"
         else:
             text = f"goals move {item['move_kcal']} kcal, {item['steps']} steps"
         print(f"{item['revision']:>8}  {item['recorded_at'].isoformat(timespec='seconds'):<25} "
@@ -174,7 +169,7 @@ def _history(args, settings) -> int:
 def _history_arguments(parser):
     _subject_option(parser)
     parser.add_argument("--table", choices=tuple(_TABLE_CHOICES), default="entries",
-                        help="which history: birth date/height entries (default), muscle-mass or activity-goals")
+                        help="which history: birth date/height entries (default) or activity-goals")
     parser.add_argument("--before", type=_revision, metavar="N", help="show revisions older than N (paging)")
     parser.add_argument("--limit", type=_page_size, default=profile.HISTORY_PAGE_DEFAULT, metavar="N",
                         help=f"rows per page, 1-{profile.HISTORY_PAGE_MAX}")
@@ -237,22 +232,6 @@ def _set_goals_arguments(parser):
     _expected_option(parser)
 
 
-def _set_muscle_mass(args, settings) -> int:
-    mass = None if args.clear else args.mass_kg
-    return _write(args, settings, "muscle_mass", lambda conn, subject_key, expected: profile.add_muscle_mass(
-        conn, subject_key, args.day or _db_today(conn), mass, expected=expected, actor=local_actor()))
-
-
-def _set_muscle_mass_arguments(parser):
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("mass_kg", nargs="?", type=_decimal, metavar="KG",
-                       help="muscle mass in kg (0 < m <= 500, 2 decimals)")
-    group.add_argument("--clear", action="store_true", help="clear the value of that day instead")
-    parser.add_argument("--day", type=_date, metavar="YYYY-MM-DD", help="measurement day (default: today)")
-    _subject_option(parser)
-    _expected_option(parser)
-
-
 def _set_timezone(args, settings) -> int:
     return _write(args, settings, "", lambda conn, subject_key, expected: profile.set_home_timezone(
         conn, subject_key, args.timezone, actor=local_actor()))
@@ -276,10 +255,9 @@ _REVISIONS = ("Entries are never overwritten: each write adds a revision and the
 COMMANDS = (
     Command(
         group="profile", name="show",
-        summary="Show a subject's profile (birth date and age, height, muscle mass, goals, time zone).",
+        summary="Show a subject's profile (birth date and age, height, goals, time zone).",
         description="Prints the current profile: display name, home time zone and today's date there, birth "
-                    "date with the age in completed years, the height that applies today, the latest muscle "
-                    "mass, the activity goals (marked when they are the defaults) and the current revision of "
+                    "date with the age in completed years, the height that applies today, the activity goals (marked when they are the defaults) and the current revision of "
                     "each profile table, which is what --expected-revision of the write commands refers to. "
                     + _SUBJECT,
         login="health_web_read", changes_data=False,
@@ -290,10 +268,10 @@ COMMANDS = (
         group="profile", name="history",
         summary="List profile revisions, newest first, with who recorded them.",
         description="Prints one page of revisions of a profile table: birth date and height entries (default), "
-                    "muscle mass or activity goals, with the time and actor of each. When more rows exist the "
+                    "or activity goals, with the time and actor of each. When more rows exist the "
                     "last line gives the --before value for the next page. " + _SUBJECT,
         login="health_web_read", changes_data=False,
-        examples=("health-assist profile history", "health-assist profile history --table muscle-mass --limit 20",
+        examples=("health-assist profile history", "health-assist profile history --table activity-goals --limit 20",
                   "health-assist profile history --before 120"),
         arguments=_history_arguments, run=_history,
     ),
@@ -338,17 +316,6 @@ COMMANDS = (
         login="health_web_write", changes_data=True,
         examples=("health-assist profile set-goals --move-kcal 400 --steps 8000",),
         arguments=_set_goals_arguments, run=_set_goals,
-    ),
-    Command(
-        group="profile", name="set-muscle-mass",
-        summary="Record or clear a subject's muscle mass for one day.",
-        description="Adds a muscle mass entry (kg, up to 2 decimals) for --day (default today) through "
-                    "profile.add_muscle_mass(); --clear removes the value of that day. The newest entry of a day "
-                    "applies. Muscle mass is display only. " + _SUBJECT + " " + _REVISIONS,
-        login="health_web_write", changes_data=True,
-        examples=("health-assist profile set-muscle-mass 32.4 --day 2026-11-01",
-                  "health-assist profile set-muscle-mass --clear --day 2026-11-01"),
-        arguments=_set_muscle_mass_arguments, run=_set_muscle_mass,
     ),
     Command(
         group="profile", name="set-timezone",

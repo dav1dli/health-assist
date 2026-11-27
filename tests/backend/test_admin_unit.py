@@ -11,7 +11,9 @@ from conftest import ROOT, FakePrincipals, google_headers, local_headers
 from fastapi.testclient import TestClient
 
 from health_assist import jobs, migrate, operations, validation
-from health_assist.bundle.archive import LAYOUT_COMPATIBLE_MIGRATIONS
+from health_assist.bundle import tables as bundle_tables
+from health_assist.bundle.archive import (BUNDLE_COMPATIBLE_MIGRATIONS, LAYOUT_COMPATIBLE_MIGRATIONS,
+                                         TABLE_REMOVING_MIGRATIONS)
 from health_assist.web import create_app
 from health_assist.web.authorization import api_routes, route_requirements
 from health_assist.web.principals import Principal
@@ -138,9 +140,23 @@ def test_validation_checks_are_generic():
 
 def test_every_schema_file_is_classified_for_bundles():
     # Tripwire: a new migration must decide whether bundles keep the 001_baseline layout
-    # (then list it in LAYOUT_COMPATIBLE_MIGRATIONS) or need a new bundle schema.
+    # (then list it in LAYOUT_COMPATIBLE_MIGRATIONS), only remove carried tables (list it in
+    # TABLE_REMOVING_MIGRATIONS and tables.REMOVED_TABLES) or need a new bundle schema.
     versions = [f.version for f in migrate.discover(ROOT / "src" / "db" / "schema")]
-    assert versions == list(LAYOUT_COMPATIBLE_MIGRATIONS)
+    assert versions == list(BUNDLE_COMPATIBLE_MIGRATIONS)
+    assert not set(LAYOUT_COMPATIBLE_MIGRATIONS) & set(TABLE_REMOVING_MIGRATIONS)
+    removed = {table: version for version, names in TABLE_REMOVING_MIGRATIONS.items() for table in names}
+    assert removed == bundle_tables.REMOVED_TABLES
+    assert set(removed) <= set(bundle_tables.CARRIED_TABLES)
+
+
+def test_migration_003_removes_only_muscle_mass():
+    text = (ROOT / "src" / "db" / "schema" / "003_profile_without_muscle_mass.sql").read_text()
+    statements = [line for line in text.splitlines() if line.startswith(("DROP", "ALTER", "CREATE", "DELETE"))]
+    assert statements == ["DROP FUNCTION profile.add_muscle_mass(TEXT, DATE, NUMERIC, BIGINT, TEXT);",
+                          "DROP TABLE profile.muscle_mass_entries;",
+                          "DELETE FROM ops.lock_ids WHERE name = 'profile_muscle_mass';"]
+    assert "refusing to drop" in text  # never drops recorded values
 
 
 def test_refresh_wellbeing_handler_is_not_implemented():

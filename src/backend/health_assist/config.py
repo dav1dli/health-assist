@@ -85,6 +85,25 @@ def _log_level(value: str, name: str) -> str:
     return level
 
 
+_SUBJECT_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+
+
+def _optional_subject(value: str, name: str) -> str | None:
+    value = value.strip()
+    if not value:
+        return None
+    if not _SUBJECT_KEY.match(value):
+        raise ConfigError(f"{name} must be a subject key (lower-case letters, digits, '_' and '-')")
+    return value
+
+
+def _url(value: str, name: str) -> str:
+    value = value.strip().rstrip("/")
+    if not re.match(r"^https?://[^\s/?#]+$", value):
+        raise ConfigError(f"{name} must be an http(s) URL without a path, e.g. http://medical-api:8000")
+    return value
+
+
 _LOCAL_NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
 
@@ -160,6 +179,29 @@ SETTINGS: tuple[Setting, ...] = (
             "write_rate_limit", _positive),
     Setting("HEALTH_MAX_BODY_BYTES", "8192", "Largest accepted request body for API writes.",
             "max_body_bytes", _positive),
+    Setting("HEALTH_DOCUMENTS_DIR", "",
+            "Directory holding the evidence files of bundle-imported documents (what `bundle load --files-out` "
+            "wrote). The original of such a document is served from here only when its relative path and "
+            "SHA-256 match `health.source_files`. Empty: those originals are unavailable.",
+            "documents_dir", _optional_path),
+    Setting("HEALTH_AGENT_TOKEN_FILE", "/run/secrets/medical_api_token",
+            "File holding the bearer token of the agent API (URL-safe, 43-256 characters): the token itself or "
+            "the legacy secret `{\"medical_api_token\": \"...\"}` that the Hermes MCP registration reads.",
+            "agent_token_file", _optional_path, secret_file=True),
+    Setting("HEALTH_AGENT_SUBJECT", "",
+            "Subject the agent API answers for. Empty: the default subject (looked up per request).",
+            "agent_subject", _optional_subject),
+    Setting("HEALTH_AGENT_BIND_HOST", "127.0.0.1",
+            "Address `agent serve` binds to (a container sets 0.0.0.0 on its internal network).",
+            "agent_bind_host", _text),
+    Setting("HEALTH_AGENT_BIND_PORT", "8000", "Port `agent serve` listens on.", "agent_bind_port", _port),
+    Setting("HEALTH_AGENT_ALLOWED_HOSTS", "medical-api:8000,medical-api,localhost:8000,127.0.0.1:8000",
+            "Comma-separated `Host` values the agent API's MCP endpoint accepts (DNS-rebinding protection).",
+            "agent_allowed_hosts", _list),
+    Setting("HEALTH_AGENT_RATE_LIMIT", "120",
+            "Agent API requests per client address per minute (429 beyond).", "agent_rate_limit", _positive),
+    Setting("HEALTH_AGENT_URL", "http://medical-api:8000",
+            "Base URL `agent smoke` calls.", "agent_url", _url),
     Setting("HEALTH_WORKER_POLL_SECONDS", "5",
             "Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker "
             "holds the lock, and after a lost database connection.", "worker_poll_seconds", _positive),
@@ -197,6 +239,14 @@ class Settings:
     read_rate_limit: int
     write_rate_limit: int
     max_body_bytes: int
+    documents_dir: Path | None
+    agent_token_file: Path | None
+    agent_subject: str | None
+    agent_bind_host: str
+    agent_bind_port: int
+    agent_allowed_hosts: tuple[str, ...]
+    agent_rate_limit: int
+    agent_url: str
     worker_poll_seconds: int
     log_level: str
     sources: Mapping[str, str] = field(default_factory=dict, compare=False)

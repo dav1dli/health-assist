@@ -174,9 +174,14 @@ def test_every_registered_route_declares_a_requirement(settings):
         ("GET", "/api/healthz"): {"public"}, ("GET", "/api/status"): {"identified"},
         ("GET", "/api/me"): {"identified"}, ("GET", "/api/subjects"): {"reader"},
         ("GET", "/api/profile"): {"reader"}, ("GET", "/api/profile/history"): {"reader"},
-        ("GET", "/api/profile/activity-goals"): {"reader"}, ("GET", "/api/profile/muscle-mass"): {"reader"},
+        ("GET", "/api/profile/activity-goals"): {"reader"},
         ("POST", "/api/profile/entries"): {"user"}, ("POST", "/api/profile/activity-goals"): {"user"},
-        ("POST", "/api/profile/muscle-mass"): {"user"}, ("PUT", "/api/profile/timezone"): {"user"},
+        ("PUT", "/api/profile/timezone"): {"user"},
+        ("GET", "/api/overview"): {"reader"}, ("GET", "/api/clinical/labs"): {"reader"},
+        ("GET", "/api/clinical/labs/{metric}/history"): {"reader"},
+        ("GET", "/api/clinical/labs/{metric}/summary"): {"reader"},
+        ("GET", "/api/clinical/documents"): {"reader"}, ("GET", "/api/clinical/documents/{document_id}"): {"reader"},
+        ("GET", "/api/clinical/documents/{document_id}/original"): {"reader"},
         # Every /api/admin route requires admin (listed in test_admin_unit.py).
         **{key: {"admin"} for key in routes if key[1].startswith("/api/admin/")},
     }

@@ -23,6 +23,14 @@ SCHEMA = "001_baseline"
 # A migration that changes a carried table's columns must not be listed here; it needs a
 # new bundle schema (and a mapping step for older bundles) instead.
 LAYOUT_COMPATIBLE_MIGRATIONS = ("001_baseline", "002_admin_jobs")
+# Applied schema files that remove carried tables (and change nothing else a bundle
+# carries). Bundles stay SCHEMA bundles: export from such a database omits the removed
+# tables, and load into it requires their members to be empty (bundle/load.py).
+TABLE_REMOVING_MIGRATIONS = {
+    "003_profile_without_muscle_mass": ("profile.muscle_mass_entries",),
+}
+# Every schema file a SCHEMA bundle can be exported from or loaded into.
+BUNDLE_COMPATIBLE_MIGRATIONS = LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)
 SOURCES = ("legacy-034", "health-assist")
 MANIFEST = "manifest.json"
 CHUNK = 1 << 20

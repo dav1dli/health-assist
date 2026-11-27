@@ -319,7 +319,7 @@ this section wins.
 | `intake` | uploads, proposals, decisions, review cards and intents (kept for existing data; the intake service is rebuilt later) | `intake` |
 | `assay` | reviewed assay mappings and applications | `assay` |
 | `wellbeing` | derived daily stats (sleep, weight, BP, heart rate) and primary activity data | `wellbeing_stats` |
-| `profile` | per-subject revisioned profile: birth date, height, muscle mass, activity goals | `wellbeing_profile` |
+| `profile` | per-subject revisioned profile: birth date, height, activity goals (muscle mass removed by `003_profile_without_muscle_mass`; it is a body measurement, wellbeing.md §8) | `wellbeing_profile` |
 | `access` | web principals and their audit | new |
 | `ops` | job queue and job audit | `ops` |
 

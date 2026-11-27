@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Apply src/db/roles.sql and src/db/schema/001_baseline.sql to a throwaway PostgreSQL 17
 # container and run tests/db/baseline_checks.sql; then apply 002_admin_jobs.sql and run
-# tests/db/schema_002_checks.sql. Prints PASS or FAIL.
+# tests/db/schema_002_checks.sql; checks that 003_profile_without_muscle_mass.sql refuses a
+# database whose muscle mass table holds rows, then applies it and runs
+# tests/db/schema_003_checks.sql. Prints PASS or FAIL.
 # HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
 set -euo pipefail
@@ -61,5 +63,21 @@ echo "== 002_admin_jobs.sql (as health_migrator, one transaction)"
 psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/002_admin_jobs.sql" || fail "002_admin_jobs.sql"
 echo "== schema_002_checks.sql"
 psql_as postgres < "$ROOT/tests/db/schema_002_checks.sql" || fail "002 checks"
+echo "== 003_profile_without_muscle_mass.sql refuses a table with rows"
+{
+    echo "INSERT INTO profile.muscle_mass_entries (subject_key, measured_day, mass_kg, recorded_by)"
+    echo "VALUES ('default', DATE '2020-01-01', 30, 'local:test');"
+    cat "$ROOT/src/db/schema/003_profile_without_muscle_mass.sql"
+} > "$SECRETS/003-with-rows.sql"
+if psql_as health_migrator --single-transaction < "$SECRETS/003-with-rows.sql" > "$SECRETS/003.out" 2>&1; then
+    fail "003 dropped a muscle mass table that holds rows"
+fi
+grep -q "refusing to drop" "$SECRETS/003.out" || { cat "$SECRETS/003.out"; fail "003 refusal message"; }
+[ "$(psql_as postgres -A -t -c "SELECT to_regclass('profile.muscle_mass_entries') IS NOT NULL")" = t ] \
+    || fail "refused 003 changed the schema"
+echo "== 003_profile_without_muscle_mass.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/003_profile_without_muscle_mass.sql" || fail "003"
+echo "== schema_003_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_003_checks.sql" || fail "003 checks"
 
 echo "PASS"

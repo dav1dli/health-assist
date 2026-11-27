@@ -27,6 +27,7 @@ from conftest import (HAS_TEST_DB, ROOT, cli, create_test_database, drop_test_da
                       local_headers, make_base_env, make_secrets_dir, superuser)
 from fastapi.testclient import TestClient
 
+from health_assist import migrate
 from health_assist.config import Settings
 from health_assist.web import create_app
 
@@ -166,9 +167,9 @@ def request(client, kind, subject=None, params=None, request_id=None, reason="sy
 def test_system_status(env, client):
     body = ok(client.get("/api/admin/system-status", headers=ADMIN))
     assert body["database"]["state"] == "ok"
-    assert body["database"]["schema_version"] == "002_admin_jobs" and body["database"]["server_version"]
-    assert body["migrations"] == {"applied": ["001_baseline", "002_admin_jobs"], "pending": [], "changed": [],
-                                  "unknown": []}
+    versions = [f.version for f in migrate.discover(ROOT / "src" / "db" / "schema")]
+    assert body["database"]["schema_version"] == versions[-1] and body["database"]["server_version"]
+    assert body["migrations"] == {"applied": versions, "pending": [], "changed": [], "unknown": []}
     assert body["jobs"]["worker_running"] is False and body["jobs"]["queue_limit"] == 4
     assert body["backup"]["status"] == "not_configured"
     with superuser(env["HEALTH_DB_NAME"]) as holder:

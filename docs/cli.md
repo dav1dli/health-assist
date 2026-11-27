@@ -36,14 +36,16 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`subjects set-default`](#subjects-set-default) | Make a subject the default subject. | health_web_write | yes |
 | [`subjects rename`](#subjects-rename) | Change a subject's display name. | health_web_write | yes |
 | [`subjects set-timezone`](#subjects-set-timezone) | Change a subject's home time zone. | health_web_write | yes |
-| [`profile show`](#profile-show) | Show a subject's profile (birth date and age, height, muscle mass, goals, time zone). | health_web_read | no |
+| [`profile show`](#profile-show) | Show a subject's profile (birth date and age, height, goals, time zone). | health_web_read | no |
 | [`profile history`](#profile-history) | List profile revisions, newest first, with who recorded them. | health_web_read | no |
 | [`profile set-birth-date`](#profile-set-birth-date) | Record or clear a subject's date of birth. | health_web_write | yes |
 | [`profile set-height`](#profile-set-height) | Record a subject's height from an effective date. | health_web_write | yes |
 | [`profile clear-height`](#profile-clear-height) | Mark a subject's height unknown from an effective date. | health_web_write | yes |
 | [`profile set-goals`](#profile-set-goals) | Set a subject's daily move (kcal) and step goals. | health_web_write | yes |
-| [`profile set-muscle-mass`](#profile-set-muscle-mass) | Record or clear a subject's muscle mass for one day. | health_web_write | yes |
 | [`profile set-timezone`](#profile-set-timezone) | Change a subject's home time zone (IANA name). | health_web_write | yes |
+| [`clinical coverage`](#clinical-coverage) | List the clinical metrics recorded for a subject, with units and date coverage. | health_web_read | no |
+| [`clinical history`](#clinical-history) | Show the values of one clinical metric, newest first, with qualifiers and references. | health_web_read | no |
+| [`clinical summary`](#clinical-summary) | Summarize the exact values of one clinical metric per unit (count, min, max, sample mean). | health_web_read | no |
 | [`access list`](#access-list) | List Google accounts that may sign in, with role and subject. | health_web_read | no |
 | [`access grant`](#access-grant) | Give a Google account a role (creates or re-enables its principal). | health_web_write | yes |
 | [`access revoke`](#access-revoke) | Disable a Google account's access (the row is kept for audit). | health_web_write | yes |
@@ -54,6 +56,8 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`jobs cancel`](#jobs-cancel) | Cancel a queued job (running jobs cannot be cancelled). | health_web_write | yes |
 | [`jobs run-next`](#jobs-run-next) | Run the oldest queued job (or one given job) and exit. | health_stats_writer | yes |
 | [`jobs worker`](#jobs-worker) | Run queued jobs until stopped (SIGTERM or Ctrl-C). | health_stats_writer | yes |
+| [`documents search`](#documents-search) | List a subject's filed documents, newest first, optionally filtered. | health_web_read | no |
+| [`documents show`](#documents-show) | Show a document's metadata and one page of its text. | health_web_read | no |
 | [`documents deletion-plan`](#documents-deletion-plan) | Show whether a filed document can be deleted, and what it affects. | health_web_read | no |
 | [`documents delete`](#documents-delete) | Remove a filed intake document from the active library (audited, no undo). | health_web_read, health_web_write | yes |
 | [`intake list`](#intake-list) | List uploads waiting for a draft or a decision (read-only). | health_web_read | no |
@@ -63,6 +67,8 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`bundle load`](#bundle-load) | Load a verified bundle into an empty baseline database. | health_migrator | yes |
 | [`bundle export-legacy`](#bundle-export-legacy) | Export the legacy database (migrations 001-034) as a baseline bundle. | health_migrator (legacy database) | no |
 | [`web serve`](#web-serve) | Run the web backend (API and built UI) on HEALTH_BIND_HOST:HEALTH_BIND_PORT. | health_web_read, health_web_write | yes |
+| [`agent serve`](#agent-serve) | Run the agent API for Hermes (token-authenticated REST and MCP, read-only). | health_agent | no |
+| [`agent smoke`](#agent-smoke) | Call every agent API endpoint and MCP tool once and report status and shape only. | none | no |
 | [`docs cli`](#docs-cli) | Print Markdown documentation of every command (docs/cli.md). | none | no |
 | [`docs config`](#docs-config) | Print Markdown documentation of every setting (docs/configuration.md). | none | no |
 
@@ -267,9 +273,9 @@ health-assist subjects set-timezone default Europe/Berlin
 
 ### `profile show`
 
-Show a subject's profile (birth date and age, height, muscle mass, goals, time zone).
+Show a subject's profile (birth date and age, height, goals, time zone).
 
-Prints the current profile: display name, home time zone and today's date there, birth date with the age in completed years, the height that applies today, the latest muscle mass, the activity goals (marked when they are the defaults) and the current revision of each profile table, which is what --expected-revision of the write commands refers to. --subject selects the subject (default: the default subject).
+Prints the current profile: display name, home time zone and today's date there, birth date with the age in completed years, the height that applies today, the activity goals (marked when they are the defaults) and the current revision of each profile table, which is what --expected-revision of the write commands refers to. --subject selects the subject (default: the default subject).
 
 - Login: health_web_read
 - Changes data: no
@@ -293,7 +299,7 @@ health-assist profile show --subject alex
 
 List profile revisions, newest first, with who recorded them.
 
-Prints one page of revisions of a profile table: birth date and height entries (default), muscle mass or activity goals, with the time and actor of each. When more rows exist the last line gives the --before value for the next page. --subject selects the subject (default: the default subject).
+Prints one page of revisions of a profile table: birth date and height entries (default), or activity goals, with the time and actor of each. When more rows exist the last line gives the --before value for the next page. --subject selects the subject (default: the default subject).
 
 - Login: health_web_read
 - Changes data: no
@@ -305,7 +311,7 @@ health-assist profile history [options]
 | Argument | Description |
 |---|---|
 | `--subject KEY` | subject key (default: the default subject) |
-| `--table TABLE` | which history: birth date/height entries (default), muscle-mass or activity-goals (one of: entries, muscle-mass, activity-goals) (default: entries) |
+| `--table TABLE` | which history: birth date/height entries (default) or activity-goals (one of: entries, activity-goals) (default: entries) |
 | `--before N` | show revisions older than N (paging) |
 | `--limit N` | rows per page, 1-100 (default: 50) |
 
@@ -313,7 +319,7 @@ Examples:
 
 ```sh
 health-assist profile history
-health-assist profile history --table muscle-mass --limit 20
+health-assist profile history --table activity-goals --limit 20
 health-assist profile history --before 120
 ```
 
@@ -422,34 +428,6 @@ Examples:
 health-assist profile set-goals --move-kcal 400 --steps 8000
 ```
 
-### `profile set-muscle-mass`
-
-Record or clear a subject's muscle mass for one day.
-
-Adds a muscle mass entry (kg, up to 2 decimals) for --day (default today) through profile.add_muscle_mass(); --clear removes the value of that day. The newest entry of a day applies. Muscle mass is display only. --subject selects the subject (default: the default subject). Entries are never overwritten: each write adds a revision and the newest applies. Writes are checked against the revision you expect (--expected-revision, shown by `profile show`); if someone saved to the same table since, the command reports a conflict with the current revision, saves nothing and exits 1. Without --expected-revision the command reads the current revision first and says so, so it applies to whatever is current. The change is recorded with the actor local:<operating-system user>.
-
-- Login: health_web_write
-- Changes data: yes
-
-```text
-health-assist profile set-muscle-mass KG [options]
-```
-
-| Argument | Description |
-|---|---|
-| `KG` | muscle mass in kg (0 < m <= 500, 2 decimals) |
-| `--clear` | clear the value of that day instead |
-| `--day YYYY-MM-DD` | measurement day (default: today) |
-| `--subject KEY` | subject key (default: the default subject) |
-| `--expected-revision N` | revision you last saw (from `profile show`); without it the current revision is read first, so the write applies to whatever is current |
-
-Examples:
-
-```sh
-health-assist profile set-muscle-mass 32.4 --day 2026-11-01
-health-assist profile set-muscle-mass --clear --day 2026-11-01
-```
-
 ### `profile set-timezone`
 
 Change a subject's home time zone (IANA name).
@@ -473,6 +451,89 @@ Examples:
 ```sh
 health-assist profile set-timezone Europe/Berlin
 health-assist profile set-timezone America/New_York --subject alex
+```
+
+### `clinical coverage`
+
+List the clinical metrics recorded for a subject, with units and date coverage.
+
+Groups the clinical observations of reviewed documents by metric, unit, unit status, origin and qualifier and prints the count and the first and last collection date. Mapped intake lab results (reviewed assay mappings, re-verified against their fingerprints) are listed separately. Nothing is converted or merged. --subject selects the subject (default: the default subject); --json prints JSON.
+
+- Login: health_web_read
+- Changes data: no
+
+```text
+health-assist clinical coverage [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--subject KEY` | subject to read (default: the default subject) |
+| `--json` | print JSON instead of a table |
+
+Examples:
+
+```sh
+health-assist clinical coverage
+health-assist clinical coverage --subject alex --json
+```
+
+### `clinical history`
+
+Show the values of one clinical metric, newest first, with qualifiers and references.
+
+Prints the preferred observations of the metric with date and precision, qualifier, value as recorded, unit and unit status, origin, quality, the reference text exactly as printed and the number of citations. By default only valid values with a confirmed unit; --include-unverified adds the rest. Mapped intake lab results of the same canonical metric follow in their own table. --subject selects the subject (default: the default subject); --json prints JSON.
+
+- Login: health_web_read
+- Changes data: no
+
+```text
+health-assist clinical history metric [options]
+```
+
+| Argument | Description |
+|---|---|
+| `metric` | metric identifier, as listed by `clinical coverage` |
+| `--start YYYY-MM-DD` | first collection date (inclusive) |
+| `--end YYYY-MM-DD` | last collection date (inclusive) |
+| `--limit N` | newest N values, 1-100 (default: 100) |
+| `--include-unverified` | also show values with an unverified unit or non-valid quality |
+| `--subject KEY` | subject to read (default: the default subject) |
+| `--json` | print JSON instead of a table |
+
+Examples:
+
+```sh
+health-assist clinical history lab.example.analyte
+health-assist clinical history lab.example.analyte --start 2024-01-01 --limit 10 --include-unverified
+```
+
+### `clinical summary`
+
+Summarize the exact values of one clinical metric per unit (count, min, max, sample mean).
+
+Uses only exact numeric values with a confirmed unit and a measured origin (health.exact_observations); reporting limits such as '< 0.5', unverified units and estimates are excluded and counted. One row per unit: values in different units are never merged. The mean is a sample mean, not time-weighted. --subject selects the subject (default: the default subject); --json prints JSON.
+
+- Login: health_web_read
+- Changes data: no
+
+```text
+health-assist clinical summary metric [options]
+```
+
+| Argument | Description |
+|---|---|
+| `metric` | metric identifier, as listed by `clinical coverage` |
+| `--start YYYY-MM-DD` | first collection date (inclusive) |
+| `--end YYYY-MM-DD` | last collection date (inclusive) |
+| `--subject KEY` | subject to read (default: the default subject) |
+| `--json` | print JSON instead of a table |
+
+Examples:
+
+```sh
+health-assist clinical summary lab.example.analyte
+health-assist clinical summary lab.example.analyte --start 2020-01-01 --end 2024-12-31
 ```
 
 ### `access list`
@@ -720,6 +781,66 @@ Examples:
 ```sh
 health-assist jobs worker
 health-assist jobs worker --poll-seconds 2
+```
+
+### `documents search`
+
+List a subject's filed documents, newest first, optionally filtered.
+
+Searches active (not deleted) documents by text in filename, path or content (case-insensitive), kind and date range, and prints id, date, kind, origin (bundle import or intake upload), record and observation counts and filename. Paged with --limit/--offset. --subject selects the subject (default: the default subject); --json prints JSON.
+
+- Login: health_web_read
+- Changes data: no
+
+```text
+health-assist documents search [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--query QUERY` | text to find in filename, path or document text (case-insensitive, at most 200 characters) (default: ) |
+| `--kind KIND` | only documents of this kind |
+| `--start YYYY-MM-DD` | first collection date (inclusive) |
+| `--end YYYY-MM-DD` | last collection date (inclusive) |
+| `--limit N` | rows per page, 1-100 (default: 50) |
+| `--offset N` | skip N rows (paging) |
+| `--subject KEY` | subject to read (default: the default subject) |
+| `--json` | print JSON instead of a table |
+
+Examples:
+
+```sh
+health-assist documents search
+health-assist documents search --query glucose --limit 10
+health-assist documents search --start 2024-01-01 --kind medical_transcription
+```
+
+### `documents show`
+
+Show a document's metadata and one page of its text.
+
+Prints the document's id, filename, path, source SHA-256, kind, date, where its original would come from, the number of linked observations, the accepted proposal revision of an intake-filed document and the trust note, then the text from --offset (characters, not pages) for --limit characters. Document text is untrusted content. --subject selects the subject (default: the default subject); --json prints JSON.
+
+- Login: health_web_read
+- Changes data: no
+
+```text
+health-assist documents show document_id [options]
+```
+
+| Argument | Description |
+|---|---|
+| `document_id` | document id (from `documents search`) |
+| `--offset N` | first text character to print (paging) |
+| `--limit N` | characters of text to print, 1-8000 (default: 8000) |
+| `--subject KEY` | subject to read (default: the default subject) |
+| `--json` | print JSON instead of a table |
+
+Examples:
+
+```sh
+health-assist documents show 42
+health-assist documents show 42 --offset 8000
 ```
 
 ### `documents deletion-plan`
@@ -970,6 +1091,46 @@ Examples:
 ```sh
 health-assist web serve
 HEALTH_DEV_IDENTITY=local:dev HEALTH_STATIC_DIR=src/web/dist health-assist web serve
+```
+
+### `agent serve`
+
+Run the agent API for Hermes (token-authenticated REST and MCP, read-only).
+
+Listens on HEALTH_AGENT_BIND_HOST:HEALTH_AGENT_BIND_PORT and serves the legacy medical API contract: POST /v1/* REST routes and the MCP endpoint /mcp with the nine read-only tools (medical_*, wellbeing_*) the Hermes registration uses. Every request except GET /healthz needs the bearer token from HEALTH_AGENT_TOKEN_FILE; requests are rate limited per client address. All reads are bound to HEALTH_AGENT_SUBJECT (default: the default subject) and run as health_agent (read-only). One worker, no proxy headers, no access log. It starts even when the database is down (reads then answer 503 data_unavailable).
+
+- Login: health_agent
+- Changes data: no
+
+```text
+health-assist agent serve
+```
+
+Examples:
+
+```sh
+health-assist agent serve
+HEALTH_AGENT_BIND_HOST=0.0.0.0 HEALTH_AGENT_SUBJECT=alex health-assist agent serve
+```
+
+### `agent smoke`
+
+Call every agent API endpoint and MCP tool once and report status and shape only.
+
+Runs against HEALTH_AGENT_URL with the token from HEALTH_AGENT_TOKEN_FILE: every REST route and every MCP tool with synthetic parameters (non-existent metric names, an empty document query, limit 1), plus the refusals (missing or wrong token, wrong method, query string, invalid metric, over-limit, unknown MCP argument). Prints one line per check with the HTTP status and the shape of the answer (keys, types, list lengths), never values or the token, and exits 1 when a check fails. It needs no database login itself.
+
+- Login: none
+- Changes data: no
+
+```text
+health-assist agent smoke
+```
+
+Examples:
+
+```sh
+health-assist agent smoke
+HEALTH_AGENT_URL=http://127.0.0.1:8000 health-assist agent smoke
 ```
 
 ### `docs cli`

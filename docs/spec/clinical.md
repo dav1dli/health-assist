@@ -285,6 +285,25 @@ text as untrusted, and not infer absence of disease from missing data.
 (`ready`, `coverage`, `history`, `summary`, `documents`, `smoke`);
 `app.mcp_client smoke` exercises MCP. Both are smoke tests, not user tools.
 
+### 7.5 Target: agent API (implemented)
+
+`health_assist.agent_api` (`health-assist agent serve`, its own container later, reachable as
+`medical-api:8000` on the agent network) replaces the legacy medical API with the same contract,
+so `hermes/register_medical_mcp.py` and the skills keep working unchanged.
+
+| Topic | Decision |
+|---|---|
+| Compatibility | Same REST paths and bodies (§7.2), same MCP server name, instructions, nine tool names, parameters, defaults, bounds and descriptions (§7.3), same `{"data","empty"}` / `{"error"}` envelopes and error codes, same boundary order of checks (except the rate limit, below). MCP stays streamable HTTP at `/mcp`, stateless, JSON responses, `mcp==2.3.0` as in the legacy service; unknown tool arguments → JSON-RPC -32602. Decimals are JSON strings, dates ISO 8601, as before. |
+| Token | Bearer token read at start-up from `HEALTH_AGENT_TOKEN_FILE` (default `/run/secrets/medical_api_token`, the secret the Hermes registration reads). The file may hold the token itself or the legacy secret document `{"medical_api_token": "<token>"}` (`private/secrets/medical_api_token.json`, carried by bundles), so one secret serves both sides. URL-safe, 43–256 characters, else the app refuses to start; constant-time compare. `GET /healthz` is the only route without a token. |
+| Subject | Every read is bound to `HEALTH_AGENT_SUBJECT`, or when unset to the subject that is the default at request time. No request field can choose a subject (unknown fields are refused). If the configured subject does not exist, reads and `/v1/ready` answer 503 `data_unavailable`. |
+| Login | Connects only as `health_agent` (read-only role and session); `/v1/ready` checks `current_user = health_agent` (legacy: `health_reader`), the schema and the bound subject. `health_agent` cannot read `intake`, so originals and the document browser stay web/CLI only. |
+| Rate limit | Per client address (legacy: one process-global window): `HEALTH_AGENT_RATE_LIMIT` requests per minute (120), checked before the token so token guessing is throttled too; 429 `rate_limit_exceeded`, `Retry-After: 60`. Per process, reset on restart. |
+| Host check | MCP DNS-rebinding protection uses `HEALTH_AGENT_ALLOWED_HOSTS` (default the legacy list `medical-api:8000, medical-api, localhost:8000, 127.0.0.1:8000`) and allows no browser origin; REST requests with an `Origin` header get 403. |
+| Reads | Shared with the web app (`clinical.py`): coverage/history/summary/documents/excerpts/assay history keep the legacy semantics (§7.1), scoped to the subject; deleted documents are hidden by source file or filed document id. History rows are the full observation rows of the baseline schema (columns differ from legacy where the baseline renamed or added them, e.g. `subject_key`). |
+| Wellbeing tools | `wellbeing_coverage/history/summary` keep their contract. Fixed: the legacy summary joined provenance links before aggregating, so an observation with several source records was counted and averaged once per link; now `sample_count`, min/max and the mean count each observation once and `source_file_count` is counted separately. As before, only observations with provenance are summarized. |
+| Smoke | `health-assist agent smoke` calls every REST route and MCP tool against `HEALTH_AGENT_URL` with synthetic parameters (non-existent metric names, empty query, limit 1) and the refusal cases, and prints only status and shape (keys, types, list lengths), never values or the token; exit 1 on any failure. It replaces `app.api_client smoke` and `app.mcp_client smoke`, which hard-coded the owner's metric names. |
+| Not ported | The intake API paths that shared the legacy boundary (`/v1/upload`, `/v1/file-unverified`, `/v1/review-card`, `/v1/review-intent`) belong to the intake rework; this service answers them like any unknown path. |
+
 ## 8. Validation (`validate`)
 
 legacy: app/cli.py:17-54. Runs as `health_reader`; also invoked by the web
@@ -387,7 +406,7 @@ legacy: app/intake/store.py:459-612
 | Web-first intake replacing the Hermes/CLI split | **Target (decided, later)**; §9 is the reference |
 | Web "Lab results" screen (metric list from `coverage`, history/trend from `history`, reference text and qualifiers shown verbatim, citations) using existing read queries | **Target (decided)** |
 | Web "Clinical stats" section | **Target (design pending)** |
-| Hermes/MCP tool surface unchanged | **Decided** |
+| Hermes/MCP tool surface unchanged | **Done** (agent API, §7.5) |
 | Remove hard-coded document names and six-document count from bundle reading; derive the allowlist from the catalog | Proposed |
 | Replace `assert`-based `validate` with explicit checks returning a structured report | Proposed |
 | Remove dataset-specific checks (fixed qualifier count, named metrics) from `validate` and smoke tests; use synthetic fixtures | Proposed |
@@ -395,4 +414,4 @@ legacy: app/intake/store.py:459-612
 | Exclude mutable flags (`original_pdf_available`) from the semantic key, or define an upgrade path when an original appears | Proposed |
 | Decide whether accepted intake lab results should produce numeric observations (today they never do) | Proposed (open) |
 | Encrypt the export archive or fold it into the protected bundle | Proposed |
-| Rate limiter is per-process and global, not per client | Proposed (review) |
+| Rate limiter is per-process and global, not per client | **Done** (agent API: per client address, §7.5) |

@@ -18,21 +18,23 @@ from ..bundle.commands import _describe_db_error
 from ..config import ConfigError, Settings
 from ..db import DatabaseUnavailable
 from ..migrate import MigrationError
-from . import (cmd_access, cmd_bundle, cmd_config, cmd_db, cmd_documents, cmd_intake, cmd_jobs, cmd_profile,
-               cmd_subjects, cmd_web, docs)
+from . import (cmd_access, cmd_agent, cmd_bundle, cmd_clinical, cmd_config, cmd_db, cmd_documents, cmd_intake,
+               cmd_jobs, cmd_profile, cmd_subjects, cmd_web, docs)
 from .registry import CliError, Command, no_arguments
 
 GROUPS = {
     "db": "Database state and schema migrations",
     "config": "Effective settings",
     "subjects": "People whose data is stored",
-    "profile": "A subject's profile: birth date, height, muscle mass, activity goals, home time zone",
+    "profile": "A subject's profile: birth date, height, activity goals, home time zone",
+    "clinical": "Lab results of reviewed clinical documents and mapped intake results (read-only)",
     "access": "Google accounts allowed to use the web app",
     "jobs": "Operator job queue and the job worker",
-    "documents": "Filed clinical documents: deletion",
+    "documents": "Filed clinical documents: search, read, deletion",
     "intake": "Intake uploads waiting for review (read-only until intake is rebuilt)",
     "bundle": "Encrypted data bundles (backup, restore, legacy export)",
     "web": "Web backend",
+    "agent": "Agent API for Hermes (REST and MCP, read-only)",
     "docs": "Generated documentation",
 }
 
@@ -71,8 +73,10 @@ _DOCS_COMMANDS = (
 )
 
 COMMANDS: tuple[Command, ...] = (
-    *cmd_db.COMMANDS, *cmd_config.COMMANDS, *cmd_subjects.COMMANDS, *cmd_profile.COMMANDS, *cmd_access.COMMANDS,
-    *cmd_jobs.COMMANDS, *cmd_documents.COMMANDS, *cmd_intake.COMMANDS, *cmd_bundle.COMMANDS, *cmd_web.COMMANDS,
+    *cmd_db.COMMANDS, *cmd_config.COMMANDS, *cmd_subjects.COMMANDS, *cmd_profile.COMMANDS,
+    *[c for c in cmd_clinical.COMMANDS if c.group == "clinical"], *cmd_access.COMMANDS,
+    *cmd_jobs.COMMANDS, *[c for c in cmd_clinical.COMMANDS if c.group == "documents"], *cmd_documents.COMMANDS,
+    *cmd_intake.COMMANDS, *cmd_bundle.COMMANDS, *cmd_web.COMMANDS, *cmd_agent.COMMANDS,
     *_DOCS_COMMANDS,
 )
 

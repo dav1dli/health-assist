@@ -81,13 +81,11 @@ def test_defaults_when_nothing_is_set(env, client):
     assert body == {
         "subject": key, "display_name": "Synthetic", "is_default": False, "home_timezone": "UTC",
         "today": db_today(env).isoformat(), "revision": 0, "birth_date": None, "height": None,
-        "muscle_mass": {"revision": 0, "latest": None},
         "activity_goals": {"revision": 0, "move_kcal": 230, "steps": 10000, "is_default": True,
                            "recorded_at": None, "recorded_by": None},
     }
     assert ok(client.get(f"/api/profile/activity-goals?subject={key}", headers=LOCAL)) == body["activity_goals"]
-    assert ok(client.get(f"/api/profile/muscle-mass?subject={key}", headers=LOCAL)) == \
-        {"revision": 0, "day": None, "entry": None}
+    assert client.get(f"/api/profile/muscle-mass?subject={key}", headers=LOCAL).status_code == 404
     assert ok(client.get(f"/api/profile/history?subject={key}", headers=LOCAL)) == \
         {"table": "entries", "revision": 0, "items": [], "next_cursor": None}
 
@@ -100,7 +98,7 @@ def test_admin_without_subject_sees_the_default_subject(client):
 
 # ---- Role matrix ----------------------------------------------------------------------------
 
-READ_PATHS = ("/api/profile", "/api/profile/history", "/api/profile/activity-goals", "/api/profile/muscle-mass")
+READ_PATHS = ("/api/profile", "/api/profile/history", "/api/profile/activity-goals")
 
 
 def _write(client, kind, headers, subject=None):
@@ -117,14 +115,10 @@ def _write(client, kind, headers, subject=None):
         return client.post(f"/api/profile/activity-goals{query}", headers=headers,
                            json={"move_kcal": 300, "steps": 9000,
                                  "expected_revision": current["activity_goals"]["revision"]})
-    if kind == "muscle":
-        return client.post(f"/api/profile/muscle-mass{query}", headers=headers,
-                           json={"day": "2024-01-01", "mass_kg": 30.5,
-                                 "expected_revision": current["muscle_mass"]["revision"]})
     return client.put(f"/api/profile/timezone{query}", headers=headers, json={"home_timezone": "UTC"})
 
 
-WRITE_KINDS = ("entries", "goals", "muscle", "timezone")
+WRITE_KINDS = ("entries", "goals", "timezone")
 
 # identity -> (status on own/default subject, status with ?subject=default, status with ?subject=alex)
 READ_MATRIX = {
@@ -222,15 +216,13 @@ def test_birth_date_conflict_and_clear(env, client):
     ("/api/profile/entries", {"kind": "height", "height_cm": 170, "effective_date": "2999-01-01"}),
     ("/api/profile/activity-goals", {"move_kcal": 0, "steps": 1000}),
     ("/api/profile/activity-goals", {"move_kcal": 300, "steps": 100001}),
-    ("/api/profile/muscle-mass", {"day": "2999-01-01", "mass_kg": 30}),
-    ("/api/profile/muscle-mass", {"day": "2024-01-01", "mass_kg": -1}),
 ])
 def test_invalid_values_are_400(env, client, path, body):
     key = new_subject(env)
     response = client.post(f"{path}?subject={key}", headers=LOCAL, json={**body, "expected_revision": 0})
     assert response.status_code == 400, response.text
     assert response.json()["error"] == "invalid_profile_entry"
-    for table in ("entries", "muscle_mass_entries", "activity_goal_entries"):
+    for table in ("entries", "activity_goal_entries"):
         assert superuser_query(env, f"SELECT count(*) FROM profile.{table} WHERE subject_key = %s", (key,)) == [(0,)]
 
 
@@ -250,24 +242,6 @@ def test_height_effective_today(env, client):
                                                         "expected_revision": revision}))["revision"]
     height = ok(client.get(f"/api/profile?subject={key}", headers=LOCAL))["height"]
     assert (height["height_cm"], height["effective_date"]) == (None, "2021-06-01")
-
-
-def test_muscle_mass_latest_and_per_day(env, client):
-    key = new_subject(env)
-    url = f"/api/profile/muscle-mass?subject={key}"
-    revision = 0
-    for day, mass in (("2024-01-01", 30.5), ("2024-02-01", 31), ("2024-02-01", None)):
-        revision = ok(client.post(url, headers=LOCAL, json={"day": day, "mass_kg": mass,
-                                                            "expected_revision": revision}))["revision"]
-    latest = ok(client.get(url, headers=LOCAL))
-    assert latest["revision"] == revision and latest["entry"]["measured_day"] == "2024-01-01"
-    assert latest["entry"]["mass_kg"] == 30.5
-    day = ok(client.get(f"{url}&day=2024-02-01", headers=LOCAL))
-    assert day["day"] == "2024-02-01" and day["entry"]["mass_kg"] is None and day["entry"]["revision"] == revision
-    assert ok(client.get(f"{url}&day=2023-01-01", headers=LOCAL))["entry"] is None
-    assert ok(client.get(f"/api/profile?subject={key}", headers=LOCAL))["muscle_mass"]["latest"]["mass_kg"] == 30.5
-    stale = client.post(url, headers=LOCAL, json={"day": "2024-03-01", "mass_kg": 32, "expected_revision": 0})
-    assert stale.status_code == 409 and stale.json()["revision"] == revision
 
 
 # ---- Age ------------------------------------------------------------------------------------
@@ -332,7 +306,7 @@ def test_history_paging(env, client):
                    json={"move_kcal": 250, "steps": 7000, "expected_revision": 0}))
     goals = ok(client.get(f"/api/profile/history?subject={key}&table=activity_goals", headers=LOCAL))
     assert [(i["move_kcal"], i["steps"]) for i in goals["items"]] == [(250, 7000)]
-    assert ok(client.get(f"/api/profile/history?subject={key}&table=muscle_mass", headers=LOCAL))["items"] == []
+    assert client.get(f"/api/profile/history?subject={key}&table=muscle_mass", headers=LOCAL).status_code == 422
 
 
 def test_reader_sees_history_of_own_subject(client):
@@ -371,7 +345,6 @@ def test_empty_schema_reads_return_empty_shapes_and_writes_409(fresh_db):
         assert ok(client.get("/api/profile", headers=LOCAL))["subject"] is None
         assert ok(client.get("/api/profile/activity-goals", headers=LOCAL))["is_default"] is True
         assert ok(client.get("/api/profile/history", headers=LOCAL))["items"] == []
-        assert ok(client.get("/api/profile/muscle-mass", headers=LOCAL))["entry"] is None
         response = client.post("/api/profile/activity-goals", headers=LOCAL,
                                json={"move_kcal": 300, "steps": 9000, "expected_revision": 0})
         assert response.status_code == 409 and response.json()["error"] == "schema_not_initialized"
@@ -386,7 +359,7 @@ def test_cli_profile_commands(env):
     shown = cli(env, "profile", "show", *sub)
     assert shown.returncode == 0, shown.stderr
     assert "birth date:       not set" in shown.stdout and "(defaults)" in shown.stdout
-    assert "revisions:        entries 0, muscle mass 0, activity goals 0" in shown.stdout
+    assert "revisions:        entries 0, activity goals 0" in shown.stdout
 
     result = cli(env, "profile", "set-birth-date", "1980-02-29", *sub)
     assert result.returncode == 0, result.stderr
@@ -402,16 +375,14 @@ def test_cli_profile_commands(env):
     assert result.returncode == 0, result.stderr
     assert cli(env, "profile", "clear-height", "--effective-date", "2021-01-01", *sub).returncode == 0
     assert cli(env, "profile", "set-goals", "--move-kcal", "400", "--steps", "8000", *sub).returncode == 0
-    assert cli(env, "profile", "set-muscle-mass", "32.4", "--day", "2024-05-01", *sub).returncode == 0
-    assert cli(env, "profile", "set-muscle-mass", "--clear", "--day", "2024-06-01", *sub).returncode == 0
-    assert cli(env, "profile", "set-muscle-mass", "33", *sub).returncode == 0  # today
+    assert cli(env, "profile", "set-muscle-mass", "33", *sub).returncode == 2  # removed (migration 003)
     assert cli(env, "profile", "set-timezone", "Europe/Berlin", *sub).returncode == 0
 
     shown = cli(env, "profile", "show", *sub).stdout
     assert "birth date:       1980-02-29, age" in shown
     assert "height:           (cleared) cm from 2021-01-01" not in shown  # no unit on a cleared value
     assert "height:           (cleared) from 2021-01-01" in shown
-    assert "muscle mass:      33 kg on" in shown
+    assert "muscle mass" not in shown
     assert "activity goals:   move 400 kcal, 8000 steps\n" in shown + "\n"
     assert "home time zone:   Europe/Berlin" in shown
 
@@ -421,8 +392,8 @@ def test_cli_profile_commands(env):
     before = history.stdout.strip().splitlines()[-1].split()[-1]
     older = cli(env, "profile", "history", "--before", before, *sub).stdout
     assert "birth date 1980-02-29" in older and "more:" not in older
-    masses = cli(env, "profile", "history", "--table", "muscle-mass", *sub).stdout
-    assert "muscle mass (cleared) on 2024-06-01" in masses and "local:" in masses
+    goals = cli(env, "profile", "history", "--table", "activity-goals", *sub).stdout
+    assert "goals move 400 kcal, 8000 steps" in goals and "local:" in goals
 
     actors = superuser_query(env, "SELECT DISTINCT recorded_by FROM profile.entries WHERE subject_key = %s", (key,))
     assert len(actors) == 1 and actors[0][0].startswith("local:")

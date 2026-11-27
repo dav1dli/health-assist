@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "health_assist"
-description = "Health Assist backend: database access, migrations, CLI and web API"
+description = "Health Assist backend: database access, migrations, CLI, web API and agent API"
 requires-python = ">=3.13"
 dynamic = ["version"]
 # Runtime dependencies are pinned exactly; upgrade them deliberately and re-run the tests.
@@ -15,6 +15,8 @@ dependencies = [
     "psycopg-pool==3.3.3",
     "pydantic==2.14.4",
     "pyzipper==0.4.0",
+    # MCP server for the agent API and the MCP client of `agent smoke` (same SDK as the legacy medical API).
+    "mcp==2.3.0",
 ]
 
 [project.optional-dependencies]

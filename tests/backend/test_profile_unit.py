@@ -20,11 +20,10 @@ USER = google_headers("user@example.com")
 READER = google_headers("reader@example.com")
 UNKNOWN = google_headers("stranger@example.com")
 
-READS = ("/api/profile", "/api/profile/history", "/api/profile/activity-goals", "/api/profile/muscle-mass")
+READS = ("/api/profile", "/api/profile/history", "/api/profile/activity-goals")
 WRITES = (
     ("POST", "/api/profile/entries", {"kind": "birth_date", "birth_date": "1980-01-01", "expected_revision": 0}),
     ("POST", "/api/profile/activity-goals", {"move_kcal": 300, "steps": 9000, "expected_revision": 0}),
-    ("POST", "/api/profile/muscle-mass", {"day": "2024-01-01", "mass_kg": 30, "expected_revision": 0}),
     ("PUT", "/api/profile/timezone", {"home_timezone": "Europe/Berlin"}),
 )
 
@@ -113,7 +112,6 @@ def test_allowed_write_reaches_the_database(client, method, path, body):
     ("POST", "/api/profile/entries", {"kind": "height", "height_cm": 180, "expected_revision": 0}),
     ("POST", "/api/profile/entries", {"kind": "weight", "expected_revision": 0}),
     ("POST", "/api/profile/entries", {"kind": "birth_date", "expected_revision": 0}),  # clearing must be explicit
-    ("POST", "/api/profile/muscle-mass", {"day": "2024-01-01", "expected_revision": 0}),
     ("POST", "/api/profile/activity-goals", {"move_kcal": 1, "steps": 1}),
     # types
     ("POST", "/api/profile/entries", {"kind": "birth_date", "birth_date": 315532800, "expected_revision": 0}),
@@ -134,12 +132,14 @@ def test_malformed_bodies_are_rejected(client, method, path, body):
     assert response.json()["error"] == "invalid_request"
 
 
-@pytest.mark.parametrize("query", ["day=1700000000", "day=2024-13-01", "day=yesterday"])
-def test_malformed_muscle_mass_day(client, query):
-    assert client.get(f"/api/profile/muscle-mass?{query}", headers=READER).status_code == 422
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_muscle_mass_is_not_a_profile_route(client, method):
+    # Migration 003: muscle mass is a body measurement, not a profile attribute.
+    body = {"day": "2024-01-01", "mass_kg": 30, "expected_revision": 0} if method == "POST" else None
+    assert client.request(method, "/api/profile/muscle-mass", headers=USER, json=body).status_code == 404
 
 
-@pytest.mark.parametrize("query", ["table=other", "before=0", "limit=0", "limit=101"])
+@pytest.mark.parametrize("query", ["table=other", "table=muscle_mass", "before=0", "limit=0", "limit=101"])
 def test_malformed_history_parameters(client, query):
     assert client.get(f"/api/profile/history?{query}", headers=READER).status_code == 422
 
@@ -152,10 +152,11 @@ def test_local_admin_needs_the_database_for_its_subject(client):
 
 def test_cli_write_commands_offer_subject_and_expected_revision():
     _, parsers = build_parser()
-    for name in ("set-birth-date", "set-height", "clear-height", "set-goals", "set-muscle-mass"):
+    for name in ("set-birth-date", "set-height", "clear-height", "set-goals"):
         text = parsers[f"profile {name}"].format_help()
         assert "--subject" in text and "--expected-revision" in text and "conflict" in text, name
     assert "--subject" in parsers["profile set-timezone"].format_help()
+    assert "profile set-muscle-mass" not in parsers
 
 
 @pytest.mark.parametrize("args", [

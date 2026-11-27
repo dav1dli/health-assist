@@ -192,7 +192,7 @@ for a fresh database.
 | Role | May |
 |---|---|
 | `admin` | everything, including all ADMIN screens and endpoints |
-| `user` | all APP USAGE screens; edit Profile (birth date, height, muscle mass, activity goals) |
+| `user` | all APP USAGE screens; edit Profile (birth date, height, activity goals, home time zone) |
 | `reader` | all APP USAGE screens, read-only |
 
 User and reader are bound to one subject; admin sees all subjects through a subject switcher (default subject preselected). Every data route resolves the subject from the identity (admin: the `subject` query parameter, else default) and never from the request body. See [data-model.md](data-model.md) §8.
@@ -215,8 +215,8 @@ Path routes replace `?view=`; the backend must serve `index.html` for any non-`/
 | Clinical › Clinical stats | `/clinical/stats` | reader | design pending; placeholder screen |
 | Wellbeing › Activity | `/wellbeing/activity?metric=move\|exercise\|steps` | reader | `/api/wellbeing/activity/*`, `GET /api/profile/activity-goals` |
 | Wellbeing › Sleep | `/wellbeing/sleep` | reader | `/api/wellbeing/sleep/*` |
-| Wellbeing › Body | `/wellbeing/body/weight`, `/…/blood-pressure`, `/…/heart-rate` | reader | `/api/wellbeing/{weight,bp,heart-rate}/*`; muscle-mass GET reader, POST user |
-| Profile | `/profile` | reader (view), user (edit) | `GET /api/profile`, `GET /api/profile/history`, `POST /api/profile/entries` (user), activity goals and muscle mass GET/POST (POST user), `PUT /api/profile/timezone` (user); see §8 Profile |
+| Wellbeing › Body | `/wellbeing/body/weight`, `/…/blood-pressure`, `/…/heart-rate` | reader | `/api/wellbeing/{weight,bp,heart-rate}/*`; muscle mass is a body measurement (wellbeing.md §8), not a profile route |
+| Profile | `/profile` | reader (view), user (edit) | `GET /api/profile`, `GET /api/profile/history`, `POST /api/profile/entries` (user), activity goals GET/POST (POST user), `PUT /api/profile/timezone` (user); see §8 Profile |
 | Admin › Intake | `/admin/intake`, `/admin/intake/:id` | admin | current `/api/review/*` (rework web-first later) |
 | Admin › Data | `/admin/data` | admin | document deletion plan/delete, data refresh/import jobs (`POST /api/admin/jobs` kinds) |
 | Admin › Operations | `/admin/operations`, `/admin/operations/jobs/:id` | admin | job history/detail/cancel, `GET /api/admin/system-status` (new) |
@@ -224,7 +224,7 @@ Path routes replace `?view=`; the backend must serve `index.html` for any non-`/
 
 Existing stats endpoints keep their parameters and caps; only the prefix moves
 (`/api/stats/X` → `/api/wellbeing/X`) and `/api/stats/sleep/day` is dropped unless a screen needs it.
-Every existing GET is `reader`; every existing POST is `user` (profile, goals, muscle mass) or
+Every existing GET is `reader`; every existing POST is `user` (profile, goals) or
 `admin` (review decision, deletion, jobs, cancel).
 
 ### 4.3 New endpoints
@@ -361,7 +361,7 @@ table).
 | `routers/overview.py` | overview |
 | `routers/clinical.py` | labs, documents (read) |
 | `routers/wellbeing.py` | activity, sleep, weight, bp, heart-rate |
-| `routers/profile.py` | profile, goals, muscle mass |
+| `routers/profile.py` | profile, goals, time zone |
 | `routers/admin_intake.py`, `admin_data.py`, `admin_ops.py`, `admin_access.py` | admin areas |
 
 ### 7.2 Frontend (`src/web/src/`, proposed)
@@ -402,23 +402,31 @@ choice open. Code references are to that package.
 ### Profile
 
 Decisions for the profile slice (`health_assist/profile.py`, `web/routers/profile.py`,
-`cli/cmd_profile.py`). No schema change was needed: writes use the baseline functions
-`profile.add_entry`, `add_muscle_mass`, `add_activity_goals` and `health.update_subject`.
+`cli/cmd_profile.py`). Writes use the baseline functions `profile.add_entry`,
+`add_activity_goals` and `health.update_subject`.
+
+**Muscle mass removed (clinical slice).** Muscle mass is a body measurement, not a profile
+attribute (wellbeing.md §8). `src/db/schema/003_profile_without_muscle_mass.sql` drops
+`profile.muscle_mass_entries`, `profile.add_muscle_mass()` (its grant goes with it) and the
+`profile_muscle_mass` lock id; it refuses to run while the table holds rows. The
+`/api/profile/muscle-mass` routes (now 404), the `muscle_mass` part of `GET /api/profile`,
+`table=muscle_mass` of the history (now 422) and `profile set-muscle-mass` are gone. Bundles:
+see bundle.md §4. Rows #1, #2, #7, #9 and #12 below are amended accordingly.
 
 | # | Topic | Decision |
 |---|---|---|
-| 1 | Routes | `GET /api/profile`, `GET /api/profile/history`, `GET /api/profile/activity-goals`, `GET /api/profile/muscle-mass` need `reader`; `POST /api/profile/entries`, `POST /api/profile/activity-goals`, `POST /api/profile/muscle-mass`, `PUT /api/profile/timezone` need `user`. All are subject-scoped by §8 #4 (admins `?subject=`); bodies forbid unknown fields and never carry subject or actor. Reads use `health_web_read`, writes `health_web_write`. |
-| 2 | `GET /api/profile` | `{subject, display_name, is_default, home_timezone, today, revision, birth_date, height, muscle_mass:{revision, latest}, activity_goals}`. `birth_date` = `{value, age_years, revision, recorded_at, recorded_by}`, `height` = `{height_cm, effective_date, revision, recorded_at, recorded_by}`; each is `null` when never set, and its value is `null` when cleared. `revision` is the expected revision for `/entries`; muscle mass and goals carry their own. The legacy `before`/`entries` paging moved to `/history`. |
+| 1 | Routes | `GET /api/profile`, `GET /api/profile/history`, `GET /api/profile/activity-goals` need `reader`; `POST /api/profile/entries`, `POST /api/profile/activity-goals`, `PUT /api/profile/timezone` need `user`. All are subject-scoped by §8 #4 (admins `?subject=`); bodies forbid unknown fields and never carry subject or actor. Reads use `health_web_read`, writes `health_web_write`. |
+| 2 | `GET /api/profile` | `{subject, display_name, is_default, home_timezone, today, revision, birth_date, height, activity_goals}`. `birth_date` = `{value, age_years, revision, recorded_at, recorded_by}`, `height` = `{height_cm, effective_date, revision, recorded_at, recorded_by}`; each is `null` when never set, and its value is `null` when cleared. `revision` is the expected revision for `/entries`; goals carry their own. The legacy `before`/`entries` paging moved to `/history`. |
 | 3 | Today and age | "Today" is the date in the subject's home time zone, computed by the database (`now() AT TIME ZONE home_timezone`). Height is the entry with the greatest `effective_date ≤ today`, ties to the newest revision. Age is completed years; a 29 February birthday is reached on 1 March in non-leap years; a birth date after today gives `age_years: null`. The write functions still bound dates by the database's `CURRENT_DATE`. |
 | 4 | Entries body | Discriminated by `kind`: `{kind:'birth_date', birth_date, expected_revision}` or `{kind:'height', height_cm, effective_date, expected_revision}`. Clearing is an explicit `null` value (the key is required), so an omitted field never clears. Dates are `YYYY-MM-DD` strings only. |
 | 5 | Validation split | Malformed input (types, unknown fields, impossible dates, NaN, integers outside 32 bits) → 422 `invalid_request`. Well-formed values the database function rejects (ranges, future dates, more than 2 decimals, kind combination) → 400 `invalid_profile_entry`, so the ranges live only in SQL. |
 | 6 | Conflict | 409 `{"error":"profile_conflict","message":…,"revision":<current>}`; the error envelope may carry extra safe fields (`ApiError(extra=…)`). Saved → `{"status":"saved","revision":n}`. |
-| 7 | Muscle mass | `GET ?day=` returns `{revision, day, entry}` with the newest entry of that day (`mass_kg` null when cleared); without `day`, `entry` is the newest day whose current value is not cleared. |
+| 7 | Muscle mass | Removed by migration 003 (see above). |
 | 8 | Goals | Defaults (230 kcal, 10000 steps) are defined once, in `profile.DEFAULT_ACTIVITY_GOALS`; `is_default` is true when the subject has no goal entry. |
-| 9 | History | `GET /api/profile/history?table=entries\|muscle_mass\|activity_goals&before=&limit=` (default `entries`, limit 1–100, default 50): `{table, revision, items, next_cursor}`, newest first; `next_cursor` is the `before` of the next page, `null` on the last. Revisions of different tables are separate sequences, so they are not merged. |
+| 9 | History | `GET /api/profile/history?table=entries\|activity_goals&before=&limit=` (default `entries`, limit 1–100, default 50): `{table, revision, items, next_cursor}`, newest first; `next_cursor` is the `before` of the next page, `null` on the last. Revisions of different tables are separate sequences, so they are not merged. |
 | 10 | Time zone | `PUT /api/profile/timezone {home_timezone}` → the subject row; unknown names → 400 `invalid_timezone` (checked by `health.update_subject` against `pg_timezone_names`). Not revisioned (last write wins). It does **not** queue a wellbeing refresh yet (wellbeing.md §4): there is no worker, and `subjects set-timezone` behaves the same; the job request can be added when the refresh worker exists. |
 | 11 | Empty schema | Reads answer their normal shape with no subject, revision 0 and the default goals; writes → 409 `schema_not_initialized`. |
-| 12 | CLI | `profile show\|history\|set-birth-date\|set-height\|clear-height\|set-goals\|set-muscle-mass\|set-timezone`, `--subject` defaulting to the default subject, actor `local:<os user>`. Writes take `--expected-revision`; without it the current revision is read first and printed, so the write applies to whatever is current. Conflicts and invalid values exit 1 and save nothing. Dates default to the database's `CURRENT_DATE`. |
+| 12 | CLI | `profile show\|history\|set-birth-date\|set-height\|clear-height\|set-goals\|set-timezone`, `--subject` defaulting to the default subject, actor `local:<os user>`. Writes take `--expected-revision`; without it the current revision is read first and printed, so the write applies to whatever is current. Conflicts and invalid values exit 1 and save nothing. Dates default to the database's `CURRENT_DATE`. |
 
 ### Admin
 
@@ -442,3 +450,28 @@ Decisions for the admin slice (`health_assist/{operations,jobs,validation,deleti
 | 12 | Subjects | `POST /api/admin/subjects {subject_key, display_name, home_timezone='UTC'}` → 201 (409 `subject_exists`, 400 `invalid_subject`), `PATCH /api/admin/subjects/{key} {display_name?, home_timezone?}`, `POST /api/admin/subjects/{key}/default` (JSON body `{}`); unknown key → 404 `subject_not_found`. A time-zone change does not queue a wellbeing refresh yet (Profile #10). |
 | 13 | Intake (read-only) | `GET /api/admin/intake/queue` (legacy filters: `start,end,query≤200,kind,limit 1–100,offset 0–100000`; malformed proposal dates fall back to the receive date instead of failing), `GET /api/admin/intake/documents/{uuid}` (metadata without page text, latest proposal with payload, decisions, review intents without Telegram ids), `GET …/original` (bytes after the SHA-256 check, `inline`, stored media type). Deleted upload → 410 `document_deleted`; hash mismatch → 409 `integrity_failed`. Proposal hashes are reported as stored with `hash_verified:false` (re-hashing needs the rebuilt intake's model). No decision endpoint: legacy decision paths are 404. |
 | 14 | Bundles | `002` changes no column of a carried table, so `bundle export` accepts a database at `001_baseline` + `002_admin_jobs` and still writes a `001_baseline` bundle (`bundle/archive.py` `LAYOUT_COMPATIBLE_MIGRATIONS`). A later migration that changes carried columns must not be listed there; a unit test forces the decision for every new schema file. |
+
+### Clinical
+
+Decisions for the clinical slice (`health_assist/clinical.py`, `web/routers/clinical.py`,
+`web/routers/overview.py`, CLI `clinical` group and `documents search|show`). The agent API
+is described in [clinical.md](clinical.md) §7.5. Schema change: only
+`003_profile_without_muscle_mass.sql` (Profile above); the reads use the baseline grants.
+
+| # | Topic | Decision |
+|---|---|---|
+| 1 | Routes | `GET /api/overview`, `GET /api/clinical/labs`, `…/labs/{metric}/history`, `…/labs/{metric}/summary`, `GET /api/clinical/documents`, `…/documents/{id}`, `…/documents/{id}/original` need `reader` (user and admin included), are subject-scoped by §8 #4 and read as `health_web_read`. There are no clinical write routes. The legacy `/api/browse/*` paths are not served. |
+| 2 | Values | Returned as stored: `value_num` and every aggregate (`minimum`, `maximum`, `sample_mean`) are decimal **strings** (exact `NUMERIC` text, never floats); unit, qualifier, `value_text` and `reference_text` are verbatim. Nothing is converted, and rows with different units are never merged. |
+| 3 | Sources | Observations of reviewed documents carry `source: "reviewed_document"`; mapped intake lab results (`assay.active_applications`) carry `source: "intake_assay"` and are always in a separate list (`assay_items`), never pooled with observations. |
+| 4 | Coverage | `GET /api/clinical/labs` → `{items, assay_items}`. `items`: clinical observations grouped by `metric, unit, unit_status, origin, qualifier` with `count, first_date, last_date`. `assay_items`: verified mapped results grouped by canonical metric and unit (`metric, unit, count, first_date, last_date`). Estimates, reporting limits and unverified units are their own groups. |
+| 5 | History | `?start&end` (inclusive `YYYY-MM-DD` on `collection_date`), `limit` 1–100 (100), `include_unverified` (false) → `{metric, include_unverified, items, assay_items}`. `items` are the full preferred observation rows (every column, including `flags`, `time_precision`, `collection_local`) newest first, each with up to 20 `citations {path, sha256, record_key, type_code}`; without `include_unverified` only `quality_status='valid'` and `unit_status='confirmed'`. `assay_items` uses the same range and limit. `start > end` → 400 `invalid_filter`. |
+| 6 | Summary | `→ {metric, statistic:'sample_mean_not_time_weighted', items, excluded_count}`: per unit from `health.exact_observations` only (so estimates, `<`/`>` bounds, unverified units/quality and text-only values never enter a mean), with up to 20 citations and `citations_truncated`; `excluded_count` = the metric's clinical observations in the range that are not eligible. |
+| 7 | Assay verification | Mapped results are re-verified on every read, as the legacy tooling did: the result and the mapping's evidence result are re-fingerprinted (SHA-256 of the canonical JSON snapshot, same fields and encoding as legacy `app/assays.py`, so carried fingerprints verify) and the mapping context must equal the result exactly (null is not a wildcard). Drifted or deleted bindings are dropped silently. Scoped by the result's subject. |
+| 8 | Document list | `?query` (≤200, case-insensitive over filename, path and text), `kind`, `start,end` (on the display date), `limit` 1–100 (50), `offset` 0–100000 → `{items, limit, offset, next_offset}`. Item: `document_id, path, filename, source_sha256, kind, updated_at, imported_at, display_date, record_count, observation_count, origin` (`bundle_import`\|`intake_upload`). Display date: newest record date of the source file, else the accepted proposal's `document_date`, else the import date. |
+| 9 | Document detail | `?offset` 0–1e6, `limit` 1–8000 (8000) → metadata, `text, total_chars, offset, next_offset, truncated`, `trust_note`, `observations` (≤500, linked through the records of the document's own source file, with qualifier, unit, unit status, origin, quality and reference text; `observations_truncated`), `accepted_proposal` (intake-filed documents: `upload_id, revision, proposal_sha256, payload, laboratory_results, medication_orders`, else null) and `original` (`{source:'intake_upload'\|'evidence_file', media_type}` or null when none can be served). |
+| 10 | Originals | Filed from an intake upload: the stored bytes after the SHA-256 check (mismatch → 409 `integrity_failed`). Bundle-imported: the document's own source file `HEALTH_DOCUMENTS_DIR/<source_files.path>` (the directory `bundle load --files-out` wrote). The stored path must be relative and clean (no absolute path, drive, backslash, empty/`.`/`..` segment, control character) and is opened one component at a time with `O_NOFOLLOW`, so symlinks are never followed. Missing file, unsafe path, symlink or no directory configured → 404 `original_unavailable`; present but size or SHA-256 differs from `health.source_files` → 409 `integrity_failed` (decided: a changed evidence file is a tamper signal, reported like a changed upload, not as "unavailable"). Media type by suffix (`.pdf`, `.png`, `.jpg/.jpeg`, `.md`, `.txt`) served `inline`; any other suffix as an `application/octet-stream` attachment. Headers `X-Health-Source-Sha256` and `X-Health-Original-Source`. Files larger than 64 MiB are not served. |
+| 11 | Deleted documents | A deletion receipt matching the document (`filed_document_id`) or its source file hides it from the list, detail, original, overview, agent search and excerpts (404 `document_not_found` / empty result). |
+| 12 | Overview contract | `GET /api/overview` → `{subject, clinical:{latest_labs, recent_documents}, wellbeing:{available:false}}`, also on an empty schema (`subject: null`, empty lists). `latest_labs` (≤12): per metric and unit the newest preferred, valid, confirmed-unit clinical value with any qualifier, `{id, metric, value_num, value_text, qualifier, unit, origin, reference_text, date, time_precision, domain:'clinical', source:'reviewed_document'}`, newest first. `recent_documents` (≤5): `{document_id, filename, kind, date, imported_at, domain:'clinical', source:'bundle_import'\|'intake_upload'}`. The Wellbeing slice replaces `wellbeing:{available:false}` with its own object (it keeps an `available` flag); clients treat `available:false` as "no wellbeing part". |
+| 13 | Empty schema | Lab and list reads answer their normal shape with empty lists; document detail and original answer 404 `document_not_found`. |
+| 14 | CLI | `clinical coverage\|history METRIC\|summary METRIC` and `documents search\|show ID` (the read commands join the existing `documents` group so all document commands sit together), all `health_web_read`, read-only, `--subject` (default subject) and `--json`. They print values as stored and list mapped intake results separately. |
+| 15 | Bundles and 003 | `003` removes a carried table, so it is not layout-compatible; it is listed in `TABLE_REMOVING_MIGRATIONS` instead (bundle.md §4) and the tripwire test now requires every schema file to be in one of the two lists. |
