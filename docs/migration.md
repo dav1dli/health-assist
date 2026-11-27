@@ -24,10 +24,10 @@ once the cutover is complete and the legacy app is shut down.
 |---|---|---|---|
 | 0 | Remove leftover rehearsal databases, volumes and old dumps; take a fresh dump | Legacy host | done |
 | 1 | Create the bundle password file (same passphrase on both hosts) | Both | done |
-| 2 | Export the bundle (read-only) | Legacy host | |
-| 3 | Copy the bundle to the workstation, then delete it on the legacy host | Both | |
-| 4 | Verify the bundle | Workstation | |
-| 5 | Create a local baseline database and load the bundle | Workstation | |
+| 2 | Export the bundle (read-only) | Legacy host | done |
+| 3 | Copy the bundle to the workstation, then delete it on the legacy host | Both | done |
+| 4 | Verify the bundle | Workstation | done |
+| 5 | Create a local baseline database and load the bundle | Workstation | done |
 | 6 | Rebuild the derived wellbeing stats | Workstation | after the port |
 | 7 | Run and check the new app locally | Workstation | after the port |
 | 8 | Set up the target host from a fresh bundle | Target host | |
@@ -48,18 +48,79 @@ ssh -t <legacy-host> 'mkdir -p ~/health-assistant/private/secrets && ( umask 077
 Use a passphrase of 16 or more characters. Anyone holding a copy of the bundle can attack
 the password offline.
 
-### 2–5. Export, copy, verify, load
+### 2. Export (legacy host, read-only)
 
-The exact commands are added here once the bundle tooling is merged. In outline:
+Runs inside the legacy `tools` image, which already has `psycopg` and `pyzipper`. The
+bundle code is copied next to the legacy checkout; the migrator password is unwrapped from
+the legacy JSON secret into the container's in-memory `/tmp` only.
 
-1. On the legacy host, run `health_assist.bundle export-legacy` inside the legacy tools
-   container. It reads the database as its schema owner in one `REPEATABLE READ READ ONLY`
-   transaction and writes `private/bundles/legacy-<timestamp>.zip`.
-2. `scp` the bundle to `health-assist/private/bundles/` on the workstation and delete it
-   on the legacy host.
-3. Run `health_assist.bundle verify` on the workstation.
-4. Start a local PostgreSQL with `src/db/roles.sql` and `src/db/schema/001_baseline.sql`,
-   then run `health_assist.bundle load`. Row counts must match the manifest.
+```sh
+# Workstation: ship the (public) bundle code
+ssh <legacy-host> 'mkdir -p ~/health-assist-export'
+rsync -a --delete --exclude __pycache__ src/backend/ <legacy-host>:health-assist-export/backend/
+
+# Legacy host
+cd ~/health-assistant && install -d -m 700 private/bundles
+ts=$(date -u +%Y%m%dT%H%M%SZ)
+docker compose run --rm --no-deps -T -u "$(id -u):$(id -g)" \
+  -v "$HOME/health-assist-export/backend:/opt/ha:ro" -v "$HOME/health-assistant/private/bundles:/out" \
+  -v "$HOME/health-assistant/private/secrets:/legacy-secrets:ro" -e PYTHONPATH=/opt/ha:/app \
+  --entrypoint sh tools -c "umask 077
+    python -c 'from app.secret_json import read_secret; print(read_secret(\"/run/secrets/postgres_migrator_password\", \"postgres_migrator_password\"))' > /tmp/pw &&
+    python -m health_assist.bundle export-legacy --pg-host postgres --pg-dbname health_assistant \
+      --pg-user health_migrator --pg-password-file /tmp/pw --documents /data --secrets /legacy-secrets \
+      --secret medical_api_token.json medical_intake_token.json reviewer-ui.crt reviewer-ui.key reviewer-ui.htpasswd \
+      --password-file /legacy-secrets/bundle-password --output /out/legacy-$ts.zip; rc=\$?; rm -f /tmp/pw; exit \$rc"
+```
+
+A preflight checks every row against the baseline rules before anything is written. Takes
+about 3–4 minutes; the bundle is about 380 MB.
+
+### 3. Copy, compare, delete
+
+```sh
+B=legacy-<timestamp>.zip; D=private/bundles; install -d -m 700 $D
+scp <legacy-host>:health-assistant/private/bundles/$B $D/ && chmod 600 $D/$B
+shasum -a 256 $D/$B; ssh <legacy-host> "sha256sum ~/health-assistant/private/bundles/$B"   # must match
+ssh <legacy-host> "rm ~/health-assistant/private/bundles/$B"
+```
+
+### 4. Verify (workstation)
+
+```sh
+docker run --rm -v "$PWD/src/backend:/opt/ha:ro" -v "$PWD/private/bundles:/b:ro" \
+  -v "$PWD/private/secrets/bundle-password:/pw:ro" -e PYTHONPATH=/opt/ha python:3.13-slim sh -c \
+  "pip install -q psycopg[binary] pyzipper && python -m health_assist.bundle verify --bundle /b/$B --password-file /pw"
+```
+
+### 5. Local database and load (workstation)
+
+Generates fresh passwords for the new logins, starts PostgreSQL in the named volume
+`ha-dev-pgdata` on `127.0.0.1:55433`, applies roles and the baseline, then loads.
+
+```sh
+S=private/secrets/db; install -d -m 700 $S
+for r in admin migrator agent web_read web_write stats_writer; do f=$S/postgres_${r}_password
+  [ -e $f ] || ( umask 077; openssl rand -base64 33 | tr -d '/+=\n' > $f ); done
+docker network create ha-dev
+docker run -d --name ha-dev-db --network ha-dev --restart unless-stopped -p 127.0.0.1:55433:5432 \
+  -e POSTGRES_DB=health_assist -e POSTGRES_PASSWORD_FILE=/run/health-postgres-secrets/postgres_admin_password \
+  -v ha-dev-pgdata:/var/lib/postgresql/data -v "$PWD/$S:/run/health-postgres-secrets:ro" -v "$PWD/src/db:/db:ro" \
+  postgres:17-bookworm
+docker exec ha-dev-db psql -U postgres -d health_assist -v ON_ERROR_STOP=1 -f /db/roles.sql
+# baseline as health_migrator, recorded in health.schema_migrations (the migration runner will do this later)
+docker run --rm --network ha-dev -v "$PWD/src/backend:/opt/ha:ro" -v "$PWD/private/bundles:/b:ro" \
+  -v "$PWD/private/secrets/bundle-password:/pw:ro" -v "$PWD/$S/postgres_migrator_password:/dbpw:ro" \
+  -v "$PWD/private:/out" -e PYTHONPATH=/opt/ha python:3.13-slim sh -c \
+  "pip install -q psycopg[binary] pyzipper && python -m health_assist.bundle load --bundle /b/$B --password-file /pw \
+   --pg-host ha-dev-db --pg-dbname health_assist --pg-user health_migrator --pg-password-file /dbpw \
+   --files-out /out/documents --secrets-out /out/secrets/legacy"
+```
+
+Load takes about 5–6 minutes. Check: row counts of `health.observations`,
+`source_records`, `observation_sources`, `source_files`, `documents` and
+`intake.documents` equal the legacy database. `health.exact_observations` is expected to
+be smaller, because clinical `estimated` values are no longer pooled.
 
 ### 9. Cutover
 
