@@ -35,4 +35,5 @@ Defaults suit the container deployment (`/run/secrets/...`). Lists are comma-sep
 | `HEALTH_READ_RATE_LIMIT` | `600` | Read requests (GET/HEAD) per identity per minute. |
 | `HEALTH_WRITE_RATE_LIMIT` | `30` | Write requests (other methods) per identity per minute. |
 | `HEALTH_MAX_BODY_BYTES` | `8192` | Largest accepted request body for API writes. |
+| `HEALTH_WORKER_POLL_SECONDS` | `5` | Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker holds the lock, and after a lost database connection. |
 | `HEALTH_LOG_LEVEL` | `INFO` | Log level: DEBUG, INFO, WARNING or ERROR. |

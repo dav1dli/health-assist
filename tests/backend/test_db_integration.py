@@ -50,10 +50,11 @@ def test_status_transitions_from_empty_to_ok(fresh_db):
 
         result = cli(fresh_db, "db", "migrate")
         assert result.returncode == 0, result.stderr
-        assert "applied: 001_baseline" in result.stdout
+        files = migrate.discover(settings.resolved_schema_dir())
+        assert f"applied: {', '.join(f.version for f in files)}" in result.stdout
 
         status = client.get("/api/status", headers=ADMIN).json()
-        assert status["database"] == "ok" and status["schema_version"] == "001_baseline"
+        assert status["database"] == "ok" and status["schema_version"] == files[-1].version
         subjects = client.get("/api/subjects", headers=ADMIN).json()["subjects"]
         assert subjects == [{"subject_key": "default", "display_name": "Default", "is_default": True,
                              "home_timezone": "UTC"}]
@@ -64,8 +65,7 @@ def test_status_transitions_from_empty_to_ok(fresh_db):
     assert "database: ok" in result.stdout and "pending: none" in result.stdout
     assert "nothing to apply" in cli(fresh_db, "db", "migrate").stdout
     recorded = superuser_query(fresh_db, "SELECT version, sha256 FROM health.schema_migrations")
-    baseline = migrate.discover(settings.resolved_schema_dir())[0]
-    assert recorded == [(baseline.version, baseline.sha256)]
+    assert sorted(recorded) == [(f.version, f.sha256) for f in files]
 
 
 def _schema_copy(tmp_path) -> Path:

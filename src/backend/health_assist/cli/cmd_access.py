@@ -7,7 +7,9 @@ in ``access.principal_events`` by the SQL functions.
 
 from __future__ import annotations
 
-from .. import db
+import argparse
+
+from .. import access, db
 from .actor import local_actor
 from .registry import CliError, Command
 
@@ -66,6 +68,39 @@ def _revoke(args, settings) -> int:
     return 0
 
 
+def _events(args, settings) -> int:
+    with db.connect(settings, "web_write", application="cli-access") as conn:
+        principal_id = None
+        if args.email is not None:
+            existing = _find(conn, args.email)
+            if existing is None:
+                raise CliError("no principal with that identity")
+            principal_id = existing["id"]
+        page = access.principal_events(conn, principal_id, None, args.limit)
+    print(f"{'EVENT':>6} {'WHEN':<25} {'KIND':<8} {'ROLE':<7} {'SUBJECT':<16} {'ENABLED':<7} {'IDENTITY':<32} ACTOR")
+    for row in page["items"]:
+        print(f"{row['id']:>6} {row['created_at'].isoformat(timespec='seconds'):<25} {row['event']:<8} "
+              f"{row['role']:<7} {row['subject_key'] or '(all)':<16} {'yes' if row['enabled'] else 'no':<7} "
+              f"{row['identity']:<32} {row['actor']}")
+    return 0
+
+
+def _events_limit(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        parsed = 0
+    if not 1 <= parsed <= access.EVENT_PAGE_MAX:
+        raise argparse.ArgumentTypeError(f"limit must be 1-{access.EVENT_PAGE_MAX}: {value!r}")
+    return parsed
+
+
+def _events_arguments(parser):
+    parser.add_argument("--email", help="only events of this Google account")
+    parser.add_argument("--limit", type=_events_limit, default=access.EVENT_PAGE_DEFAULT,
+                        help=f"number of events, newest first (1-{access.EVENT_PAGE_MAX})")
+
+
 def _list_arguments(parser):
     parser.add_argument("--all", action="store_true", help="include disabled principals")
 
@@ -112,5 +147,14 @@ COMMANDS = (
         login="health_web_write", changes_data=True,
         examples=("health-assist access revoke someone@example.com",),
         arguments=_revoke_arguments, run=_revoke,
+    ),
+    Command(
+        group="access", name="events",
+        summary="Show the audit of principal changes, newest first.",
+        description="Prints access.principal_events: who created, changed, enabled or disabled which account, "
+                    "with the resulting role, subject and enabled flag.",
+        login="health_web_write", changes_data=False,
+        examples=("health-assist access events", "health-assist access events --email someone@example.com"),
+        arguments=_events_arguments, run=_events,
     ),
 )

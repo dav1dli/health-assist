@@ -18,6 +18,11 @@ import pyzipper
 
 FORMAT = "health-assist-bundle-v1"
 SCHEMA = "001_baseline"
+# Applied schema files whose carried tables still have exactly the SCHEMA column layout,
+# so a database at any of these versions can be exported and loaded as a SCHEMA bundle.
+# A migration that changes a carried table's columns must not be listed here; it needs a
+# new bundle schema (and a mapping step for older bundles) instead.
+LAYOUT_COMPATIBLE_MIGRATIONS = ("001_baseline", "002_admin_jobs")
 SOURCES = ("legacy-034", "health-assist")
 MANIFEST = "manifest.json"
 CHUNK = 1 << 20

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Apply src/db/roles.sql and src/db/schema/001_baseline.sql to a throwaway PostgreSQL 17
-# container and run tests/db/baseline_checks.sql. Prints PASS or FAIL.
+# container and run tests/db/baseline_checks.sql; then apply 002_admin_jobs.sql and run
+# tests/db/schema_002_checks.sql. Prints PASS or FAIL.
 # HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
 set -euo pipefail
@@ -56,5 +57,9 @@ echo "== 001_baseline.sql (as health_migrator, one transaction)"
 psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/001_baseline.sql" || fail "001_baseline.sql"
 echo "== baseline_checks.sql"
 psql_as postgres < "$ROOT/tests/db/baseline_checks.sql" || fail "baseline checks"
+echo "== 002_admin_jobs.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/002_admin_jobs.sql" || fail "002_admin_jobs.sql"
+echo "== schema_002_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_002_checks.sql" || fail "002 checks"
 
 echo "PASS"

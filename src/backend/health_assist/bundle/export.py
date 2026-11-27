@@ -11,7 +11,8 @@ import psycopg
 from psycopg import sql
 
 from . import legacy_mapping, tables
-from .archive import BundleError, BundleWriter, check_relative_path, check_secret_name
+from .archive import (LAYOUT_COMPATIBLE_MIGRATIONS, SCHEMA, BundleError, BundleWriter, check_relative_path,
+                      check_secret_name)
 from .db import quote_table
 
 COPY_OPTIONS = "(FORMAT csv, HEADER true, ENCODING 'UTF8')"
@@ -135,8 +136,8 @@ def export_current(conn, args, password, progress=print):
     with conn.cursor() as cur:
         cur.execute("SELECT version FROM health.schema_migrations ORDER BY version")
         applied = [row[0] for row in cur.fetchall()]
-        if applied and applied != ["001_baseline"]:
-            raise BundleError(f"database has migrations {applied}; this tool writes schema 001_baseline only")
+        if applied and (applied[0] != SCHEMA or not set(applied) <= set(LAYOUT_COMPATIBLE_MIGRATIONS)):
+            raise BundleError(f"database has migrations {applied}; this tool writes schema {SCHEMA} only")
         cur.execute("SELECT subject_key FROM health.subjects ORDER BY subject_key")
         subjects = [row[0] for row in cur.fetchall()]
     queries = [(name, sql.SQL("SELECT * FROM {}").format(quote_table(name))) for name in tables.NEW_SCHEMA_EXPORT]

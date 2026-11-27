@@ -160,6 +160,9 @@ SETTINGS: tuple[Setting, ...] = (
             "write_rate_limit", _positive),
     Setting("HEALTH_MAX_BODY_BYTES", "8192", "Largest accepted request body for API writes.",
             "max_body_bytes", _positive),
+    Setting("HEALTH_WORKER_POLL_SECONDS", "5",
+            "Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker "
+            "holds the lock, and after a lost database connection.", "worker_poll_seconds", _positive),
     Setting("HEALTH_LOG_LEVEL", "INFO", "Log level: DEBUG, INFO, WARNING or ERROR.", "log_level", _log_level),
 )
 
@@ -194,6 +197,7 @@ class Settings:
     read_rate_limit: int
     write_rate_limit: int
     max_body_bytes: int
+    worker_poll_seconds: int
     log_level: str
     sources: Mapping[str, str] = field(default_factory=dict, compare=False)
 

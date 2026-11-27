@@ -18,7 +18,8 @@ from ..bundle.commands import _describe_db_error
 from ..config import ConfigError, Settings
 from ..db import DatabaseUnavailable
 from ..migrate import MigrationError
-from . import cmd_access, cmd_bundle, cmd_config, cmd_db, cmd_profile, cmd_subjects, cmd_web, docs
+from . import (cmd_access, cmd_bundle, cmd_config, cmd_db, cmd_documents, cmd_intake, cmd_jobs, cmd_profile,
+               cmd_subjects, cmd_web, docs)
 from .registry import CliError, Command, no_arguments
 
 GROUPS = {
@@ -27,6 +28,9 @@ GROUPS = {
     "subjects": "People whose data is stored",
     "profile": "A subject's profile: birth date, height, muscle mass, activity goals, home time zone",
     "access": "Google accounts allowed to use the web app",
+    "jobs": "Operator job queue and the job worker",
+    "documents": "Filed clinical documents: deletion",
+    "intake": "Intake uploads waiting for review (read-only until intake is rebuilt)",
     "bundle": "Encrypted data bundles (backup, restore, legacy export)",
     "web": "Web backend",
     "docs": "Generated documentation",
@@ -68,7 +72,8 @@ _DOCS_COMMANDS = (
 
 COMMANDS: tuple[Command, ...] = (
     *cmd_db.COMMANDS, *cmd_config.COMMANDS, *cmd_subjects.COMMANDS, *cmd_profile.COMMANDS, *cmd_access.COMMANDS,
-    *cmd_bundle.COMMANDS, *cmd_web.COMMANDS, *_DOCS_COMMANDS,
+    *cmd_jobs.COMMANDS, *cmd_documents.COMMANDS, *cmd_intake.COMMANDS, *cmd_bundle.COMMANDS, *cmd_web.COMMANDS,
+    *_DOCS_COMMANDS,
 )
 
 

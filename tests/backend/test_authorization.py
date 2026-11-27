@@ -177,6 +177,8 @@ def test_every_registered_route_declares_a_requirement(settings):
         ("GET", "/api/profile/activity-goals"): {"reader"}, ("GET", "/api/profile/muscle-mass"): {"reader"},
         ("POST", "/api/profile/entries"): {"user"}, ("POST", "/api/profile/activity-goals"): {"user"},
         ("POST", "/api/profile/muscle-mass"): {"user"}, ("PUT", "/api/profile/timezone"): {"user"},
+        # Every /api/admin route requires admin (listed in test_admin_unit.py).
+        **{key: {"admin"} for key in routes if key[1].startswith("/api/admin/")},
     }
 
 

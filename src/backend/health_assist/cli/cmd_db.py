@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from .. import db, migrate
+import json
+
+from .. import db, migrate, validation
+from .cmd_documents import resolve_subject
 from .registry import Command, no_arguments
 
 
@@ -37,6 +40,31 @@ def _migrate(args, settings) -> int:
     return 0
 
 
+def _check(args, settings) -> int:
+    with db.connect(settings, "web_read", application="cli-db-check") as conn:
+        subject = None
+        if args.subject is not None:
+            subject = resolve_subject(conn, args.subject)
+            conn.rollback()
+        report = validation.validate_clinical(conn, subject)
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(f"clinical validation of {subject or 'all subjects'}: {report['status'].upper()}")
+        for check in report["checks"]:
+            line = f"  {check['status']:<7} {check['name']}"
+            if check["violations"]:
+                line += f": {check['violations']} row(s), e.g. id {', '.join(map(str, check['example_ids']))}"
+            print(line)
+        print("counts: " + ", ".join(f"{name} {value}" for name, value in report["counts"].items()))
+    return 0 if report["status"] == "passed" else 1
+
+
+def _check_arguments(parser):
+    parser.add_argument("--subject", metavar="KEY", help="check one subject (default: every subject)")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
+
+
 COMMANDS = (
     Command(
         group="db", name="status",
@@ -60,5 +88,18 @@ COMMANDS = (
         login="health_migrator", changes_data=True,
         examples=("health-assist db migrate",),
         arguments=no_arguments, run=_migrate,
+    ),
+    Command(
+        group="db", name="check",
+        summary="Run the generic clinical validation checks (read-only) and print a report.",
+        description="Runs the validate_clinical checks directly, on one read-only snapshot: every observation "
+                    "has provenance and the domain of its source; reviewed clinical observations have no "
+                    "invented instants or time zones; day-precision values have a date and no instant; reviewed "
+                    "record types are known; health.exact_observations matches its rule; hashes are 64 hex "
+                    "digits; deletion receipts are consistent. Reports counts and failing row ids, never row "
+                    "contents. Exit status 1 when a check fails. The same checks run as the validate_clinical job.",
+        login="health_web_read", changes_data=False,
+        examples=("health-assist db check", "health-assist db check --subject default --json"),
+        arguments=_check_arguments, run=_check,
     ),
 )
