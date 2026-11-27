@@ -274,3 +274,24 @@ Wellbeing data favours usability over clinical strictness. Rules:
 
 These rules supersede the stricter legacy rules described in §3, and the weight unit
 rule in [data-model.md](data-model.md) §6. Optional plausibility ranges are in the backlog.
+
+## 8. Target: Body Composition and Other Body Measurements (decided)
+
+The profile holds attributes of the person: display name, birth date, height (dated),
+home timezone and activity goals. Body composition is **measured over time**, so it is
+not part of the profile.
+
+| Measurement | Model | Source |
+|---|---|---|
+| Body weight | Wellbeing observation `body_weight`, kg | Device imports; manual entry |
+| Body fat %, muscle mass (kg), body water % | Wellbeing observations (`body_composition.fat_percentage`, `body_composition.muscle_mass`, `body_composition.total_body_water_percentage`) | Future scale imports; manual entry |
+| BMI | **Computed at read time** from the weight of the day and the height in effect that day. Never stored as a measurement. | — |
+| Clinical body scans | Remain clinical observations (`body_composition.*` in the clinical domain). The Body charts may show them as separately marked clinical points. They are never merged into device series. | Reviewed documents |
+| Oxygen saturation (SpO₂) | Wellbeing observation `oxygen_saturation`, %. Shown under Body with day/period views like heart rate. | Device imports |
+
+**Manual entry.** A user or admin can add a body measurement for a day. It is stored as a
+wellbeing observation with `origin='manual'`, a provenance source record `manual entry`
+naming the actor, and the entry time. It goes through a `SECURITY DEFINER` function. A
+manual entry is corrected by a newer entry (latest wins), never edited in place.
+
+The legacy per-day muscle-mass profile entry is removed. It held no data.

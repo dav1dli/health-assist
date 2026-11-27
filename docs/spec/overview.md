@@ -93,7 +93,7 @@ web backend and medical API are never published directly.
 | Stored as | Observations with provenance to source records and documents | Observations plus derived daily stats tables |
 | Read through | Clinical tools, Lab results, Documents | Wellbeing tools, Activity, Sleep, Body dashboards |
 | Strictness | Exact as recorded; nothing assumed | Documented defaults applied and marked (see wellbeing.md) |
-| Profile input | Shared per-subject profile: birth date, height | Same profile plus muscle mass, activity goals, home timezone |
+| Profile input | Shared per-subject profile: birth date, height | Same profile plus activity goals, home timezone |
 
 ## Identity and Roles (Target)
 
@@ -131,8 +131,8 @@ APP USAGE                       (reader, user, admin)
   Wellbeing
     Activity                    Move, Exercise, Steps, workouts
     Sleep                       nightly sessions, stages, timing
-    Body                        Weight, Blood pressure, Heart rate
-  Profile                       per subject: birth date, height, muscle mass, goals,
+    Body                        Weight and body composition, Blood pressure, Heart rate, SpO₂
+  Profile                       per subject: birth date, height, goals,
                                 home timezone (reader: view only)
 
 ADMIN                           (admin)
