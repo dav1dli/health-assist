@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 # Method versions written by the refresh (wellbeing.md §3, §7). A refresh replaces every
 # row of its range whatever the method, so a bump never leaves old rows behind.
 METHODS = {
-    "sleep": "sleep-v4",
+    "sleep": "sleep-v5",
     "weight": "weight-v5",
     "blood_pressure": "bp-v2",
     "heart_rate": "heart-rate-v2",

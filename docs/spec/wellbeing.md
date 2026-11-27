@@ -45,7 +45,7 @@ home timezone (§7).
 
 ## 3. Metrics
 
-Sections 3.1–3.6 describe the **legacy** rules and endpoints; the implemented target (methods `sleep-v4`,
+Sections 3.1–3.6 describe the **legacy** rules and endpoints; the implemented target (methods `sleep-v5`,
 `weight-v5`, `bp-v2`, `heart-rate-v2`, `spo2-v1`, the refresh framework and the `/api/wellbeing` reads) is in §9.
 
 Legacy common refresh pattern for sleep, weight, BP and HR. Each refresh is an explicit CLI call:
@@ -309,7 +309,7 @@ decisions in [web-app.md](web-app.md) §8 Wellbeing.
 | Topic | Rule |
 |---|---|
 | Entry points | `refresh_wellbeing` job and `health-assist stats refresh` → `wellbeing.refresh.refresh(conn, subject, metric, start, end)` as `health_stats_writer`. `metric` = `all` or `sleep`, `weight`, `blood_pressure`, `heart_rate`, `spo2`; range inclusive or omitted (full history = bounds of the input observations and of the existing derived rows). Activity is primary and not refreshed. |
-| Methods | `sleep-v4`, `weight-v5`, `bp-v2`, `heart-rate-v2` (dynamic and resting), `spo2-v1`. |
+| Methods | `sleep-v5`, `weight-v5`, `bp-v2`, `heart-rate-v2` (dynamic and resting), `spo2-v1`. |
 | Batches | Per metric: session advisory lock (`sleep_refresh`, `weight_refresh`, `bp_refresh`, `heart_rate_refresh`, `spo2_refresh`); 31-day batches that halve while the input count exceeds the metric's soft cap (sleep/weight/BP 20 000, heart rate/SpO₂ 60 000) and double (≤366) after small batches; a one-day batch is always processed. Inputs are read with a margin (sleep 2 days, others 1) and only days inside the batch are written. Never fails on volume. |
 | Replace | One transaction per batch: delete every derived row of the batch's days **whatever its method_version** (children cascade), insert the new rows. Re-running gives the same rows. |
 | Inputs | Preferred, valid wellbeing observations of the metric with an instant in the window, or (day precision) a collection date in it; any ingest source, including `manual_entry`. |
@@ -323,7 +323,7 @@ decisions in [web-app.md](web-app.md) §8 Wellbeing.
 
 | Metric | Rule |
 |---|---|
-| Sleep | As §3.1 with: series per (ingest, device, source); overlapping sessions → keep the one with most contained asleep time (ties: longer, then earlier), drop those it overlaps (`conflict_count`, `overlap_resolved`); overlapping stages → the later-recorded stage (higher observation id) wins the overlap, the earlier is cut; Dream stays `dream` (not REM) and counts as asleep; naps are never asleep; `awakening_count` always computed; `partial` is a hint. |
+| Sleep | As §3.1 with: series per (ingest, device, source); overlapping sessions → keep the one with most contained asleep time (ties: longer, then earlier), drop those it overlaps (`conflict_count`, `overlap_resolved`); overlapping stages → the later-recorded stage (higher observation id) wins the overlap, the earlier is cut; Dream stays `dream` (not REM) and counts as asleep; naps are never asleep; `awakening_count` always computed; unknown and nap time are recorded as `unknown_ms`/`nap_ms`, not as partial. `partial` (since `sleep-v5`; `sleep-v4` set it on almost every real night, so it carried no information) is set only when inputs of that night were discarded — a session dropped or stages cut by an overlap, a stage with an invalid interval starting inside a kept session, a stage overlapping a kept session without being contained in it — or when more than 15 minutes of the main session (most asleep time, then longer, then earlier) are not covered by stages. It is a hint and never hides data. |
 | Weight | Always kg; per day and series the latest sample (instant; day-precision manual entries use their entry time); different values at the latest instant → their mean (`tie_averaged`, no single observation); manual entries form their own series (`manual_entry`, device `manual`). |
 | Blood pressure | Same-record pairing as §3.3; unverified units → mmHg default; categories at read time from one threshold table: Severe >180 or >120, Stage 2 ≥140/≥90, Stage 1 ≥130/≥80, Elevated systolic ≥120, else Normal; separate low indicator <90/<60; adults ≥18 with a birth date. Policy `aha-adult-2025-08-14-low-indicator-v2`. |
 | Heart rate | Dynamic samples: one per instant (equal values collapse; different values → later-recorded wins, `tie_resolved`); day min/max/sum/count, mean = sum/count. Resting (`heart_rate.resting`): latest value per day and series → `resting_heart_rate_days`. |

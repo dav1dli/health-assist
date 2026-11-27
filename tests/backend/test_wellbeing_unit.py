@@ -127,6 +127,39 @@ def test_sleep_overlap_keeps_most_asleep_session_and_later_stage_wins():
     assert {i["stage"] for i in resolved} == {"deep", "light"}
 
 
+HOUR = 3_600_000
+
+
+def _night(rows):
+    [night] = sleep.derive(rows, "UTC", date(2024, 1, 1), date(2024, 1, 31)).rows
+    return night
+
+
+def test_sleep_partial_only_for_discarded_inputs_or_uncovered_main_session():
+    session = _session(1, "2024-01-09T22:00:00", "2024-01-10T06:00:00")
+    # unknown and nap time are their own values, not partial; 15 min uncovered is tolerated
+    clean = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T03:00:00", "SHALLOW"),
+                    _stage(3, "2024-01-10T03:00:00", "2024-01-10T04:00:00", "SOMETHING"),
+                    _stage(4, "2024-01-10T04:00:00", "2024-01-10T05:45:00", "NOON")])
+    assert clean["unknown_ms"] == HOUR and clean["nap_ms"] == HOUR + HOUR * 3 // 4
+    assert clean["covered_ms"] == clean["session_ms"] - HOUR // 4 and "partial" not in clean["flags"]
+    # more than 15 minutes of the main session not covered
+    gap = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T05:44:00", "SHALLOW")])
+    assert "partial" in gap["flags"] and "overlap_resolved" not in gap["flags"]
+    # a stage sticking out of the session is discarded for the night
+    outside = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T06:00:00", "SHALLOW"),
+                      _stage(3, "2024-01-10T05:50:00", "2024-01-10T06:20:00", "WAKE")])
+    assert "partial" in outside["flags"]
+    # a stage with an invalid interval inside the session
+    invalid = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T06:00:00", "SHALLOW"),
+                      _stage(3, "2024-01-10T02:00:00", "2024-01-10T02:00:00", "WAKE")])
+    assert "partial" in invalid["flags"]
+    # a second session without stages does not make the main night partial
+    nap = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T06:00:00", "SHALLOW"),
+                  _session(5, "2024-01-10T13:00:00", "2024-01-10T14:00:00")])
+    assert nap["session_count"] == 2 and "partial" not in nap["flags"]
+
+
 def test_sleep_offset_fallback_and_exclusions():
     rows = [_session(1, "2024-01-10T22:00:00", "2024-01-11T04:00:00", tz=None),
             _stage(2, "2024-01-10T22:00:00", "2024-01-11T04:00:00", "SHALLOW"),
@@ -372,7 +405,7 @@ def test_refresh_request_validation():
     with pytest.raises(RefreshError):
         check_range(date(2024, 1, 2), date(2024, 1, 1))
     assert check_range(None, None) == (None, None)
-    assert set(common.METHODS.values()) == {"sleep-v4", "weight-v5", "bp-v2", "heart-rate-v2", "spo2-v1"}
+    assert set(common.METHODS.values()) == {"sleep-v5", "weight-v5", "bp-v2", "heart-rate-v2", "spo2-v1"}
 
 
 def test_wellbeing_routes_without_database(settings):

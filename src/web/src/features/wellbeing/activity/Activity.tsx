@@ -1,0 +1,149 @@
+// Wellbeing › Activity: Move (kcal), Exercise (min), Steps — `?metric=`. Day: hourly values,
+// the day's rings and workouts (with the workout heart-rate track on demand); Week/Month:
+// daily totals against the goal; Year and longer: monthly daily averages.
+
+import { useState } from 'react';
+import { useApi } from '../../../api/client.ts';
+import type { ActivityView, Workout } from '../../../api/types.ts';
+import { setQuery, useLocation } from '../../../app/router.tsx';
+import { SampleChart, SlotChart } from '../../../components/Chart.tsx';
+import { Async, Empty, ErrorBanner, Loading, PageHeader } from '../../../components/States.tsx';
+import { clockAt, duration, num, offsetLabel, plural } from '../../../lib/format.ts';
+import { sampleSegments, toNumber } from '../../../lib/plot.ts';
+import { formatDay, slotLabel, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
+import { BucketSource, FlagChips, FlagHints, PeriodControls, SourcePicker, Stat, WellbeingNote, usePeriod, useView } from '../shared.tsx';
+
+const METRICS = { move: { label: 'Move', unit: 'kcal' }, exercise: { label: 'Exercise', unit: 'min' }, steps: { label: 'Steps', unit: 'steps' } } as const;
+type Metric = keyof typeof METRICS;
+const COLORS: Record<Metric, string> = { move: '#c2553f', exercise: '#3f8f5d', steps: '#3d6f9b' };
+
+export default function Activity() {
+  const { search } = useLocation();
+  const metric = (Object.keys(METRICS).includes(search.get('metric') ?? '') ? search.get('metric') : 'move') as Metric;
+  const state = usePeriod('week', WINDOWS);
+  const view = useView<ActivityView>('activity', state.period, state.source, { activity_metric: metric });
+  return <div className="page">
+    <PageHeader eyebrow="Wellbeing" title="Activity" subtitle="Move, exercise and steps as reported by your devices."/>
+    <WellbeingNote>Values are device estimates, read as stored. Goals come from the profile.</WellbeingNote>
+    <div className="segmented metric-tabs" role="tablist" aria-label="Activity metric">
+      {(Object.keys(METRICS) as Metric[]).map(key => <button key={key} type="button" role="tab" aria-selected={metric === key}
+        className={metric === key ? 'active' : ''} onClick={() => setQuery({ metric: key })}>{METRICS[key].label}</button>)}
+    </div>
+    <div className="toolbar">
+      <PeriodControls period={state.period} allowed={WINDOWS} onWindow={state.setWindow} onAnchor={state.setAnchor}/>
+      <SourcePicker series={view.data?.series} value={state.source} onChange={state.setSource}/>
+    </div>
+    <Async state={view} loadingLabel="Loading activity…">{data => <ActivityBody data={data} metric={metric} show={state.show}/>}</Async>
+  </div>;
+}
+
+function ActivityBody({ data, metric, show }: { data: ActivityView; metric: Metric; show: (window: Window, anchor: string) => void }) {
+  const series = data.series;
+  const unit = METRICS[metric].unit;
+  const hourly = series.resolution === 'hour';
+  if (!series.buckets.length && !data.day?.summaries.length) {
+    return <Empty title="No activity data for this period.">{series.sources.length ? 'Try another period or source.' : 'Activity appears here after a device import.'}</Empty>;
+  }
+  const goal = data.goal;
+  if (hourly) return <DayView data={data} metric={metric}/>;
+  const resolution = series.resolution as 'day' | 'month';
+  const slotList = makeSlots(series.start, series.end, resolution === 'month' ? 'month' : 'day');
+  const byKey = new Map(series.buckets.map(bucket => [bucket.bucket_start, bucket]));
+  const value = (key: string) => { const bucket = byKey.get(key); return toNumber(resolution === 'month' ? bucket?.average ?? null : bucket?.total ?? null); };
+  return <>
+    {series.summary && <dl className="stats-row">
+      <Stat label="Total" value={`${num(series.summary.total, 0)} ${unit}`}/>
+      <Stat label="Daily average" value={`${num(series.summary.average, 0)} ${unit}`} sub={plural(series.summary.observed_days, 'day') + ' with data'}/>
+      {goal !== null && <Stat label="Goal" value={`${num(goal)} ${unit}`} sub={series.goal_is_default ? 'default goal' : 'from the profile'}/>}
+    </dl>}
+    <section className="card">
+      <h2>{resolution === 'month' ? `Daily average per month · ${METRICS[metric].label}` : `${METRICS[metric].label} per day`}</h2>
+      <SlotChart label={`${METRICS[metric].label} per ${resolution}`} slots={slotList.map(slot => ({ key: slot.key, label: slotLabel(slot, resolution === 'month' ? 'month' : 'day') }))}
+        series={[{ id: metric, label: METRICS[metric].label, kind: 'bar', color: COLORS[metric], values: slotList.map(slot => value(slot.key)) }]}
+        goal={goal !== null ? { value: goal, label: `goal ${num(goal)}` } : null} yFormat={tick => num(tick, 0)}
+        readout={index => {
+          const slot = slotList[index]; const bucket = byKey.get(slot.key);
+          if (!bucket) return <><strong>{slotRange(slot)}</strong> · no data</>;
+          return <><strong>{slotRange(slot)}</strong> · {resolution === 'month' ? `${num(bucket.average, 0)} ${unit}/day · ${plural(bucket.observed_days, 'day')}` : `${num(bucket.total, 0)} ${unit}`}
+            {' '}<BucketSource bucket={bucket} sources={series.sources} selected={series.selected_source}/></>;
+        }}
+        onSelect={index => show(resolution === 'month' ? 'month' : 'day', slotList[index].start)}/>
+      <FlagHints buckets={series.buckets}/>
+    </section>
+    {series.breakdown.length > 0 && <section className="card"><h2>Workouts in this period</h2>
+      <div className="table-scroll"><table className="data-table compact"><thead><tr><th>Activity</th><th>Workouts</th><th>Duration</th><th>Share</th></tr></thead>
+        <tbody>{series.breakdown.map(item => <tr key={item.activity}><td>{activityName(item.activity)}</td><td>{item.workouts}</td>
+          <td>{duration(item.duration_ms)}</td><td>{num(item.percentage, 1)}%</td></tr>)}</tbody></table></div></section>}
+  </>;
+}
+
+function activityName(value: string) {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, ' ') : 'Unclassified';
+}
+
+function DayView({ data, metric }: { data: ActivityView; metric: Metric }) {
+  const series = data.series;
+  const unit = METRICS[metric].unit;
+  const hours = series.buckets as unknown as { bucket_start: string; local_time: string; utc_offset_minutes: number; value_num: string | null; flags: string[] }[];
+  const day = data.day;
+  return <>
+    {day && <section className="card"><h2>{formatDay(day.day)}</h2>
+      <div className="rings">{(['move', 'exercise', 'steps'] as Metric[]).map(key => {
+        const summary = day.summaries.find(item => item.metric === key);
+        const value = toNumber(summary?.value_num ?? null);
+        const target = summary?.goal ?? null;
+        const share = value !== null && target ? Math.min(1, value / target) : null;
+        return <div className="ring" key={key}>
+          <svg viewBox="0 0 64 64" aria-hidden><circle cx="32" cy="32" r="26" className="ring-track"/>
+            {share !== null && <circle cx="32" cy="32" r="26" className="ring-value" stroke={COLORS[key]} strokeDasharray={`${share * 163.4} 163.4`} transform="rotate(-90 32 32)"/>}</svg>
+          <div><strong>{METRICS[key].label}</strong><span>{summary ? `${num(summary.value_num, 0)} ${METRICS[key].unit}` : 'no data'}</span>
+            {target !== null && <small>goal {num(target)}{value !== null ? ` · ${Math.round(value / target * 100)}%` : ''}</small>}
+            {summary?.unavailable_reason && <small>{summary.unavailable_reason.replace(/_/g, ' ')}</small>}<FlagChips flags={summary?.flags}/></div>
+        </div>;
+      })}</div>
+    </section>}
+    <section className="card"><h2>{METRICS[metric].label} by hour</h2>
+      {hours.length ? <>
+        <SlotChart label={`${METRICS[metric].label} by hour`} slots={hours.map(hour => ({ key: hour.bucket_start, label: hour.local_time }))}
+          series={[{ id: 'hours', label: METRICS[metric].label, kind: 'bar', color: COLORS[metric], values: hours.map(hour => toNumber(hour.value_num)) }]}
+          yFormat={tick => num(tick, 0)}
+          readout={index => <><strong>{hours[index].local_time} (UTC{offsetLabel(hours[index].utc_offset_minutes)})</strong> · {num(hours[index].value_num, 0)} {unit}</>}/>
+        <p className="hint">Hourly total {num(series.hourly_total ?? null, 0)} {unit}; day total {num(series.day_total ?? null, 0)} {unit}.
+          {series.hourly_complete ? ' The hours cover the whole day.' : ' The hours do not cover the whole day, so the two totals can differ.'}</p>
+      </> : <Empty title="No hourly values for this day."/>}
+    </section>
+    {day && <section className="card"><h2>Workouts</h2>
+      {day.workouts.length ? <ul className="workouts">{day.workouts.map(workout => <WorkoutItem key={workout.workout_key} workout={workout} source={day.source_key}/>)}</ul>
+        : <Empty title="No workouts reported for this day."/>}
+      {!!day.hidden_workouts && <p className="hint">{plural(day.hidden_workouts, 'very short workout')} not listed.</p>}
+    </section>}
+  </>;
+}
+
+function WorkoutItem({ workout, source }: { workout: Workout; source: string | null }) {
+  const [open, setOpen] = useState(false);
+  const track = useApi<{ start_at: string; end_at: string; utc_offset_minutes: number; maximum_pulse: number | null; average_pulse: string | null; samples: { t: number; bpm: number }[]; truncated: boolean }>(
+    open && source ? '/api/wellbeing/activity/workout-heart-rate' : null, { source, workout: workout.workout_key });
+  const offset = workout.utc_offset_minutes;
+  return <li className="workout">
+    <div className="workout-head">
+      <strong>{activityName(workout.activity)}</strong>
+      <span>{clockAt(workout.start_at, offset)}–{clockAt(workout.end_at, offset)} (UTC{offsetLabel(offset)})</span>
+      <span>{duration(workout.duration_ms)}</span>
+      {workout.calories_kcal && <span>{num(workout.calories_kcal, 0)} kcal</span>}
+      {workout.steps !== null && <span>{num(workout.steps)} steps</span>}
+      {workout.distance_m && <span>{num(workout.distance_m, 0)} m</span>}
+      <FlagChips flags={workout.flags}/>
+      <button type="button" className="button small" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide heart rate' : 'Heart rate'}</button>
+    </div>
+    {open && (track.error ? <ErrorBanner error={track.error} title="No heart-rate track." onRetry={track.reload}/>
+      : !track.data ? <Loading label="Loading heart rate…"/>
+      : track.data.samples.length ? (() => {
+          const start = Date.parse(track.data.start_at);
+          const points = track.data.samples.map(sample => ({ time: start + sample.t * 1000, value: sample.bpm }));
+          return <SampleChart label="Workout heart rate" unit="bpm" segments={sampleSegments(points, 5 * 60000)} start={start}
+            end={Math.max(Date.parse(track.data.end_at), points[points.length - 1].time)} height={160}
+            tickLabel={time => clockAt(new Date(time).toISOString(), offset)} color="#c2553f"/>;
+        })() : <p className="muted">No heart-rate samples for this workout.</p>)}
+  </li>;
+}

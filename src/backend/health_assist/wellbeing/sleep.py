@@ -1,4 +1,4 @@
-"""Sleep: derivation (METHOD ``sleep-v4``) and reads.
+"""Sleep: derivation (METHOD ``sleep-v5``) and reads.
 
 Derivation rules (wellbeing.md §3.1 with the §7 defaults):
 
@@ -18,9 +18,12 @@ Derivation rules (wellbeing.md §3.1 with the §7 defaults):
   overlapping stages the later-recorded stage (higher observation id) wins the overlap;
   the earlier one is cut (flag ``overlap_resolved`` on the pieces and the day).
 * Day totals over all kept sessions: ``sleep_ms`` = deep+light+dream (NULL without an
-  asleep stage), awake/nap/unknown. ``partial`` is a hint (coverage ≠ session time,
-  nap/unknown time or something resolved); it never hides data, and
-  ``awakening_count`` (asleep→awake→asleep per session) is always computed.
+  asleep stage), awake/nap/unknown (recorded as their own values, not as ``partial``).
+* ``partial`` (sleep-v5) is set only when inputs of that night were discarded (a session
+  dropped or stages cut by an overlap, a stage with an invalid interval starting inside a
+  kept session, a stage overlapping a kept session without being contained in it) or when
+  more than 15 minutes of the main session are not covered by stages. It is a hint and
+  never hides data; ``awakening_count`` (asleep→awake→asleep per session) is always computed.
 """
 
 from __future__ import annotations
@@ -41,6 +44,7 @@ STAGES = {
 }
 ASLEEP = frozenset({"deep", "light", "dream"})
 MAX_SESSION = timedelta(hours=24)
+UNCOVERED_PARTIAL_MS = 15 * 60 * 1000
 SESSION_VALUE = "recorded_sleep_session"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -111,6 +115,7 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
     result = Derived(inputs=len(rows))
     sessions_by_series: dict[tuple, dict] = defaultdict(dict)
     stages_by_series: dict[tuple, list] = defaultdict(list)
+    invalid_by_series: dict[tuple, list] = defaultdict(list)
     for row in rows:
         key = _series(row)
         if key is None:
@@ -118,6 +123,8 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
             continue
         if not _valid(row):
             result.excluded["invalid_interval"] += 1
+            if row["metric"] == "sleep.stage" and row.get("start_at") is not None:
+                invalid_by_series[key].append(row["start_at"])
             continue
         if row["metric"] == "sleep.stage":
             stages_by_series[key].append(row)
@@ -149,6 +156,7 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
                                          {(s["start_at"], s["end_at"], s["value_text"]): s for s in contained}.values()
                                          if stage_label(s["value_text"]) in ASLEEP)
             session["dropped"] = 0
+            session["discarded"] = 0
         kept: list[dict] = []
         for session in sorted(sessions, key=lambda s: (-s["asleep_rank"], -(s["end_at"] - s["start_at"]),
                                                        s["start_at"])):
@@ -158,6 +166,16 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
                 kept.append(session)
             else:
                 winner["dropped"] += 1
+        for stage in stages:
+            if any(k["start_at"] <= stage["start_at"] and stage["end_at"] <= k["end_at"] for k in kept):
+                continue
+            for k in kept:  # a stage cut off by the session bounds is discarded for that night
+                if k["start_at"] < stage["end_at"] and stage["start_at"] < k["end_at"]:
+                    k["discarded"] += 1
+        for started in invalid_by_series.get(key, []):
+            for k in kept:
+                if k["start_at"] <= started < k["end_at"]:
+                    k["discarded"] += 1
         nights: dict[date, list] = defaultdict(list)
         for session in kept:
             day = local_day(session["end_at"], session["offset"])
@@ -195,8 +213,15 @@ def _night(day, night, ingest, device, source) -> dict:
     session_ms = sum(ms(s["start_at"], s["end_at"]) for s in night)
     covered = sum(totals.values())
     dropped = sum(s["dropped"] for s in night)
+    discarded = sum(s["discarded"] for s in night)
+    main = main_session([
+        {"ordinal": o, "start_at": s["start_at"], "end_at": s["end_at"],
+         "asleep_ms": sum(ms(i["start_at"], i["end_at"]) for i in intervals
+                          if i["session_ordinal"] == o and i["stage"] in ASLEEP)} for o, s in enumerate(night)])
+    main_session_ms = ms(night[main]["start_at"], night[main]["end_at"])
+    main_covered = sum(ms(i["start_at"], i["end_at"]) for i in intervals if i["session_ordinal"] == main)
     flags = []
-    if dropped or resolved_total or covered != session_ms or totals["unknown"] or totals["nap"]:
+    if dropped or resolved_total or discarded or main_session_ms - main_covered > UNCOVERED_PARTIAL_MS:
         flags.append("partial")
     if dropped or resolved_total:
         flags.append("overlap_resolved")

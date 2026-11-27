@@ -258,7 +258,7 @@ def test_cli_refresh_reports_counts_and_flags(world, env):
     assert "tie_averaged=1" in output and "overlap_resolved=" in output and "offset_assumed=" in output
     assert "unit_not_kg=1" in output
     status = cli(env, "stats", "status")
-    assert status.returncode == 0 and "wellbeing.sleep_days" in status.stdout and "sleep-v4" in status.stdout
+    assert status.returncode == 0 and "wellbeing.sleep_days" in status.stdout and "sleep-v5" in status.stdout
     data = json.loads(cli(env, "stats", "status", "--json").stdout)
     assert data["metrics"]["weight"]["tables"][0]["rows"] == 2
     bad = cli(env, "stats", "refresh", "--start", "2024-01-02")
@@ -271,7 +271,7 @@ def test_derived_rows_follow_the_rules(env):
                       "AND source_key = %s", (SLEEP_WATCH,))[0]
     assert (night["sleep_ms"], night["nap_ms"], night["session_count"], night["conflict_count"]) == \
         (int(7.5 * HOUR), HOUR, 2, 2)
-    assert {"overlap_resolved", "partial"} <= set(night["flags"]) and night["method_version"] == "sleep-v4"
+    assert {"overlap_resolved", "partial"} <= set(night["flags"]) and night["method_version"] == "sleep-v5"
     band = rows(env, "SELECT * FROM wellbeing.sleep_days WHERE subject_key = 'default' AND day = '2024-01-11'")[0]
     assert band["source_key"] == SLEEP_BAND and "offset_assumed" in band["flags"]
     assert rows(env, "SELECT offset_assumed, utc_offset_minutes FROM wellbeing.sleep_sessions WHERE day = '2024-01-11'"
@@ -320,7 +320,7 @@ def test_refresh_is_idempotent_and_replaces_old_method_rows(env):
     assert full.returncode == 0, full.stderr
     report = json.loads(full.stdout)
     assert report["metrics"]["sleep"]["start"] <= "2010-06-01"
-    assert not rows(env, "SELECT 1 FROM wellbeing.sleep_days WHERE method_version <> 'sleep-v4'")
+    assert not rows(env, "SELECT 1 FROM wellbeing.sleep_days WHERE method_version <> 'sleep-v5'")
     assert _derived_snapshot(env) == before
 
 
@@ -452,7 +452,7 @@ def test_manual_measurement_roles_provenance_and_refresh(env, client):
 
 def test_sleep_reads_auto_and_explicit(client):
     auto = ok(client.get("/api/wellbeing/sleep/series?start=2024-01-08&end=2024-01-15&resolution=week", headers=LOCAL))
-    assert auto["selected_source"] == "auto" and auto["auto_rule"] and auto["method"] == "sleep-v4"
+    assert auto["selected_source"] == "auto" and auto["auto_rule"] and auto["method"] == "sleep-v5"
     assert {s["source_key"] for s in auto["sources"]} == {SLEEP_WATCH, SLEEP_BAND}
     [week] = auto["buckets"]
     assert week["mixed_sources"] is True and week["days"] == 2 and week["source_key"] in (SLEEP_WATCH, SLEEP_BAND)
@@ -595,7 +595,7 @@ def _fill(conn):
     conn.execute(f"""INSERT INTO wellbeing.sleep_days (subject_key, day, source_key, method_version, device_code,
                          source_code, sleep_ms, session_ms, covered_ms, awake_ms, nap_ms, unknown_ms, session_count,
                          conflict_count, awakening_count)
-                     SELECT {subject}, {day}, {key}, 'sleep-v4', 'dev' || k, 'app', 25000000, 28000000, 27000000,
+                     SELECT {subject}, {day}, {key}, 'sleep-v5', 'dev' || k, 'app', 25000000, 28000000, 27000000,
                             1000000, 0, 0, 1, 0, 1 {base}""")
     conn.execute(f"""INSERT INTO wellbeing.weight_days (subject_key, day, source_key, method_version, device_code,
                          source_code, ingest_source, unit_basis, value_num, sample_count, flags)
