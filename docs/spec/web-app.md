@@ -548,3 +548,19 @@ above; it adds no backend endpoint.
 | Point series (weight, body composition, SpO₂ daily values) | Every measured value has a visible marker. Consecutive measurements are connected even across empty buckets; a connection across a gap longer than the series' expected interval (7 days for daily series) is drawn dashed, so missing periods are visible but the trend stays readable. Empty buckets are never drawn as zero. |
 | Blood pressure | Each reading is **one vertical bar from diastolic to systolic** with both ends marked, so the two values of one measurement are always visibly paired. In aggregated buckets (week, month, …) the bar shows the bucket's representative reading (latest), and a thin whisker shows the bucket's full range (lowest diastolic to highest systolic). Background bands show the categories as before. |
 | Workout heart rate | The API returns samples as `{t: seconds since workout start, bpm}`; the stored `[epoch ms, bpm]` pairs are converted in the backend. |
+
+### 9.1 Axes, ticks and grid (decided; applies to every chart)
+
+Every chart has labelled ticks on **both** axes and a light grid line at every labelled tick,
+so the scale is always readable. Ticks are chosen by one shared algorithm (one implementation
+in the chart component), never per chart.
+
+| Rule | Detail |
+|---|---|
+| Density | Aim for 4–8 labelled ticks per axis, derived from the drawn size: about one x label per 80 px and one y label per 40 px. Never label every unit when that crowds the axis (a month chart does not label 30 days). |
+| Value axis | "Nice" steps of 1, 2, 2.5 or 5 × 10ⁿ in the metric's unit (e.g. weight 115, 120, 125 kg; BP 60, 80 … 160 mmHg). The range is padded to the next nice step. Bars start at zero; point series do not have to. The unit is shown once at the axis (kg, mmHg, bpm, %, h, kcal, steps). |
+| Time axis | Step from a fixed ladder, the smallest one that respects the density: 15 min, 30 min, 1 h, 2 h, 3 h, 6 h, 12 h, 1 day, 2 days, 1 week (Mondays), 2 weeks, 1 month, 3 months, 6 months, 1 year, 2 years, 5 years. Ticks fall on calendar boundaries in the displayed time zone (whole hours, midnight, the 1st of the month, 1 January). |
+| Time labels | Formatted for the step: `09:00` for hour steps; `14 Nov` for day and week steps; `Nov 2026` (or `Nov` within one year) for month steps; `2026` for year steps. The first tick, and every tick where the larger unit changes, adds the larger unit (e.g. `1 Dec` after `30 Nov`, `2027` in a month axis). |
+| Clock-time value axes | Charts whose value is a time of day (sleep timing) use hour ticks on the value axis (e.g. 20:00, 22:00 … 10:00, crossing midnight), with a grid line at each. |
+| Grid | A light horizontal line at every value tick and a light vertical line at every time tick. Category bands (BP) stay behind the grid. |
+| Tooltips and keyboard focus | Unchanged: exact values come from hover and arrow-key focus. Ticks show scale, not data. |
