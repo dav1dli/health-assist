@@ -10,8 +10,9 @@ import { SampleChart, SlotChart } from '../../../components/Chart.tsx';
 import { ErrorBoundary } from '../../../components/ErrorBoundary.tsx';
 import { Async, Empty, ErrorBanner, Loading, PageHeader } from '../../../components/States.tsx';
 import { clockAt, duration, num, offsetLabel, plural } from '../../../lib/format.ts';
-import { isoTime, sampleSegments, toNumber } from '../../../lib/plot.ts';
-import { formatDay, slotLabel, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
+import { sampleSegments, toNumber } from '../../../lib/plot.ts';
+import { clockIn } from '../../../lib/ticks.ts';
+import { chartSlot, formatDay, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
 import { BucketSource, FlagChips, FlagHints, PeriodControls, SourcePicker, Stat, WellbeingNote, usePeriod, useView } from '../shared.tsx';
 
 const METRICS = { move: { label: 'Move', unit: 'kcal' }, exercise: { label: 'Exercise', unit: 'min' }, steps: { label: 'Steps', unit: 'steps' } } as const;
@@ -59,9 +60,9 @@ function ActivityBody({ data, metric, show }: { data: ActivityView; metric: Metr
     </dl>}
     <section className="card">
       <h2>{resolution === 'month' ? `Daily average per month · ${METRICS[metric].label}` : `${METRICS[metric].label} per day`}</h2>
-      <SlotChart label={`${METRICS[metric].label} per ${resolution}`} slots={slotList.map(slot => ({ key: slot.key, label: slotLabel(slot, resolution === 'month' ? 'month' : 'day') }))}
+      <SlotChart label={`${METRICS[metric].label} per ${resolution}`} slots={slotList.map(chartSlot)} unit={unit}
         series={[{ id: metric, label: METRICS[metric].label, kind: 'bar', color: COLORS[metric], values: slotList.map(slot => value(slot.key)) }]}
-        goal={goal !== null ? { value: goal, label: `goal ${num(goal)}` } : null} yFormat={tick => num(tick, 0)}
+        goal={goal !== null ? { value: goal, label: `goal ${num(goal)}` } : null}
         readout={index => {
           const slot = slotList[index]; const bucket = byKey.get(slot.key);
           if (!bucket) return <><strong>{slotRange(slot)}</strong> · no data</>;
@@ -85,8 +86,9 @@ function activityName(value: string) {
 function DayView({ data, metric }: { data: ActivityView; metric: Metric }) {
   const series = data.series;
   const unit = METRICS[metric].unit;
-  const hours = series.buckets as unknown as { bucket_start: string; local_time: string; utc_offset_minutes: number; value_num: string | null; flags: string[] }[];
+  const hours = series.buckets as unknown as Hour[];
   const day = data.day;
+  const axis = hourAxis(series.start, hours);
   return <>
     {day && <section className="card"><h2>{formatDay(day.day)}</h2>
       <div className="rings">{(['move', 'exercise', 'steps'] as Metric[]).map(key => {
@@ -105,10 +107,11 @@ function DayView({ data, metric }: { data: ActivityView; metric: Metric }) {
     </section>}
     <section className="card"><h2>{METRICS[metric].label} by hour</h2>
       {hours.length ? <>
-        <SlotChart label={`${METRICS[metric].label} by hour`} slots={hours.map(hour => ({ key: hour.bucket_start, label: hour.local_time }))}
-          series={[{ id: 'hours', label: METRICS[metric].label, kind: 'bar', color: COLORS[metric], values: hours.map(hour => toNumber(hour.value_num)) }]}
-          yFormat={tick => num(tick, 0)}
-          readout={index => <><strong>{hours[index].local_time} (UTC{offsetLabel(hours[index].utc_offset_minutes)})</strong> · {num(hours[index].value_num, 0)} {unit}</>}/>
+        <SlotChart label={`${METRICS[metric].label} by hour`} unit={unit} zone={axis.offset} slots={axis.slots}
+          series={[{ id: 'hours', label: METRICS[metric].label, kind: 'bar', color: COLORS[metric], values: axis.hours.map(hour => toNumber(hour?.value_num)) }]}
+          readout={index => { const hour = axis.hours[index]; return hour
+            ? <><strong>{hour.local_time} (UTC{offsetLabel(hour.utc_offset_minutes)})</strong> · {num(hour.value_num, 0)} {unit}</>
+            : <><strong>{clockIn(axis.slots[index].start, axis.offset)} (UTC{offsetLabel(axis.offset)})</strong> · no value</>; }}/>
         <p className="hint">Hourly total {num(series.hourly_total ?? null, 0)} {unit}; day total {num(series.day_total ?? null, 0)} {unit}.
           {series.hourly_complete ? ' The hours cover the whole day.' : ' The hours do not cover the whole day, so the two totals can differ.'}</p>
       </> : <Empty title="No hourly values for this day."/>}
@@ -121,6 +124,22 @@ function DayView({ data, metric }: { data: ActivityView; metric: Metric }) {
   </>;
 }
 
+type Hour = { bucket_start: string; local_time: string; utc_offset_minutes: number; value_num: string | null; flags: string[] };
+
+/** The day's 24 local hours (from midnight at the first hour's offset), so missing hours stay
+ * empty slots and the hour ticks line up; with an offset change in the day (the hours do not
+ * fit those 24 slots) the reported hours are used as they are. */
+function hourAxis(day: string, hours: Hour[]) {
+  const offset = hours[0]?.utc_offset_minutes ?? 0;
+  const midnight = Date.parse(`${day}T00:00:00Z`) - offset * 60000;
+  const slots = Array.from({ length: 24 }, (_, index) => ({ key: String(index), start: midnight + index * 3600000, end: midnight + (index + 1) * 3600000 }));
+  const byStart = new Map(hours.map(hour => [Date.parse(hour.bucket_start), hour]));
+  if (Number.isFinite(midnight) && hours.every(hour => slots.some(slot => slot.start === Date.parse(hour.bucket_start)))) {
+    return { offset, slots, hours: slots.map(slot => byStart.get(slot.start) ?? null) };
+  }
+  return { offset, hours: hours as (Hour | null)[], slots: hours.map(hour => { const start = Date.parse(hour.bucket_start); return { key: hour.bucket_start, start, end: start + 3600000 }; }) };
+}
+
 /** Samples are `{t: seconds since start_at, bpm}` (the backend converts the stored pairs);
  * anything without a finite time or value is left out of the chart. */
 function WorkoutTrack({ track, offset }: { track: { start_at: string; end_at: string; samples: { t: number; bpm: number }[]; truncated: boolean; excluded?: number }; offset: number }) {
@@ -131,8 +150,8 @@ function WorkoutTrack({ track, offset }: { track: { start_at: string; end_at: st
   const first = Math.min(start, points[0].time);
   const end = Math.max(Date.parse(track.end_at) || first, points[points.length - 1].time);
   return <>
-    <SampleChart label="Workout heart rate" unit="bpm" segments={sampleSegments(points, 5 * 60000)} start={first} end={end} height={160}
-      tickLabel={time => { const iso = isoTime(time); return iso ? clockAt(iso, offset) : ''; }} color="#c2553f"/>
+    <SampleChart label="Workout heart rate" unit="bpm" segments={sampleSegments(points, 5 * 60000)} start={first} end={end} height={180}
+      zone={offset} color="#c2553f"/>
     {(track.truncated || !!track.excluded) && <p className="hint">{track.truncated ? 'The track has more samples than are drawn. ' : ''}
       {track.excluded ? `${plural(track.excluded, 'stored sample')} could not be read and ${track.excluded === 1 ? 'is' : 'are'} not shown.` : ''}</p>}
   </>;

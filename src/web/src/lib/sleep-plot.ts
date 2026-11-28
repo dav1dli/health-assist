@@ -90,17 +90,13 @@ export function clockLabel(hour: number): string {
   return day ? `${text} (${day > 0 ? '+' : ''}${day}d)` : text;
 }
 
-/** Vertical scale (local hours relative to each wake day) that fits every session. */
-export function timingScale(sessions: TimingSession[]) {
+/** Local hours (relative to each wake day's midnight) from the earliest session start to the
+ * latest end, or null without sessions; the axis (lib/ticks.ts clockTicks) pads it to its step. */
+export function timingRange(sessions: TimingSession[]): { min: number; max: number } | null {
   if (!sessions.length) return null;
   const starts = sessions.map(item => localHour(item.start_at, item.utc_offset_minutes, item.day));
   const ends = sessions.map(item => localHour(item.end_at, item.utc_offset_minutes, item.day));
-  const min = Math.floor(Math.min(...starts)) - 1;
-  const max = Math.ceil(Math.max(...ends)) + 1;
-  const step = max - min > 16 ? 4 : 2;
-  const ticks: number[] = [];
-  for (let hour = Math.ceil(min / step) * step; hour <= max; hour += step) ticks.push(hour);
-  return { min, max, ticks };
+  return { min: Math.min(...starts), max: Math.max(...ends) };
 }
 
 /** Horizontal position (0..1000) of an interval inside the displayed range. */

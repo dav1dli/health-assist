@@ -385,11 +385,28 @@ def timing(conn, subject: str, start: date, end: date, source: str | None) -> di
         """SELECT day, ordinal, start_at, end_at, utc_offset_minutes, offset_assumed FROM wellbeing.sleep_sessions
             WHERE subject_key = %s AND source_key = %s AND day >= %s AND day < %s
             ORDER BY day, ordinal LIMIT %s""", (subject, source, start, end, TIMING_SESSIONS_MAX + 1)).fetchall()
+    # The timing view only distinguishes asleep / awake / nap / unknown, so consecutive
+    # intervals of the same kind are merged in SQL ("gaps and islands"). A night of ~500
+    # stage intervals becomes a few dozen segments, and the cap applies to segments.
     intervals = conn.execute(
-        """SELECT day, session_ordinal, stage, start_at, end_at FROM wellbeing.sleep_intervals
-            WHERE subject_key = %s AND source_key = %s AND day >= %s AND day < %s
-            ORDER BY day, session_ordinal, start_at LIMIT %s""",
-        (subject, source, start, end, TIMING_INTERVALS_MAX + 1)).fetchall()
+        """WITH typed AS (
+               SELECT day, session_ordinal, start_at, end_at,
+                      CASE WHEN stage = ANY(%s) THEN 'asleep' ELSE stage END AS stage
+                 FROM wellbeing.sleep_intervals
+                WHERE subject_key = %s AND source_key = %s AND day >= %s AND day < %s),
+           marked AS (
+               SELECT *, CASE WHEN lag(stage) OVER w = stage AND lag(end_at) OVER w = start_at
+                              THEN 0 ELSE 1 END AS starts_island
+                 FROM typed
+               WINDOW w AS (PARTITION BY day, session_ordinal ORDER BY start_at)),
+           islands AS (
+               SELECT *, sum(starts_island) OVER (PARTITION BY day, session_ordinal ORDER BY start_at) AS island
+                 FROM marked)
+           SELECT day, session_ordinal, stage, min(start_at) AS start_at, max(end_at) AS end_at
+             FROM islands
+            GROUP BY day, session_ordinal, island, stage
+            ORDER BY day, session_ordinal, min(start_at) LIMIT %s""",
+        (sorted(ASLEEP), subject, source, start, end, TIMING_INTERVALS_MAX + 1)).fetchall()
     lookup = {(row["day"], row["ordinal"]): {**row, "segments": []} for row in sessions[:TIMING_SESSIONS_MAX]}
     for interval in intervals[:TIMING_INTERVALS_MAX]:
         item = lookup.get((interval["day"], interval["session_ordinal"]))

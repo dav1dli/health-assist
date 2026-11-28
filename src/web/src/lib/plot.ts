@@ -1,24 +1,5 @@
 // Numeric helpers for the SVG charts (pure; tested in tests/plot.test.mjs). Chart geometry
-// is the only place where API decimals become floats.
-
-/** "Nice" axis ticks covering [minimum, maximum] (about `count` steps of 1, 2 or 5 × 10^n). */
-export function niceTicks(minimum: number, maximum: number, count = 4): number[] {
-  if (!Number.isFinite(minimum) || !Number.isFinite(maximum)) return [];
-  let low = Math.min(minimum, maximum), high = Math.max(minimum, maximum);
-  if (low === high) {
-    const pad = Math.abs(low) * 0.1 || 1;
-    low -= pad;
-    high += pad;
-  }
-  const rough = (high - low) / Math.max(1, count);
-  const magnitude = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 2.5, 5, 10].find(factor => factor * magnitude >= rough)! * magnitude;
-  const first = Math.floor(low / step) * step;
-  const last = Math.ceil(high / step) * step;
-  const ticks: number[] = [];
-  for (let value = first; value <= last + step / 1e6; value += step) ticks.push(Number(value.toFixed(10)));
-  return ticks;
-}
+// is the only place where API decimals become floats. Axis ticks: lib/ticks.ts.
 
 /** Linear map from a domain to a range. */
 export function scale(domain: [number, number], range: [number, number]) {
@@ -55,21 +36,6 @@ export function bandFor(value: number, bands: Band[]): Band | null {
     const belowUpper = band.upper === null || (band.upper_inclusive ? value <= band.upper : value < band.upper);
     return aboveLower && belowUpper;
   }) ?? null;
-}
-
-/** Visible y-domain for blood pressure (padded, rounded to 5/10/20 mmHg steps). */
-export function bpScale(minimum: number, maximum: number) {
-  if (!Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum <= 0 || maximum < minimum) {
-    throw new Error('Invalid blood pressure plot range');
-  }
-  const span = maximum - minimum;
-  const padding = Math.max(5, span * 0.08);
-  const step = span > 100 ? 20 : span > 50 ? 10 : 5;
-  const min = Math.max(0, Math.floor((minimum - padding) / step) * step);
-  const max = Math.ceil((maximum + padding) / step) * step;
-  const ticks: number[] = [];
-  for (let value = min; value <= max; value += step) ticks.push(value);
-  return { min, max, ticks };
 }
 
 /** Running totals of slot values, or null when any slot is missing (a cumulative line
@@ -150,12 +116,6 @@ export function bpBar(input: BpBarInput, y: (value: number) => number, band: num
   const whisker = (input.count ?? 1) > 1 && (rangeHigh > high || rangeLow < low) ? { top: y(rangeHigh), bottom: y(rangeLow) } : null;
   const barWidth = Math.max(2, Math.min(12, band * 0.45));
   return { top, bottom, whisker, barWidth, markerRadius: Math.max(2, Math.min(4.5, barWidth / 2 + 1)) };
-}
-
-/** A time label only for a valid instant (epoch ms); never throws on NaN or out-of-range. */
-export function safeTimeLabel(time: number, label: (time: number) => string): string {
-  if (!Number.isFinite(time) || Number.isNaN(new Date(time).valueOf())) return '';
-  try { return label(time); } catch { return ''; }
 }
 
 /** ISO text of an epoch-ms instant, or null when it is not a valid time. */

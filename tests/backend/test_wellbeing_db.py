@@ -684,3 +684,35 @@ def test_series_queries_use_indexes(fresh_db):
             plan = cursor.fetchone()[0][0]["Plan"]
             name = table.split(".")[-1]
             assert not _seq_scans(plan, name), (table, query, json.dumps(plan)[:2000])
+
+
+def test_sleep_timing_covers_every_night_when_stage_intervals_exceed_the_cap(env, client):
+    """Regression: the timing view capped raw stage intervals, so with real devices (~450
+    intervals per night) only the first nights of a week got segments. Intervals are now
+    merged per session in SQL before the cap applies."""
+    from health_assist.wellbeing import sleep as sleep_module
+    s = Seed(env)
+    existing = rows(env, "SELECT id FROM health.source_files WHERE subject_key = 'alex' AND path = 'huawei/part-1.json'")
+    if existing:  # the module fixture already created this subject's source file
+        s.files["alex:huawei/part-1.json"] = existing[0][0] if isinstance(existing[0], (tuple, list)) else existing[0]["id"]
+    nights = 7
+    per_night = 200
+    assert nights * per_night > sleep_module.TIMING_INTERVALS_MAX
+    for night in range(nights):
+        day = datetime(2025, 3, 3) + timedelta(days=night)
+        start = day.replace(hour=22)
+        s.obs("alex", "sleep.session", text="recorded_sleep_session", unit="interval",
+              start=start.isoformat(), end=(start + timedelta(minutes=per_night)).isoformat(), device="band")
+        for minute in range(per_night):
+            label = "SHALLOW" if minute % 2 == 0 else "DEEP"
+            a = start + timedelta(minutes=minute)
+            s.obs("alex", "sleep.stage", text=f"PROFESSIONAL_SLEEP_{label}", unit="interval",
+                  start=a.isoformat(), end=(a + timedelta(minutes=1)).isoformat(), device="band")
+    refresh = cli(env, "stats", "refresh", "--subject", "alex", "--metric", "sleep")
+    assert refresh.returncode == 0, refresh.stdout + refresh.stderr
+    timing = ok(client.get("/api/wellbeing/sleep/timing?subject=alex&start=2025-03-04&end=2025-03-11", headers=LOCAL))
+    assert timing["truncated"] is False
+    assert len(timing["items"]) == nights
+    for item in timing["items"]:
+        # alternating light/deep minutes are all "asleep": one merged segment per night
+        assert [segment["stage"] for segment in item["segments"]] == ["asleep"]

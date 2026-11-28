@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clockLabel, graphIntervals, hypnogramPosition, localHour, nightView, observedMean, timingScale } from '../src/lib/sleep-plot.ts';
+import { clockLabel, graphIntervals, hypnogramPosition, localHour, nightView, observedMean, timingRange } from '../src/lib/sleep-plot.ts';
 
 const at = text => Date.parse(text);
 const sessions = [
@@ -37,9 +37,9 @@ test('local hours, clock labels, positions and the timing scale', () => {
   assert.equal(clockLabel(7.25), '07:15');
   assert.deepEqual(hypnogramPosition({ start: 0, end: 100 }, { start: 25, end: 50 }), { left: 250, width: 250 });
   assert.throws(() => hypnogramPosition({ start: 0, end: 100 }, { start: 50, end: 150 }));
-  const scale = timingScale([{ day: '2026-11-24', ordinal: 0, start_at: sessions[0].start_at, end_at: sessions[0].end_at, utc_offset_minutes: 60, offset_assumed: false, segments: [] }]);
-  assert.equal(scale.min, -2);
-  assert.equal(scale.max, 8);
+  const range = timingRange([{ day: '2026-11-24', ordinal: 0, start_at: sessions[0].start_at, end_at: sessions[0].end_at, utc_offset_minutes: 60, offset_assumed: false, segments: [] }]);
+  assert.deepEqual(range, { min: -1, max: 7 });
+  assert.equal(timingRange([]), null);
 });
 
 test('observed mean ignores missing days', () => {

@@ -8,7 +8,7 @@ import { Async, Empty, PageHeader } from '../../../components/States.tsx';
 import { SlotChart } from '../../../components/Chart.tsx';
 import { duration, num, offsetLabel, plural } from '../../../lib/format.ts';
 import { graphIntervals, nightView, observedMean, clockLabel, localHour } from '../../../lib/sleep-plot.ts';
-import { formatDay, slotLabel, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
+import { chartSlot, formatDay, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
 import { BucketSource, FlagChips, FlagHints, PeriodControls, SourcePicker, Stat, WellbeingNote, usePeriod, useView } from '../shared.tsx';
 import { Hypnogram, SleepTiming, STAGE_LABELS } from './SleepGraphs.tsx';
 
@@ -61,10 +61,10 @@ function SleepBody({ data, show }: { data: SleepView; show: (window: Window, anc
     {data.window === 'day' && <NightDetail data={data}/>}
     <section className="card">
       <h2>{data.window === 'day' ? 'The 7 nights up to this day' : resolution === 'day' ? 'Asleep per night' : `Mean asleep per night, by ${resolution}`}</h2>
-      <SlotChart label="Asleep per night" slots={slotList.map(slot => ({ key: slot.key, label: slotLabel(slot, resolution) }))}
+      <SlotChart label="Asleep per night" slots={slotList.map(chartSlot)} unit="h"
         series={[{ id: 'sleep', label: 'Asleep', kind: 'bar', color: '#3d5c9b', values,
                    muted: slotList.map(slot => !!byKey.get(slot.key)?.partial) }]}
-        yFormat={value => `${value}h`} readout={readout} onSelect={open} selected={selectedIndex !== null && selectedIndex >= 0 ? selectedIndex : null}/>
+        readout={readout} onSelect={open} selected={selectedIndex !== null && selectedIndex >= 0 ? selectedIndex : null}/>
       <p className="hint">Faded bars are flagged partial (inputs discarded or more than 15 minutes of the main night not covered). Select a bar to open it.</p>
       <FlagHints buckets={series.buckets}/>
     </section>

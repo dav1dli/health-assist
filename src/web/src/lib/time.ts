@@ -129,13 +129,10 @@ export function slots(start: string, end: string, resolution: Exclude<Resolution
   return result;
 }
 
-/** Short axis label for a slot. */
-export function slotLabel(slot: Slot, resolution: Exclude<Resolution, 'hour'>): string {
-  if (resolution === 'month') {
-    const date = parseDate(slot.key)!;
-    return new Intl.DateTimeFormat('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' }).format(date);
-  }
-  return formatDay(slot.start, 'short');
+/** A slot as a chart bucket: `[start, end)` as epoch ms of the UTC midnights (calendar dates
+ * are drawn with zone 0, so ticks fall on their midnights, Mondays and 1sts). */
+export function chartSlot(slot: Slot): { key: string; start: number; end: number } {
+  return { key: slot.key, start: Date.parse(`${slot.start}T00:00:00Z`), end: Date.parse(`${slot.end}T00:00:00Z`) };
 }
 
 /** Full label of a slot ("3 Mar 2025" or "3 Mar 2025 – 9 Mar 2025"). */

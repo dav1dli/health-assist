@@ -3,10 +3,12 @@
 // keyboard accessible: the chart is one focusable element, arrow keys move between
 // slots/samples, Enter selects, and the active value is read out in a live region above the
 // plot. Each chart sits in its own error boundary, so one failing chart shows an inline error
-// instead of blanking the app. Drawing rules: docs/spec/web-app.md §9.
+// instead of blanking the app. Drawing rules: docs/spec/web-app.md §9; axes, ticks and grid
+// (§9.1) come from lib/ticks.ts through `Axes`, which every chart (also the sleep graphs) uses.
 
 import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
-import { bpBar, niceTicks, pointLinks, safeTimeLabel, scale } from '../lib/plot.ts';
+import { bpBar, pointLinks, scale } from '../lib/plot.ts';
+import { clampLabel, clockIn, formatValueTick, slotTickPositions, timeLabels, timeTicks, valueTicks, type TickZone } from '../lib/ticks.ts';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 
 /** One blood-pressure slot: the representative reading (bar from diastolic to systolic) and
@@ -23,7 +25,7 @@ export type SlotSeries =
 
 export type HorizontalBand = { from: number; to: number; color: string; label: string };
 
-function useWidth<T extends HTMLElement>(fallback = 640) {
+export function useWidth<T extends HTMLElement>(fallback = 640) {
   const ref = useRef<T>(null);
   const [width, setWidth] = useState(fallback);
   useEffect(() => {
@@ -38,9 +40,67 @@ function useWidth<T extends HTMLElement>(fallback = 640) {
   return [ref, width] as const;
 }
 
-const MARGIN = { left: 46, right: 12, top: 10, bottom: 26 };
+// ---- Axes (docs/spec/web-app.md §9.1) ----------------------------------------------------------
 
-function domainOf(series: SlotSeries[], extra: number[], zero: boolean): [number, number] {
+export type Margin = { left: number; right: number; top: number; bottom: number };
+export type XTick = { x: number; main: string; sub: string | null };
+export type YTick = { y: number; label: string };
+
+/** Top margin leaves room for the unit; the bottom one for two label lines (value, larger unit). */
+const TOP = 22, BOTTOM = 36, RIGHT = 14;
+const CHAR = 5.8;
+
+/** Plot margins for y labels of the given texts (left margin fits the longest one). */
+export function chartMargin(yLabels: string[], minLeft = 34): Margin {
+  const longest = Math.max(0, ...yLabels.map(label => label.length));
+  return { left: Math.max(minLeft, Math.ceil(longest * CHAR) + 12), right: RIGHT, top: TOP, bottom: BOTTOM };
+}
+
+/** Ticks of a time axis over [start, end] on a linear x scale. */
+export function linearTimeTicks(start: number, end: number, zone: TickZone | undefined, margin: Margin, plotWidth: number): XTick[] {
+  const ticks = timeTicks(start, end, plotWidth, zone, { includeEnd: true });
+  const x = scale([start, end], [margin.left, margin.left + plotWidth]);
+  const labels = timeLabels(ticks, zone);
+  return ticks.times.map((time, index) => ({ x: x(time), ...labels[index] }));
+}
+
+/** Ticks of a time axis over equal-width slots (buckets); never finer than the slots unless
+ * that leaves fewer than two ticks. */
+export function slotTimeTicks(slots: { start: number; end: number }[], zone: TickZone | undefined, margin: Margin, plotWidth: number): XTick[] {
+  const valid = slots.filter(slot => Number.isFinite(slot.start) && Number.isFinite(slot.end) && slot.end > slot.start);
+  if (!valid.length || valid.length !== slots.length) return [];
+  const minStep = Math.max(...slots.map(slot => slot.end - slot.start));
+  const start = slots[0].start, end = slots[slots.length - 1].end;
+  let ticks = timeTicks(start, end, plotWidth, zone, { minStep });
+  if (ticks.times.length < 2) ticks = timeTicks(start, end, plotWidth, zone);  // one or two slots: finer, interpolated ticks
+  const positions = slotTickPositions(ticks.times, slots, margin.left, plotWidth / slots.length);
+  const labels = timeLabels(ticks, zone);
+  return ticks.times.flatMap((_, index) => positions[index] === null ? [] : [{ x: positions[index]!, ...labels[index] }]);
+}
+
+/** Grid lines at every tick (horizontal and vertical), tick labels on both axes, the value
+ * axis unit (once, above the labels) and the baseline. Draw it after category bands and
+ * before the data, so bands stay behind the grid. */
+export function Axes({ width, height, margin, xTicks, yTicks, unit }: {
+  width: number; height: number; margin: Margin; xTicks: XTick[]; yTicks: YTick[]; unit?: string;
+}) {
+  const bottom = height - margin.bottom;
+  return <g className="axes">
+    {yTicks.map(tick => <line key={`gy${tick.y}`} x1={margin.left} x2={width - margin.right} y1={tick.y} y2={tick.y} className="grid"/>)}
+    {xTicks.map(tick => <line key={`gx${tick.x}`} x1={tick.x} x2={tick.x} y1={margin.top} y2={bottom} className="grid"/>)}
+    {yTicks.map(tick => <text key={`ly${tick.y}`} x={margin.left - 6} y={tick.y + 3.5} className="axis-label" textAnchor="end" data-tick="y">{tick.label}</text>)}
+    {xTicks.map(tick => <g key={`lx${tick.x}`}>
+      <line x1={tick.x} x2={tick.x} y1={bottom} y2={bottom + 4} className="axis"/>
+      <text x={clampLabel(tick.x, tick.main.length, width, CHAR)} y={bottom + 15} className="axis-label" textAnchor="middle" data-tick="x">{tick.main}</text>
+      {tick.sub && <text x={clampLabel(tick.x, tick.sub.length, width, CHAR)} y={bottom + 27} className="axis-label axis-sub" textAnchor="middle">{tick.sub}</text>}
+    </g>)}
+    {unit && <text x={0} y={margin.top - 9} className="axis-label axis-unit" textAnchor="start" data-axis-unit>{unit}</text>}
+    <line x1={margin.left} x2={width - margin.right} y1={bottom} y2={bottom} className="axis"/>
+  </g>;
+}
+
+/** Raw extent of the slot series' values (and extra values such as a goal). */
+function extentOf(series: SlotSeries[], extra: number[]): [number, number] | null {
   const values: number[] = [...extra];
   for (const item of series) {
     for (const value of item.values) {
@@ -51,14 +111,15 @@ function domainOf(series: SlotSeries[], extra: number[], zero: boolean): [number
     }
   }
   const finite = values.filter(Number.isFinite);
-  values.length = 0;
-  values.push(...finite);
-  if (!values.length) return [0, 1];
-  let min = Math.min(...values), max = Math.max(...values);
-  if (zero) min = Math.min(0, min);
-  if (min === max) { min -= Math.abs(min) * 0.05 || 1; max += Math.abs(max) * 0.05 || 1; }
-  else if (!zero) { const pad = (max - min) * 0.08; min -= pad; max += pad; }
-  return [min, max];
+  return finite.length ? [Math.min(...finite), Math.max(...finite)] : null;
+}
+
+/** The value axis: nice ticks, the padded domain and the plot margins they need. */
+function valueAxis(extent: [number, number] | null, height: number, zero: boolean) {
+  const plotHeight = height - TOP - BOTTOM;
+  const axis = valueTicks(extent?.[0] ?? 0, extent?.[1] ?? (zero ? 0 : 1), plotHeight, { zero });
+  const labels = axis.ticks.map(tick => formatValueTick(tick, axis.step));
+  return { ...axis, labels, margin: chartMargin(labels), plotHeight };
 }
 
 type SlotChartProps = ComponentProps<typeof SlotChartView>;
@@ -67,9 +128,11 @@ export function SlotChart(props: SlotChartProps) {
   return <ErrorBoundary label={props.label} resetKey={props.series}><SlotChartView {...props}/></ErrorBoundary>;
 }
 
+/** Slots are calendar buckets `[start, end)` in epoch ms (dates as UTC midnight with `zone` 0,
+ * hours as instants with the source's offset); the x ticks come from these times. */
 function SlotChartView({ slots, series, label, readout, onSelect, selected, height = 220, zero = true, bands = [],
-                            goal, yFormat = value => String(value), domain, legend = true }: {
-  slots: { key: string; label: string }[];
+                            goal, include = [], unit, zone = 0, legend = true }: {
+  slots: { key: string; start: number; end: number }[];
   series: SlotSeries[];
   label: string;
   readout: (index: number) => ReactNode;
@@ -79,22 +142,27 @@ function SlotChartView({ slots, series, label, readout, onSelect, selected, heig
   zero?: boolean;
   bands?: HorizontalBand[];
   goal?: { value: number; label: string } | null;
-  yFormat?: (value: number) => string;
-  domain?: [number, number];
+  /** Values the value axis must cover besides the data (e.g. a reference range). */
+  include?: number[];
+  /** The unit of the value axis, shown once above its labels. */
+  unit: string;
+  zone?: TickZone;
   legend?: boolean;
 }) {
   const [box, width] = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   const count = Math.max(1, slots.length);
-  const [y0, y1] = domain ?? domainOf(series, goal ? [goal.value] : [], zero);
-  const ticks = niceTicks(y0, y1, 4).filter(tick => tick >= y0 - 1e-9 && tick <= y1 + 1e-9);
-  const plotWidth = width - MARGIN.left - MARGIN.right;
-  const plotHeight = height - MARGIN.top - MARGIN.bottom;
+  const axis = valueAxis(extentOf(series, [...include, ...(goal ? [goal.value] : [])]), height, zero);
+  const margin = axis.margin;
+  const [y0, y1] = axis.domain;
+  const plotWidth = width - margin.left - margin.right;
+  const plotHeight = axis.plotHeight;
   const band = plotWidth / count;
-  const x = (index: number) => MARGIN.left + band * index + band / 2;
-  const y = scale([y0, y1], [MARGIN.top + plotHeight, MARGIN.top]);
-  const clampY = (value: number) => Math.max(MARGIN.top, Math.min(MARGIN.top + plotHeight, y(value)));
-  const labelEvery = Math.max(1, Math.ceil(count / Math.max(2, Math.floor(plotWidth / 56))));
+  const x = (index: number) => margin.left + band * index + band / 2;
+  const y = scale([y0, y1], [margin.top + plotHeight, margin.top]);
+  const clampY = (value: number) => Math.max(margin.top, Math.min(margin.top + plotHeight, y(value)));
+  const xTicks = slotTimeTicks(slots, zone, margin, plotWidth);
+  const yTicks = axis.ticks.map((tick, index) => ({ y: y(tick), label: axis.labels[index] }));
   const barWidth = Math.max(1.5, Math.min(36, band * 0.7));
   const chosen = selected !== undefined && selected !== null && selected >= 0 && selected < count ? selected : null;
   const shown = active ?? chosen;
@@ -115,7 +183,7 @@ function SlotChartView({ slots, series, label, readout, onSelect, selected, heig
     setActive(next);
   };
 
-  return <figure className="chart" aria-label={label}>
+  return <figure className="chart" aria-label={label} data-chart>
     <div className="chart-readout" aria-live="polite">{shown !== null && shown < slots.length ? readout(shown)
       : <span className="muted">{onSelect ? 'Hover, or focus the chart and use the arrow keys; Enter or click opens a bucket.' : 'Hover, or focus the chart and use the arrow keys.'}</span>}</div>
     <div ref={box} className="chart-box" tabIndex={0} role="application" aria-label={`${label}. Use the left and right arrow keys to move between ${slots.length} periods.`}
@@ -123,18 +191,15 @@ function SlotChartView({ slots, series, label, readout, onSelect, selected, heig
       <svg width={width} height={height} role="img" aria-hidden>
         {bands.map(item => {
           const top = clampY(Math.min(item.to, y1)), bottom = clampY(Math.max(item.from, y0));
-          return bottom > top ? <rect key={item.label + item.from} x={MARGIN.left} y={top} width={plotWidth} height={bottom - top} fill={item.color}/> : null;
+          return bottom > top ? <rect key={item.label + item.from} x={margin.left} y={top} width={plotWidth} height={bottom - top} fill={item.color}/> : null;
         })}
-        {ticks.map(tick => <g key={tick}>
-          <line x1={MARGIN.left} x2={width - MARGIN.right} y1={y(tick)} y2={y(tick)} className="grid"/>
-          <text x={MARGIN.left - 6} y={y(tick) + 4} className="axis-label" textAnchor="end">{yFormat(tick)}</text>
-        </g>)}
+        {shown !== null && <rect x={margin.left + band * shown} y={margin.top} width={band} height={plotHeight} className="slot-active"/>}
+        {chosen !== null && chosen !== shown && <rect x={margin.left + band * chosen} y={margin.top} width={band} height={plotHeight} className="slot-selected"/>}
+        <Axes width={width} height={height} margin={margin} xTicks={xTicks} yTicks={yTicks} unit={unit}/>
         {goal && goal.value >= y0 && goal.value <= y1 && <g>
-          <line x1={MARGIN.left} x2={width - MARGIN.right} y1={y(goal.value)} y2={y(goal.value)} className="goal-line"/>
-          <text x={width - MARGIN.right - 2} y={y(goal.value) - 4} className="axis-label goal-label" textAnchor="end">{goal.label}</text>
+          <line x1={margin.left} x2={width - margin.right} y1={y(goal.value)} y2={y(goal.value)} className="goal-line"/>
+          <text x={width - margin.right - 2} y={y(goal.value) - 4} className="axis-label goal-label" textAnchor="end">{goal.label}</text>
         </g>}
-        {shown !== null && <rect x={MARGIN.left + band * shown} y={MARGIN.top} width={band} height={plotHeight} className="slot-active"/>}
-        {chosen !== null && chosen !== shown && <rect x={MARGIN.left + band * chosen} y={MARGIN.top} width={band} height={plotHeight} className="slot-selected"/>}
         {series.map(item => {
           if (item.kind === 'bar') {
             const base = clampY(Math.max(y0, Math.min(0, y1)));
@@ -177,10 +242,7 @@ function SlotChartView({ slots, series, label, readout, onSelect, selected, heig
               fill={item.color} stroke="white" strokeWidth={item.kind === 'line' ? 1 : 0}/>)}
           </g>;
         })}
-        {slots.map((slot, index) => index % labelEvery === 0
-          ? <text key={slot.key} x={x(index)} y={height - 8} className="axis-label" textAnchor="middle">{slot.label}</text> : null)}
-        <line x1={MARGIN.left} x2={width - MARGIN.right} y1={MARGIN.top + plotHeight} y2={MARGIN.top + plotHeight} className="axis"/>
-        {slots.map((slot, index) => <rect key={slot.key} x={MARGIN.left + band * index} y={MARGIN.top} width={band} height={plotHeight}
+        {slots.map((slot, index) => <rect key={slot.key} x={margin.left + band * index} y={margin.top} width={band} height={plotHeight}
           fill="transparent" className={onSelect ? 'hit clickable' : 'hit'} onMouseEnter={() => setActive(index)}
           onClick={() => onSelect?.(index)}/>)}
       </svg>
@@ -193,35 +255,37 @@ function SlotChartView({ slots, series, label, readout, onSelect, selected, heig
 export type Sample = { time: number; value: number };
 
 type SampleChartProps = {
-  segments: Sample[][]; start: number; end: number; label: string; tickLabel: (time: number) => string;
+  segments: Sample[][]; start: number; end: number; label: string;
+  /** The displayed time zone of the time axis: a fixed offset in minutes or an IANA name. */
+  zone?: TickZone;
   readout?: (sample: Sample) => ReactNode; height?: number; color?: string; unit: string;
 };
 
-/** Samples over a time span; lines break at gaps longer than `maxGap` ms. Samples with an
+/** Samples over a time span; lines break where the caller split the segments. Samples with an
  * invalid time or value are not drawn, and tick labels are never asked for an invalid time. */
 export function SampleChart(props: SampleChartProps) {
   return <ErrorBoundary label={props.label} resetKey={props.segments}><SampleChartView {...props}/></ErrorBoundary>;
 }
 
-function SampleChartView({ segments: rawSegments, start: rawStart, end: rawEnd, label, tickLabel: rawTickLabel, readout, height = 220, color = 'var(--pine-light)', unit }: SampleChartProps) {
+function SampleChartView({ segments: rawSegments, start: rawStart, end: rawEnd, label, zone, readout, height = 220, color = 'var(--pine-light)', unit }: SampleChartProps) {
   const [box, width] = useWidth<HTMLDivElement>();
   const segments = rawSegments.map(segment => segment.filter(item => Number.isFinite(item.time) && Number.isFinite(item.value)))
     .filter(segment => segment.length);
   const all = segments.flat();
-  const tickLabel = (time: number) => safeTimeLabel(time, rawTickLabel);
   const times = all.map(item => item.time);
   const start = Number.isFinite(rawStart) ? rawStart : times.length ? Math.min(...times) : 0;
   let end = Number.isFinite(rawEnd) ? rawEnd : times.length ? Math.max(...times) : start + 1;
   if (end <= start) end = start + 60000;
   const [activeIndex, setActive] = useState<number | null>(null);
   const values = all.map(item => item.value);
-  const [y0, y1] = values.length ? domainOf([{ id: 'v', label: '', kind: 'line', color, values }], [], false) : [0, 1];
-  const ticks = niceTicks(y0, y1, 4).filter(tick => tick >= y0 && tick <= y1);
-  const plotWidth = width - MARGIN.left - MARGIN.right;
-  const plotHeight = height - MARGIN.top - MARGIN.bottom;
-  const x = scale([start, end], [MARGIN.left, MARGIN.left + plotWidth]);
-  const y = scale([y0, y1], [MARGIN.top + plotHeight, MARGIN.top]);
-  const timeTicks = Array.from({ length: 5 }, (_, index) => start + (end - start) * index / 4);
+  const axis = valueAxis(values.length ? [Math.min(...values), Math.max(...values)] : null, height, false);
+  const margin = axis.margin;
+  const plotWidth = width - margin.left - margin.right;
+  const plotHeight = axis.plotHeight;
+  const x = scale([start, end], [margin.left, margin.left + plotWidth]);
+  const y = scale(axis.domain, [margin.top + plotHeight, margin.top]);
+  const xTicks = linearTimeTicks(start, end, zone, margin, plotWidth);
+  const yTicks = axis.ticks.map((tick, index) => ({ y: y(tick), label: axis.labels[index] }));
   const active = activeIndex === null ? null : all[activeIndex] ?? null;
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!all.length) return;
@@ -231,30 +295,24 @@ function SampleChartView({ segments: rawSegments, start: rawStart, end: rawEnd, 
     event.preventDefault();
   };
   const nearest = (clientX: number, rect: DOMRect) => {
-    const time = start + (clientX - rect.left - MARGIN.left) / plotWidth * (end - start);
+    const time = start + (clientX - rect.left - margin.left) / plotWidth * (end - start);
     let best = 0;
     all.forEach((item, index) => { if (Math.abs(item.time - time) < Math.abs(all[best].time - time)) best = index; });
     setActive(best);
   };
-  return <figure className="chart" aria-label={label}>
-    <div className="chart-readout" aria-live="polite">{active ? (readout ? readout(active) : `${tickLabel(active.time)} · ${active.value} ${unit}`)
+  return <figure className="chart" aria-label={label} data-chart>
+    <div className="chart-readout" aria-live="polite">{active ? (readout ? readout(active) : `${clockIn(active.time, zone)} · ${active.value} ${unit}`)
       : <span className="muted">Hover, or focus the chart and use the arrow keys.</span>}</div>
     <div ref={box} className="chart-box" tabIndex={0} role="application" aria-label={`${label}. ${all.length} samples; use the arrow keys.`}
       onKeyDown={keys} onBlur={() => setActive(null)} onMouseLeave={() => setActive(null)}
       onMouseMove={event => all.length && nearest(event.clientX, event.currentTarget.getBoundingClientRect())}>
       <svg width={width} height={height} aria-hidden>
-        {ticks.map(tick => <g key={tick}>
-          <line x1={MARGIN.left} x2={width - MARGIN.right} y1={y(tick)} y2={y(tick)} className="grid"/>
-          <text x={MARGIN.left - 6} y={y(tick) + 4} className="axis-label" textAnchor="end">{tick}</text>
-        </g>)}
+        <Axes width={width} height={height} margin={margin} xTicks={xTicks} yTicks={yTicks} unit={unit}/>
         {segments.map((segment, index) => segment.length === 1
           ? <circle key={index} cx={x(segment[0].time)} cy={y(segment[0].value)} r={2.5} fill={color}/>
           : <path key={index} d={segment.map((point, i) => `${i ? 'L' : 'M'}${x(point.time).toFixed(1)},${y(point.value).toFixed(1)}`).join('')}
               fill="none" stroke={color} strokeWidth={1.8}/>)}
         {active && <circle cx={x(active.time)} cy={y(active.value)} r={4.5} fill={color} stroke="white" strokeWidth={1.5}/>}
-        {timeTicks.map((time, index) => <text key={index} x={x(time)} y={height - 8} className="axis-label"
-          textAnchor={index === 0 ? 'start' : index === 4 ? 'end' : 'middle'}>{tickLabel(time)}</text>)}
-        <line x1={MARGIN.left} x2={width - MARGIN.right} y1={MARGIN.top + plotHeight} y2={MARGIN.top + plotHeight} className="axis"/>
       </svg>
     </div>
   </figure>;

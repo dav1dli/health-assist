@@ -4,7 +4,8 @@
 //
 // For every page: no console errors or page errors, no failed API call (status >= 400)
 // except the 403s a check provokes on purpose, no screen left loading, and exactly the menu
-// items of the role. SCREENSHOTS=1 writes full-page PNGs (desktop 1366 px and phone 390 px)
+// items of the role. Every rendered chart has at least two labelled ticks per axis whose labels
+// do not overlap; the admin role also opens every chart in every window. SCREENSHOTS=1 writes full-page PNGs (desktop 1366 px and phone 390 px)
 // to ./screenshots.
 
 import { chromium } from 'playwright';
@@ -46,6 +47,19 @@ const APP_ROUTES = [
   ['body-spo2', '/wellbeing/body/spo2'],
   ['profile', '/profile'],
 ];
+// Every chart in every window (§9.1 axes): visited by the admin role on desktop and phone.
+const CHART_ROUTES = [
+  ...['day', 'week', 'month', 'year', '3y', '10y'].flatMap(window => [
+    [`chart-activity-${window}`, `/wellbeing/activity?metric=steps&window=${window}&anchor=${YESTERDAY}`],
+    [`chart-sleep-${window}`, `/wellbeing/sleep?window=${window}&anchor=${window === 'day' ? LAST_WEEK : YESTERDAY}`],
+    [`chart-weight-${window}`, `/wellbeing/body/weight?window=${window}&anchor=${window === 'day' ? day(-2) : YESTERDAY}`],
+    [`chart-composition-${window}`, `/wellbeing/body/composition?window=${window}&anchor=${YESTERDAY}`],
+    [`chart-heart-rate-${window}`, `/wellbeing/body/heart-rate?window=${window}&anchor=${YESTERDAY}`],
+    [`chart-spo2-${window}`, `/wellbeing/body/spo2?window=${window}&anchor=${YESTERDAY}`],
+    ...(window === 'day' ? [] : [[`chart-blood-pressure-${window}`, `/wellbeing/body/blood-pressure?window=${window}&anchor=${YESTERDAY}`]]),
+  ]),
+];
+
 const ADMIN_ROUTES = [
   ['admin-intake', '/admin/intake'],
   ['admin-intake-detail', 'INTAKE', { wait: 'canvas' }],
@@ -110,8 +124,30 @@ async function visit(session, role, name, path, options = {}, shots = []) {
     if (JSON.stringify(ids) !== JSON.stringify(options.menu)) fail(where, `menu ${ids.join(',')} != ${options.menu.join(',')}`);
   }
   if (await page.locator('.banner-error').count()) fail(where, `error banner: ${await page.locator('.banner-error').first().innerText()}`);
+  await checkCharts(page, where);
   if (SHOTS) for (const suffix of shots) await page.screenshot({ path: `screenshots/${role}--${name}${suffix}.png`, fullPage: true });
   console.log(`  ✓ ${where}`);
+}
+
+/** Every rendered chart (§9.1) has at least two labelled ticks on each axis, and the labels of
+ * one axis do not overlap. Returns the number of charts checked. */
+async function checkCharts(page, where) {
+  const charts = await page.locator('[data-chart]').evaluateAll(figures => figures.map(figure => {
+    const boxes = axis => [...figure.querySelectorAll(`[data-tick="${axis}"]`)].filter(node => node.textContent.trim())
+      .map(node => { const box = node.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, text: node.textContent }; });
+    const overlaps = (items, start, end) => {
+      const sorted = [...items].sort((a, b) => a[start] - b[start]);
+      return sorted.slice(1).flatMap((item, index) => item[start] < sorted[index][end] - 0.5 ? [`${sorted[index].text}/${item.text}`] : []);
+    };
+    const x = boxes('x'), y = boxes('y');
+    return { label: figure.getAttribute('aria-label'), x: x.length, y: y.length, overlapX: overlaps(x, 'left', 'right'), overlapY: overlaps(y, 'top', 'bottom') };
+  }));
+  for (const chart of charts) {
+    if (chart.x < 2 || chart.y < 2) fail(where, `chart "${chart.label}" has ${chart.x} x and ${chart.y} y tick labels (needs 2 each)`);
+    if (chart.overlapX.length) fail(where, `chart "${chart.label}" x labels overlap: ${chart.overlapX.join(', ')}`);
+    if (chart.overlapY.length) fail(where, `chart "${chart.label}" y labels overlap: ${chart.overlapY.join(', ')}`);
+  }
+  return charts.length;
 }
 
 async function ids(page) {
@@ -121,11 +157,12 @@ async function ids(page) {
   return { INTAKE: `/admin/intake/${intake.items[0].document_id}`, JOB: `/admin/operations/jobs/${done.id}` };
 }
 
-async function role(browser, { name, port, menu, admin, mobile, shots = true }) {
+async function role(browser, { name, port, menu, admin, mobile, shots = true, charts = false }) {
   console.log(`== ${name} (port ${port})`);
   const session = await open(browser, port);
   const phone = mobile ? await open(browser, port, { width: 390, height: 844 }) : null;
-  const routes = [...APP_ROUTES, ...(admin ? ADMIN_ROUTES : ADMIN_ROUTES.filter(([key]) => !['admin-intake-detail', 'admin-job', 'admin-subject-alex'].includes(key)))];
+  const routes = [...APP_ROUTES, ...(admin ? ADMIN_ROUTES : ADMIN_ROUTES.filter(([key]) => !['admin-intake-detail', 'admin-job', 'admin-subject-alex'].includes(key))),
+    ...(charts ? CHART_ROUTES : [])];
   await session.page.goto('/');
   await settle(session.page);
   const lookup = admin ? await ids(session.page) : {};
@@ -190,6 +227,7 @@ async function interactions(browser) {
     await user.page.locator('figure[aria-label="Workout heart rate"] svg path').first().waitFor({ timeout: 10000 })
       .catch(() => fail('user workout heart rate', 'no heart-rate line drawn'));
     await settle(user.page);
+    if (!(await checkCharts(user.page, 'user workout heart rate'))) fail('user workout heart rate', 'no chart');
     const errors = user.log.console.filter(entry => !/Download the React DevTools/.test(entry));
     if (errors.length) fail('user workout heart rate', `console ${errors.join('; ')}`);
     if (user.log.api.length) fail('user workout heart rate', `API ${user.log.api.join('; ')}`);
@@ -256,7 +294,7 @@ async function gates(browser) {
 const browser = await chromium.launch();
 try {
   await role(browser, { name: 'local-admin', port: 8601, menu: ADMIN_MENU, admin: true, shots: false });
-  await role(browser, { name: 'admin', port: 8602, menu: ADMIN_MENU, admin: true, mobile: true });
+  await role(browser, { name: 'admin', port: 8602, menu: ADMIN_MENU, admin: true, mobile: true, charts: true });
   await role(browser, { name: 'user', port: 8603, menu: APP_MENU, admin: false, mobile: true });
   await role(browser, { name: 'reader', port: 8604, menu: APP_MENU, admin: false });
   await interactions(browser);

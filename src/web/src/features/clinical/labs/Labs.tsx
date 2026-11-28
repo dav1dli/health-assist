@@ -109,7 +109,7 @@ function History({ data }: { data: LabHistory }) {
         aria-checked={item === chosen} className={item === chosen ? 'active' : ''} onClick={() => setUnit(item)}>{item || 'no unit'}</button>)}</div>}
       {points.length > 1 ? <SampleChart label={`Trend in ${chosen}`} unit={chosen ?? ''} segments={sampleSegments(points, Number.MAX_SAFE_INTEGER)}
         start={points[0].time - 86400000 * 15} end={points[points.length - 1].time + 86400000 * 15} height={200} color="#7a4fa0"
-        tickLabel={time => new Intl.DateTimeFormat('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' }).format(time)}
+        zone={0}
         readout={sample => `${formatDay(isoTime(sample.time)?.slice(0, 10) ?? '')} · ${sample.value} ${chosen}`}/>
         : <p className="muted">One value in {chosen}; a trend needs at least two.</p>}
       <p className="hint">The trend shows exact measured values of one unit; “&lt;”/“&gt;” bounds, estimates and text results appear only in the table.</p>

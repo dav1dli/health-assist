@@ -1,14 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bandFor, bpBar, bpScale, cumulative, isoTime, niceTicks, pointLinks, pointMaxStep, safeTimeLabel, sampleSegments, scale, toNumber,
-  weightedMean } from '../src/lib/plot.ts';
-
-test('nice ticks cover the range', () => {
-  assert.deepEqual(niceTicks(0, 10000, 4), [0, 2500, 5000, 7500, 10000]);
-  const ticks = niceTicks(70.5, 78.2, 4);
-  assert.ok(ticks[0] <= 70.5 && ticks.at(-1) >= 78.2);
-  assert.deepEqual(niceTicks(5, 5, 2).length > 1, true);
-});
+import { bandFor, bpBar, cumulative, isoTime, pointLinks, pointMaxStep, sampleSegments, scale, toNumber, weightedMean } from '../src/lib/plot.ts';
+import { clockIn, timeTicks } from '../src/lib/ticks.ts';
 
 test('scale and numbers', () => {
   const y = scale([0, 100], [200, 0]);
@@ -32,8 +25,6 @@ test('blood pressure bands use the stated bounds', () => {
   assert.equal(bandFor(180, bands).category, 'Stage 2');
   assert.equal(bandFor(181, bands).category, 'Severe');
   assert.equal(bandFor(120, bands), null);
-  assert.deepEqual(bpScale(72, 128).ticks.slice(0, 2), [60, 70]);
-  assert.throws(() => bpScale(0, 10));
 });
 
 test('cumulative and weighted mean', () => {
@@ -88,11 +79,10 @@ test('blood pressure bar: diastolic to systolic, whisker for the bucket range', 
 });
 
 test('time labels never throw on invalid instants', () => {
-  const label = time => new Date(time).toISOString();
-  assert.equal(safeTimeLabel(NaN, label), '');
-  assert.equal(safeTimeLabel(8.64e15 + 1, label), '');
-  assert.equal(safeTimeLabel(0, label), '1970-01-01T00:00:00.000Z');
-  assert.equal(safeTimeLabel(0, () => { throw new RangeError('x'); }), '');
+  assert.equal(clockIn(NaN, 0), '');
+  assert.equal(clockIn(8.64e15 + 1, 0), '');
+  assert.equal(clockIn(0, 60), '01:00');
+  assert.deepEqual(timeTicks(NaN, 0, 600, 0).times, []);
   assert.equal(isoTime(NaN), null);
   assert.equal(isoTime(1704877200000), '2024-01-10T09:00:00.000Z');
 });
