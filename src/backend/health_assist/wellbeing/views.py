@@ -112,7 +112,7 @@ def view(conn, subject: str, metric: str, window: str, anchor: date, source: str
         if window == "day":
             graph_source = series.resolve_day_source(conn, sleep.SERIES, subject, anchor, source)
             result["resolution"] = "day"
-            result["series"] = series.read_series(conn, sleep.SERIES, subject, anchor - timedelta(days=6), end,
+            result["series"] = sleep.read_series(conn, subject, anchor - timedelta(days=6), end,
                                                   "day", source)
             result["day"] = sleep.graph(conn, subject, anchor, graph_source) if graph_source else None
             timing_source = graph_source
@@ -120,13 +120,13 @@ def view(conn, subject: str, metric: str, window: str, anchor: date, source: str
         else:
             resolution = RESOLUTIONS["sleep"][window]
             result["resolution"] = resolution
-            result["series"] = series.read_series(conn, sleep.SERIES, subject, start, end, resolution, source)
+            result["series"] = sleep.read_series(conn, subject, start, end, resolution, source)
             result["day"] = None
             timing_source = _dominant(result["series"]) if window == "week" else None
             timing_start = start
             if window in ("month", "year"):
                 prev_start, prev_end = previous_bounds(window, start, end)
-                result["comparison"] = series.read_series(conn, sleep.SERIES, subject, prev_start, prev_end, "day",
+                result["comparison"] = sleep.read_series(conn, subject, prev_start, prev_end, "day",
                                                           source)
         result.setdefault("comparison", None)
         result["timing"] = (sleep.timing(conn, subject, timing_start, timing_start + timedelta(days=7), timing_source)
@@ -207,14 +207,20 @@ def empty_overview() -> dict:
 
 def last_sleep(conn, subject: str, today: date) -> dict | None:
     row = conn.execute(
-        """SELECT day, source_key, sleep_ms, session_ms, session_count, device_code, flags
+        """SELECT day, source_key, sleep_ms, session_ms, session_count, device_code, flags, sleep_onset_at,
+                  final_wake_at, utc_offset_minutes, stage_coverage
              FROM wellbeing.sleep_days WHERE subject_key = %s AND day <= %s
             ORDER BY day DESC, covered_ms DESC, source_key LIMIT 1""", (subject, today)).fetchone()
     if row is None:
         return None
+    timed = sleep.with_timing(row)
     return series.exact({"date": row["day"], "sleep_ms": row["sleep_ms"], "session_ms": row["session_ms"],
                          "session_count": row["session_count"], "source_key": row["source_key"],
-                         "device_code": row["device_code"], "flags": row["flags"], "domain": "wellbeing"})
+                         "device_code": row["device_code"], "flags": row["flags"],
+                         "flag_reasons": timed["flag_reasons"], "sleep_onset_at": timed["sleep_onset_at"],
+                         "sleep_onset_local": timed["sleep_onset_local"], "final_wake_at": timed["final_wake_at"],
+                         "final_wake_local": timed["final_wake_local"], "asleep_span_ms": timed["asleep_span_ms"],
+                         "stage_coverage": row["stage_coverage"], "domain": "wellbeing"})
 
 
 def overview(conn, subject: str) -> dict:

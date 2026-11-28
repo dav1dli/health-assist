@@ -266,7 +266,7 @@ def test_cli_refresh_reports_counts_and_flags(world, env):
     assert "tie_averaged=1" in output and "overlap_resolved=" in output and "offset_assumed=" in output
     assert "unit_not_kg=1" in output
     status = cli(env, "stats", "status")
-    assert status.returncode == 0 and "wellbeing.sleep_days" in status.stdout and "sleep-v5" in status.stdout
+    assert status.returncode == 0 and "wellbeing.sleep_days" in status.stdout and "sleep-v6" in status.stdout
     data = json.loads(cli(env, "stats", "status", "--json").stdout)
     assert data["metrics"]["weight"]["tables"][0]["rows"] == 2
     bad = cli(env, "stats", "refresh", "--start", "2024-01-02")
@@ -279,9 +279,15 @@ def test_derived_rows_follow_the_rules(env):
                       "AND source_key = %s", (SLEEP_WATCH,))[0]
     assert (night["sleep_ms"], night["nap_ms"], night["session_count"], night["conflict_count"]) == \
         (int(7.5 * HOUR), HOUR, 2, 2)
-    assert {"overlap_resolved", "partial"} <= set(night["flags"]) and night["method_version"] == "sleep-v5"
+    assert set(night["flags"]) == {"overlap_resolved", "inputs_discarded"} and night["method_version"] == "sleep-v6"
+    # wellbeing.md §10: the main session's timing and coverage are stored on the night
+    assert (night["main_session"], night["utc_offset_minutes"], str(night["stage_coverage"])) == (0, 60, "100.0")
+    assert (night["sleep_onset_at"], night["final_wake_at"]) == (datetime(2024, 1, 9, 21, tzinfo=timezone.utc),
+                                                                 datetime(2024, 1, 10, 5, tzinfo=timezone.utc))
     band = rows(env, "SELECT * FROM wellbeing.sleep_days WHERE subject_key = 'default' AND day = '2024-01-11'")[0]
-    assert band["source_key"] == SLEEP_BAND and "offset_assumed" in band["flags"]
+    assert band["source_key"] == SLEEP_BAND and band["flags"] == ["offset_assumed"]
+    assert (band["sleep_onset_at"], band["utc_offset_minutes"]) == (datetime(2024, 1, 10, 22, tzinfo=timezone.utc), 0)
+    assert not rows(env, "SELECT 1 FROM wellbeing.sleep_days WHERE 'partial' = ANY(flags) OR stage_coverage IS NULL")
     assert rows(env, "SELECT offset_assumed, utc_offset_minutes FROM wellbeing.sleep_sessions WHERE day = '2024-01-11'"
                 ) == [{"offset_assumed": True, "utc_offset_minutes": 0}]
 
@@ -317,8 +323,9 @@ def test_refresh_is_idempotent_and_replaces_old_method_rows(env):
     # An old-method row inside the range (legacy method name) and one far outside the data.
     for day in ("2024-01-15", "2010-06-01"):
         sql(env, "INSERT INTO wellbeing.sleep_days (subject_key, day, source_key, method_version, device_code, "
-                 "source_code, session_ms, covered_ms, awake_ms, nap_ms, unknown_ms, session_count, conflict_count) "
-                 "VALUES ('default', %s, %s, 'huawei-stage-session-v3', 'watch', 'app', 1, 1, 0, 0, 0, 1, 0)",
+                 "source_code, session_ms, covered_ms, awake_ms, nap_ms, unknown_ms, session_count, conflict_count, "
+                 "flags) VALUES ('default', %s, %s, 'huawei-stage-session-v3', 'watch', 'app', 1, 1, 0, 0, 0, 1, 0, "
+                 "'{partial}')",
             (day, SLEEP_WATCH))
     ranged = cli(env, "stats", "refresh", "--metric", "sleep", "--start", "2024-01-14", "--end", "2024-01-16")
     assert ranged.returncode == 0, ranged.stderr
@@ -328,7 +335,8 @@ def test_refresh_is_idempotent_and_replaces_old_method_rows(env):
     assert full.returncode == 0, full.stderr
     report = json.loads(full.stdout)
     assert report["metrics"]["sleep"]["start"] <= "2010-06-01"
-    assert not rows(env, "SELECT 1 FROM wellbeing.sleep_days WHERE method_version <> 'sleep-v5'")
+    assert not rows(env, "SELECT 1 FROM wellbeing.sleep_days WHERE method_version <> 'sleep-v6' "
+                         "OR 'partial' = ANY(flags)")
     assert _derived_snapshot(env) == before
 
 
@@ -464,19 +472,34 @@ def test_manual_measurement_roles_provenance_and_refresh(env, client):
 
 def test_sleep_reads_auto_and_explicit(client):
     auto = ok(client.get("/api/wellbeing/sleep/series?start=2024-01-08&end=2024-01-15&resolution=week", headers=LOCAL))
-    assert auto["selected_source"] == "auto" and auto["auto_rule"] and auto["method"] == "sleep-v5"
+    assert auto["selected_source"] == "auto" and auto["auto_rule"] and auto["method"] == "sleep-v6"
     assert {s["source_key"] for s in auto["sources"]} == {SLEEP_WATCH, SLEEP_BAND}
     [week] = auto["buckets"]
     assert week["mixed_sources"] is True and week["days"] == 2 and week["source_key"] in (SLEEP_WATCH, SLEEP_BAND)
+    # several nights: no single onset, but the mean asleep span and the coverage
+    assert week["sleep_onset_at"] is None and week["mean_asleep_span_ms"] == 7 * HOUR
+    assert (week["mean_stage_coverage"], week["min_stage_coverage"], week["low_coverage_days"]) == ("100.0", "100.0", 0)
+    assert "partial" not in week and set(week["flag_reasons"]) == set(week["flags"])
     daily = ok(client.get("/api/wellbeing/sleep/series?start=2024-01-08&end=2024-01-15", headers=LOCAL))
     assert [(b["bucket_start"], b["source_key"]) for b in daily["buckets"]] == [
         ("2024-01-10", SLEEP_WATCH), ("2024-01-11", SLEEP_BAND)]  # most stage time per day
+    night = daily["buckets"][0]
+    assert (night["sleep_onset_at"], night["sleep_onset_local"]) == ("2024-01-09T22:00:00+01:00", "22:00")
+    assert (night["final_wake_at"], night["final_wake_local"]) == ("2024-01-10T06:00:00+01:00", "06:00")
+    assert night["asleep_span_ms"] == 8 * HOUR and night["mean_stage_coverage"] == "100.0"
+    assert night["flag_reasons"]["inputs_discarded"].startswith("inputs of this night were discarded")
     explicit = ok(client.get(f"/api/wellbeing/sleep/series?start=2024-01-08&end=2024-01-15&source={SLEEP_BAND}",
                              headers=LOCAL))
     assert explicit["selected_source"] == SLEEP_BAND and len(explicit["buckets"]) == 2
     graph = ok(client.get("/api/wellbeing/sleep/graph?day=2024-01-10", headers=LOCAL))
     assert graph["source_key"] == SLEEP_WATCH and graph["main_session"] == 0 and len(graph["sessions"]) == 2
     assert graph["summary"]["sleep_ms"] == int(7.5 * HOUR) and graph["segments"]
+    summary = graph["summary"]
+    assert (summary["in_bed_start_local"], summary["in_bed_end_local"]) == ("22:00", "06:00")
+    assert (summary["sleep_onset_local"], summary["final_wake_local"], summary["asleep_span_ms"]) == \
+        ("22:00", "06:00", 8 * HOUR)
+    assert summary["in_bed_start_at"] == "2024-01-09T22:00:00+01:00" and summary["stage_coverage"] == "100.0"
+    assert set(summary["flag_reasons"]) == {"overlap_resolved", "inputs_discarded"}
     timing = ok(client.get("/api/wellbeing/sleep/timing?start=2024-01-09&end=2024-01-12", headers=LOCAL))
     assert timing["source_key"] == SLEEP_WATCH and timing["items"][0]["segments"][0]["stage"] == "asleep"
     error(client.get("/api/wellbeing/sleep/timing?start=2024-01-01&end=2024-01-12", headers=LOCAL), 400, "invalid_range")
@@ -575,6 +598,10 @@ def test_overview_wellbeing(client, env):
     assert (body_["weight"]["value"], body_["weight"]["date"], body_["weight"]["bmi"]) == ("71.0", "2024-01-12", "21.9")
     assert body_["blood_pressure"]["category"] == "Severe" and body_["blood_pressure"]["date"] == "2024-01-11"
     assert body_["sleep"]["date"] == "2024-01-11" and body_["sleep"]["source_key"] == SLEEP_BAND
+    assert (body_["sleep"]["sleep_onset_at"], body_["sleep"]["sleep_onset_local"], body_["sleep"]["final_wake_local"]) \
+        == ("2024-01-10T22:00:00+00:00", "22:00", "04:00")
+    assert body_["sleep"]["asleep_span_ms"] == 6 * HOUR and body_["sleep"]["stage_coverage"] == "100.0"
+    assert set(body_["sleep"]["flag_reasons"]) == {"offset_assumed"}
     assert body_["resting_heart_rate"]["value"] == "54" and body_["spo2"]["value"] == "95"
     today = body_["activity"]["today"]
     assert today["steps"] == {"value": "1234", "unit": "count", "goal": 10000} and today["source_key"] == ACT_WATCH

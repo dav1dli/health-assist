@@ -5,7 +5,8 @@
 # database whose muscle mass table holds rows, then applies it and runs
 # tests/db/schema_003_checks.sql; then applies 004_wellbeing.sql and runs
 # tests/db/schema_004_checks.sql; then applies 005_backups.sql and runs
-# tests/db/schema_005_checks.sql. Prints PASS or FAIL.
+# tests/db/schema_005_checks.sql; then applies 006_sleep_coverage.sql and runs
+# tests/db/schema_006_checks.sql. Prints PASS or FAIL.
 # HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
 set -euo pipefail
@@ -89,5 +90,9 @@ echo "== 005_backups.sql (as health_migrator, one transaction)"
 psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/005_backups.sql" || fail "005_backups.sql"
 echo "== schema_005_checks.sql"
 psql_as postgres < "$ROOT/tests/db/schema_005_checks.sql" || fail "005 checks"
+echo "== 006_sleep_coverage.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/006_sleep_coverage.sql" || fail "006_sleep_coverage.sql"
+echo "== schema_006_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_006_checks.sql" || fail "006 checks"
 
 echo "PASS"

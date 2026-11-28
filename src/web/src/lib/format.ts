@@ -98,7 +98,9 @@ export function metricLabel(metric: string): string {
 }
 
 const FLAG_TEXT: Record<string, string> = {
-  partial: 'partial — some inputs of this period were discarded or not covered',
+  partial: 'partial — the source marked this period as incomplete',
+  low_coverage: 'low coverage — stages cover less than 80 % of the main sleep session',
+  inputs_discarded: 'inputs discarded — overlapping, invalid or out-of-session records of this night were dropped',
   overlap_resolved: 'overlap resolved — overlapping records were reduced to one',
   tie_averaged: 'tie averaged — values recorded at the same instant were averaged',
   tie_resolved: 'tie resolved — the later-recorded value was used',

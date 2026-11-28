@@ -114,12 +114,14 @@ def test_sleep_overlap_keeps_most_asleep_session_and_later_stage_wins():
     assert night["day"] == date(2024, 1, 10)  # wake day under +01:00
     assert [s["ids"] for s in night["sessions"]] == [[1], [3]]  # session 2 dropped
     assert night["conflict_count"] == 2  # one dropped session + one resolved stage overlap
-    assert {"overlap_resolved", "partial"} <= set(night["flags"]) and "offset_assumed" not in night["flags"]
+    assert set(night["flags"]) == {"overlap_resolved", "inputs_discarded"}  # sleep-v6: never "partial"
+    assert night["main_session"] == 0 and night["stage_coverage"] == Decimal("100.0")
+    assert (night["sleep_onset_at"], night["final_wake_at"]) == (at("2024-01-09T21:00:00"), at("2024-01-10T05:00:00"))
     hour = 3_600_000
     assert night["sleep_ms"] == int(7.5 * hour)  # deep 04:00-04:30 cut out of the light stage
     assert night["awake_ms"] == hour // 2 and night["nap_ms"] == hour  # nap never asleep
     assert night["session_ms"] == night["covered_ms"] == 9 * hour
-    assert night["awakening_count"] == 1  # computed although the night is flagged partial
+    assert night["awakening_count"] == 1  # computed although inputs were discarded
     stages = [(i["stage"], i["start_at"].hour, i["start_at"].minute) for i in night["intervals"]]
     assert ("deep", 4, 0) in stages and ("light", 4, 30) in stages and ("light", 2, 30) in stages
     assert ("dream", 1, 0) in stages  # Dream stays dream (not REM) and counts as asleep
@@ -135,29 +137,97 @@ def _night(rows):
     return night
 
 
-def test_sleep_partial_only_for_discarded_inputs_or_uncovered_main_session():
+def test_sleep_onset_and_final_wake_of_the_main_session():
+    session = _session(1, "2024-01-09T22:00:00", "2024-01-10T07:00:00")
+    night = _night([session,
+                    _stage(2, "2024-01-09T22:00:00", "2024-01-09T22:30:00", "WAKE"),  # in bed, not yet asleep
+                    _stage(3, "2024-01-09T22:30:00", "2024-01-10T02:00:00", "SHALLOW"),
+                    _stage(4, "2024-01-10T02:00:00", "2024-01-10T02:20:00", "WAKE"),  # wake period inside the night
+                    _stage(5, "2024-01-10T02:20:00", "2024-01-10T05:30:00", "DEEP"),
+                    _stage(6, "2024-01-10T05:30:00", "2024-01-10T06:30:00", "WAKE"),  # awake at the end: excluded
+                    _stage(7, "2024-01-10T06:30:00", "2024-01-10T07:00:00", "NOON"),  # a nap label is never asleep
+                    _session(8, "2024-01-10T13:00:00", "2024-01-10T13:40:00"),  # an afternoon nap session
+                    _stage(9, "2024-01-10T13:00:00", "2024-01-10T13:40:00", "SHALLOW")])
+    assert night["session_count"] == 2 and night["main_session"] == 0
+    assert night["sleep_onset_at"] == at("2024-01-09T22:30:00")
+    assert night["final_wake_at"] == at("2024-01-10T05:30:00")  # neither the awake time nor the nap session
+    span = sleep.ms(night["sleep_onset_at"], night["final_wake_at"])
+    assert span == 7 * HOUR and night["sleep_ms"] == span - HOUR // 3 + 40 * 60_000  # nap session asleep counts in the total
+    assert night["utc_offset_minutes"] == 60 and night["stage_coverage"] == Decimal("100.0") and night["flags"] == []
+    # the nap session is the main one when it holds the most asleep time
+    nap_main = _night([_session(1, "2024-01-09T22:00:00", "2024-01-10T06:00:00"),
+                       _stage(2, "2024-01-09T22:00:00", "2024-01-10T06:00:00", "WAKE"),
+                       _session(3, "2024-01-10T13:00:00", "2024-01-10T14:00:00", tz="+0200"),
+                       _stage(4, "2024-01-10T13:10:00", "2024-01-10T13:50:00", "SHALLOW")])
+    assert nap_main["main_session"] == 1 and nap_main["utc_offset_minutes"] == 120
+    assert (nap_main["sleep_onset_at"], nap_main["final_wake_at"]) == (at("2024-01-10T13:10:00"),
+                                                                     at("2024-01-10T13:50:00"))
+
+
+def test_sleep_without_asleep_stage_has_no_onset():
+    night = _night([_session(1, "2024-01-09T22:00:00", "2024-01-10T06:00:00"),
+                    _stage(2, "2024-01-09T22:00:00", "2024-01-10T02:00:00", "WAKE"),
+                    _stage(3, "2024-01-10T02:00:00", "2024-01-10T06:00:00", "NOON")])
+    assert night["sleep_ms"] is None and night["sleep_onset_at"] is None and night["final_wake_at"] is None
+    assert night["stage_coverage"] == Decimal("100.0") and night["main_session"] == 0
+    bare = _night([_session(1, "2024-01-09T22:00:00", "2024-01-10T06:00:00")])
+    assert bare["sleep_onset_at"] is None and bare["stage_coverage"] == Decimal("0.0")
+    assert bare["flags"] == ["low_coverage"]
+
+
+@pytest.mark.parametrize("covered_until, coverage, low", [
+    ("2024-01-10T04:24:00", "80.0", False),  # exactly 80 % of 8 h: not low
+    ("2024-01-10T04:23:59", "79.9", True),  # truncated, never rounded up to 80.0
+    ("2024-01-10T04:23:00", "79.7", True),
+    ("2024-01-10T05:59:59", "99.9", False),  # 100.0 only when fully covered
+    ("2024-01-10T06:00:00", "100.0", False),
+])
+def test_sleep_stage_coverage_threshold(covered_until, coverage, low):
+    night = _night([_session(1, "2024-01-09T22:00:00", "2024-01-10T06:00:00"),
+                    _stage(2, "2024-01-09T22:00:00", covered_until, "SHALLOW")])
+    assert night["stage_coverage"] == Decimal(coverage)
+    assert ("low_coverage" in night["flags"]) is low and "partial" not in night["flags"]
+    assert sleep.stage_coverage(0, 0) == Decimal("0.0") and sleep.stage_coverage(10, 10) == Decimal("100.0")
+
+
+def test_sleep_flags_discarded_inputs_and_coverage_of_the_main_session_only():
     session = _session(1, "2024-01-09T22:00:00", "2024-01-10T06:00:00")
-    # unknown and nap time are their own values, not partial; 15 min uncovered is tolerated
+    # unknown and nap time cover the session; they are their own values, not a flag
     clean = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T03:00:00", "SHALLOW"),
                     _stage(3, "2024-01-10T03:00:00", "2024-01-10T04:00:00", "SOMETHING"),
                     _stage(4, "2024-01-10T04:00:00", "2024-01-10T05:45:00", "NOON")])
     assert clean["unknown_ms"] == HOUR and clean["nap_ms"] == HOUR + HOUR * 3 // 4
-    assert clean["covered_ms"] == clean["session_ms"] - HOUR // 4 and "partial" not in clean["flags"]
-    # more than 15 minutes of the main session not covered
-    gap = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T05:44:00", "SHALLOW")])
-    assert "partial" in gap["flags"] and "overlap_resolved" not in gap["flags"]
+    assert clean["covered_ms"] == clean["session_ms"] - HOUR // 4 and clean["flags"] == []
+    assert clean["stage_coverage"] == Decimal("96.8")
     # a stage sticking out of the session is discarded for the night
     outside = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T06:00:00", "SHALLOW"),
                       _stage(3, "2024-01-10T05:50:00", "2024-01-10T06:20:00", "WAKE")])
-    assert "partial" in outside["flags"]
+    assert outside["flags"] == ["inputs_discarded"] and outside["final_wake_at"] == at("2024-01-10T06:00:00")
     # a stage with an invalid interval inside the session
     invalid = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T06:00:00", "SHALLOW"),
                       _stage(3, "2024-01-10T02:00:00", "2024-01-10T02:00:00", "WAKE")])
-    assert "partial" in invalid["flags"]
-    # a second session without stages does not make the main night partial
+    assert invalid["flags"] == ["inputs_discarded"]
+    # a second session without stages does not lower the main session's coverage
     nap = _night([session, _stage(2, "2024-01-09T22:00:00", "2024-01-10T06:00:00", "SHALLOW"),
                   _session(5, "2024-01-10T13:00:00", "2024-01-10T14:00:00")])
-    assert nap["session_count"] == 2 and "partial" not in nap["flags"]
+    assert nap["session_count"] == 2 and nap["flags"] == [] and nap["stage_coverage"] == Decimal("100.0")
+
+
+def test_sleep_timing_on_the_nights_clock_and_flag_reasons():
+    row = {"sleep_onset_at": at("2024-01-09T22:30:00"), "final_wake_at": at("2024-01-10T05:45:00"),
+           "utc_offset_minutes": 90, "stage_coverage": Decimal("72.5"), "flags": ["low_coverage", "offset_assumed"]}
+    timed = sleep.with_timing(row)
+    assert timed["sleep_onset_at"].isoformat() == "2024-01-10T00:00:00+01:30" and timed["sleep_onset_local"] == "00:00"
+    assert timed["final_wake_local"] == "07:15" and timed["asleep_span_ms"] == 7 * HOUR + HOUR // 4
+    assert timed["flag_reasons"]["low_coverage"] == "stages cover 72.5 % of the main session (below 80 %)"
+    assert "home time zone" in timed["flag_reasons"]["offset_assumed"]
+    empty = sleep.with_timing({"sleep_onset_at": None, "final_wake_at": None, "utc_offset_minutes": None, "flags": []})
+    assert (empty["sleep_onset_local"], empty["asleep_span_ms"], empty["flag_reasons"]) == (None, None, {})
+    bucket = sleep.flag_reasons({"recorded_days": 7, "low_coverage_days": 2, "inputs_discarded_days": 1,
+                                 "min_stage_coverage": "61.0", "flags": ["low_coverage", "inputs_discarded"]})
+    assert bucket["low_coverage"].endswith("on 2 of 7 nights (lowest 61.0 %)")
+    assert bucket["inputs_discarded"].endswith("on 1 of 7 nights")
+    assert set(sleep.FADED_FLAGS) == {"low_coverage", "inputs_discarded"} <= common.FLAGS
 
 
 def test_sleep_offset_fallback_and_exclusions():
@@ -416,7 +486,18 @@ def test_refresh_request_validation():
     with pytest.raises(RefreshError):
         check_range(date(2024, 1, 2), date(2024, 1, 1))
     assert check_range(None, None) == (None, None)
-    assert set(common.METHODS.values()) == {"sleep-v5", "weight-v5", "bp-v2", "heart-rate-v2", "spo2-v1"}
+    assert set(common.METHODS.values()) == {"sleep-v6", "weight-v5", "bp-v2", "heart-rate-v2", "spo2-v1"}
+
+
+def test_flag_vocabulary_matches_the_newest_schema_definition():
+    import re
+
+    from conftest import ROOT
+    texts = [path.read_text() for path in sorted((ROOT / "src" / "db" / "schema").glob("*.sql"))]
+    newest = [text for text in texts if "FUNCTION wellbeing.valid_flags" in text][-1]
+    body = newest[newest.index("FUNCTION wellbeing.valid_flags"):]
+    body = body[body.index("ARRAY["):body.index("]::TEXT[]")]
+    assert set(re.findall(r"'([a-z_]+)'", body)) == common.FLAGS
 
 
 def test_wellbeing_routes_without_database(settings):

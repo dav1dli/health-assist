@@ -100,9 +100,15 @@ export function FlagHints({ buckets }: { buckets: { flags?: string[] }[] }) {
   </details>;
 }
 
-export function FlagChips({ flags }: { flags: string[] | undefined }) {
+/** Flag badges; with `reasons` (the API's `flag_reasons`) each badge is focusable and names
+ * its reason on hover and focus. */
+export function FlagChips({ flags, reasons }: { flags: string[] | undefined; reasons?: Record<string, string> | null }) {
   if (!flags?.length) return null;
-  return <>{flags.map(flag => <span key={flag} className="badge badge-warn" title={flagText(flag)}>{flag.replace(/_/g, ' ')}</span>)}</>;
+  return <>{flags.map(flag => {
+    const reason = reasons?.[flag] ?? flagText(flag);
+    return <span key={flag} className="badge badge-warn" title={reason} tabIndex={reasons ? 0 : undefined}
+      aria-label={reasons ? `${flag.replace(/_/g, ' ')}: ${reason}` : undefined}>{flag.replace(/_/g, ' ')}</span>;
+  })}</>;
 }
 
 export function WellbeingNote({ children }: { children: ReactNode }) {

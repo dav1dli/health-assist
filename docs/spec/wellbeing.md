@@ -45,7 +45,7 @@ home timezone (§7).
 
 ## 3. Metrics
 
-Sections 3.1–3.6 describe the **legacy** rules and endpoints; the implemented target (methods `sleep-v5`,
+Sections 3.1–3.6 describe the **legacy** rules and endpoints; the implemented target (methods `sleep-v6`,
 `weight-v5`, `bp-v2`, `heart-rate-v2`, `spo2-v1`, the refresh framework and the `/api/wellbeing` reads) is in §9.
 
 Legacy common refresh pattern for sleep, weight, BP and HR. Each refresh is an explicit CLI call:
@@ -301,7 +301,7 @@ The legacy per-day muscle-mass profile entry is removed. It held no data.
 
 ## 9. Implementation (Wellbeing slice, decided)
 
-Code: `src/backend/health_assist/wellbeing/`; schema `src/db/schema/004_wellbeing.sql`; web
+Code: `src/backend/health_assist/wellbeing/`; schema `src/db/schema/004_wellbeing.sql` (sleep timing and coverage: `006_sleep_coverage.sql`); web
 decisions in [web-app.md](web-app.md) §8 Wellbeing.
 
 ### 9.1 Refresh framework
@@ -309,7 +309,7 @@ decisions in [web-app.md](web-app.md) §8 Wellbeing.
 | Topic | Rule |
 |---|---|
 | Entry points | `refresh_wellbeing` job and `health-assist stats refresh` → `wellbeing.refresh.refresh(conn, subject, metric, start, end)` as `health_stats_writer`. `metric` = `all` or `sleep`, `weight`, `blood_pressure`, `heart_rate`, `spo2`; range inclusive or omitted (full history = bounds of the input observations and of the existing derived rows). Activity is primary and not refreshed. |
-| Methods | `sleep-v5`, `weight-v5`, `bp-v2`, `heart-rate-v2` (dynamic and resting), `spo2-v1`. |
+| Methods | `sleep-v6` (§10), `weight-v5`, `bp-v2`, `heart-rate-v2` (dynamic and resting), `spo2-v1`. |
 | Batches | Per metric: session advisory lock (`sleep_refresh`, `weight_refresh`, `bp_refresh`, `heart_rate_refresh`, `spo2_refresh`); 31-day batches that halve while the input count exceeds the metric's soft cap (sleep/weight/BP 20 000, heart rate/SpO₂ 60 000) and double (≤366) after small batches; a one-day batch is always processed. Inputs are read with a margin (sleep 2 days, others 1) and only days inside the batch are written. Never fails on volume. |
 | Replace | One transaction per batch: delete every derived row of the batch's days **whatever its method_version** (children cascade), insert the new rows. Re-running gives the same rows. |
 | Inputs | Preferred, valid wellbeing observations of the metric with an instant in the window, or (day precision) a collection date in it; any ingest source, including `manual_entry`. |
@@ -317,13 +317,13 @@ decisions in [web-app.md](web-app.md) §8 Wellbeing.
 | Keys | `source_key` = sha256 of the canonical JSON (sorted keys, compact) of `{metric, ingest_source, device_code, source_code[, raw_unit]}`; the method is not part of it, so keys survive method bumps. BP `pair_key` = sha256 of `{record hash, systolic semantic key, diastolic semantic key}` (stable across rebuilds). |
 | Units | Confirmed canonical unit → `unit_basis='source'`; unverified → `default` (canonical unit assumed: kg, mmHg, bpm, %); a confirmed other unit is excluded (no conversion). |
 | Exclusions | Not silently dropped: the report counts them by reason (`missing_device_or_source`, `unit_not_kg`, `invalid_value`, `no_instant`, `duplicate_instant`, `unpaired_or_invalid`, `session_over_24h`, …). |
-| Flags | `partial`, `overlap_resolved`, `tie_averaged`, `tie_resolved` (new in 004), `offset_assumed`; informational only. |
+| Flags | `partial` (activity; sleep before `sleep-v6`), `overlap_resolved`, `tie_averaged`, `tie_resolved` (new in 004), `offset_assumed`, `low_coverage` and `inputs_discarded` (sleep, new in 006); informational only. |
 
 ### 9.2 Per-metric rules (target)
 
 | Metric | Rule |
 |---|---|
-| Sleep | As §3.1 with: series per (ingest, device, source); overlapping sessions → keep the one with most contained asleep time (ties: longer, then earlier), drop those it overlaps (`conflict_count`, `overlap_resolved`); overlapping stages → the later-recorded stage (higher observation id) wins the overlap, the earlier is cut; Dream stays `dream` (not REM) and counts as asleep; naps are never asleep; `awakening_count` always computed; unknown and nap time are recorded as `unknown_ms`/`nap_ms`, not as partial. `partial` (since `sleep-v5`; `sleep-v4` set it on almost every real night, so it carried no information) is set only when inputs of that night were discarded — a session dropped or stages cut by an overlap, a stage with an invalid interval starting inside a kept session, a stage overlapping a kept session without being contained in it — or when more than 15 minutes of the main session (most asleep time, then longer, then earlier) are not covered by stages. It is a hint and never hides data. |
+| Sleep | As §3.1 with: series per (ingest, device, source); overlapping sessions → keep the one with most contained asleep time (ties: longer, then earlier), drop those it overlaps (`conflict_count`, `overlap_resolved`); overlapping stages → the later-recorded stage (higher observation id) wins the overlap, the earlier is cut; Dream stays `dream` (not REM) and counts as asleep; naps are never asleep; `awakening_count` always computed; unknown and nap time are recorded as `unknown_ms`/`nap_ms` (they count as stage coverage). Main session, onset, final wake, `stage_coverage` and the flags `low_coverage`/`inputs_discarded` (which replace `partial` since `sleep-v6`): §10. `sleep-v5` set `partial` when inputs were discarded or more than 15 minutes of the main session were not covered by stages. |
 | Weight | Always kg; per day and series the latest sample (instant; day-precision manual entries use their entry time); different values at the latest instant → their mean (`tie_averaged`, no single observation); manual entries form their own series (`manual_entry`, device `manual`). |
 | Blood pressure | Same-record pairing as §3.3; unverified units → mmHg default; categories at read time from one threshold table: Severe >180 or >120, Stage 2 ≥140/≥90, Stage 1 ≥130/≥80, Elevated systolic ≥120, else Normal; separate low indicator <90/<60; adults ≥18 with a birth date. Policy `aha-adult-2025-08-14-low-indicator-v2`. |
 | Heart rate | Dynamic samples: one per instant (equal values collapse; different values → later-recorded wins, `tie_resolved`); day min/max/sum/count, mean = sum/count. Resting (`heart_rate.resting`): latest value per day and series → `resting_heart_rate_days`. |
@@ -367,3 +367,13 @@ nights and said nothing about how much was missing. Each night now carries
 
 Bars and rows are faded only for these flags, with the reason on hover/focus. The method
 becomes `sleep-v6`; a refresh rebuilds every night.
+
+**Implementation (`sleep-v6`, migration `006_sleep_coverage`).**
+
+| Topic | Rule |
+|---|---|
+| Main session | Most asleep time (deep + light + dream), then the longer session, then the lower ordinal. Computed at refresh and stored as `sleep_days.main_session`; the API returns it as `main_session` and the UI draws it (it no longer chooses one itself). |
+| Stored on the night | `sleep_onset_at`, `final_wake_at` (NULL without an asleep stage in the main session), `stage_coverage`, `main_session` and `utc_offset_minutes` (the main session's offset, i.e. the night's clock; `offset_assumed` marks the home-time-zone fallback). Awake periods inside the span count towards the asleep span but not the asleep total; awake, nap-label and unknown time after the last asleep stage are excluded; other sessions (naps) never move the onset or final wake. |
+| `stage_coverage` | Stage-covered time of the main session ÷ its length × 100, **truncated** to one decimal (`NUMERIC(4,1)`), so 100.0 only when fully covered and a value below 80.0 exactly when the ratio is below 80 %. Exactly 80.0 is not low. Any stage label (including unknown and nap) counts as covered. |
+| Flags | `low_coverage` ⇔ `stage_coverage` < 80; `inputs_discarded` when a session was dropped or a stage cut by an overlap, a stage with an invalid interval starts inside a kept session, or a stage overlaps a kept session without being contained (night-level, as before). `overlap_resolved` and `offset_assumed` stay. A CHECK forbids `partial` on rows with `stage_coverage` and ties `low_coverage` to the value; `partial` stays in the vocabulary for activity rows and un-refreshed older sleep rows. |
+| Reads | Day graph summary, series buckets, view and overview carry `sleep_onset_at`/`final_wake_at` as ISO instants with the night's offset (e.g. `2024-01-09T22:30:00+01:00`), `sleep_onset_local`/`final_wake_local` (`HH:MM` on that clock), `asleep_span_ms`, `stage_coverage` and `flag_reasons` (`{flag: reason}`, the low-coverage reason names the value). The day summary adds `in_bed_{start,end}_{at,local}` (main session bounds). Buckets: onset and final wake only for a bucket of one night; always `mean_asleep_span_ms`, `mean_stage_coverage`, `min_stage_coverage`, `low_coverage_days`, `inputs_discarded_days`; `partial` is no longer a bucket field. The agent API has no sleep tool and is unchanged. |

@@ -37,19 +37,15 @@ export type NightView = {
   hasAsleepBounds: boolean;
 };
 
-/** The night to draw: the main session (most asleep time, then longer, then lower ordinal;
- * or the selected one) from its first to its last asleep stage; with `includeOthers` the
- * span widens to every other session of the day. Totals include the unobserved gap. */
+/** The night to draw: the session `selected` (the backend's `main_session` unless the user
+ * picked another; the main-session rule lives in the backend so UI and API agree) from its
+ * first to its last asleep stage; with `includeOthers` the span widens to every other
+ * session of the day. Totals include the unobserved gap. */
 export function nightView(sessions: SleepSession[], intervals: SleepInterval[], selected: number | null,
                           includeOthers: boolean): NightView | null {
   const asleep = (item: SleepInterval) => ASLEEP.includes(item.stage);
   const length = (item: { start: number; end: number }) => item.end - item.start;
-  const sleepTime = (session: SleepSession) => intervals
-    .filter(item => item.session_ordinal === session.ordinal && asleep(item)).reduce((sum, item) => sum + length(item), 0);
-  const sessionLength = (session: SleepSession) => Date.parse(session.end_at) - Date.parse(session.start_at);
-  const main = selected === null
-    ? [...sessions].sort((a, b) => sleepTime(b) - sleepTime(a) || sessionLength(b) - sessionLength(a) || a.ordinal - b.ordinal)[0]
-    : sessions.find(item => item.ordinal === selected);
+  const main = selected === null ? undefined : sessions.find(item => item.ordinal === selected);
   if (!main) return null;
   const mainAsleep = intervals.filter(item => item.session_ordinal === main.ordinal && asleep(item));
   let start = mainAsleep.length ? Math.min(...mainAsleep.map(item => item.start)) : Date.parse(main.start_at);
@@ -117,4 +113,30 @@ export function observedMean(buckets: { mean_sleep_ms: number | null; observed_d
     total += bucket.mean_sleep_ms * bucket.observed_days;
   }
   return { days, value: days ? total / days : null };
+}
+
+/** Flags that fade a night or bucket (wellbeing.md §10); every other flag is only a hint. */
+export const FADED_FLAGS = ['low_coverage', 'inputs_discarded'] as const;
+const FADED_TEXT: Record<(typeof FADED_FLAGS)[number], string> = {
+  low_coverage: 'stages cover less than 80 % of the main session',
+  inputs_discarded: 'inputs of this night were discarded',
+};
+
+/** Why a night or bucket is faded ("; "-joined reasons from the API, or a fallback text), or
+ * null when it carries neither `low_coverage` nor `inputs_discarded`. */
+export function fadedReason(row: { flags?: string[] | null; flag_reasons?: Record<string, string> | null } | undefined): string | null {
+  if (!row?.flags) return null;
+  const reasons = FADED_FLAGS.filter(flag => row.flags!.includes(flag)).map(flag => row.flag_reasons?.[flag] ?? FADED_TEXT[flag]);
+  return reasons.length ? reasons.join('; ') : null;
+}
+
+/** "22:30–06:15" from two local clock strings, or null when either is missing. */
+export function clockSpan(from: string | null | undefined, to: string | null | undefined): string | null {
+  return from && to ? `${from}–${to}` : null;
+}
+
+/** "93.4 %" from the API's coverage text (one decimal, exact), or the placeholder. */
+export function coverageLabel(value: string | number | null | undefined, placeholder = '—'): string {
+  if (value === null || value === undefined || value === '') return placeholder;
+  return `${value} %`;
 }

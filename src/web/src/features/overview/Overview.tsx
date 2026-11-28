@@ -8,6 +8,7 @@ import { useSession } from '../../app/context.ts';
 import { Link } from '../../app/router.tsx';
 import { Async, Badge, Empty, PageHeader } from '../../components/States.tsx';
 import { duration, metricLabel, num } from '../../lib/format.ts';
+import { clockSpan } from '../../lib/sleep-plot.ts';
 import { formatDay } from '../../lib/time.ts';
 
 function Tile({ title, value, sub, date, to, children }: { title: string; value: string; sub?: string | null; date?: string | null; to: string; children?: ReactNode }) {
@@ -33,6 +34,13 @@ function Rings({ label, day }: { label: string; day: ActivityDay }) {
     })}</div>;
 }
 
+/** "asleep 23:05–06:40" (fell asleep – woke up on the night's clock), or the recorded time
+ * when the night has no asleep stage. */
+function sleepSub(sleep: NonNullable<OverviewData['wellbeing']['sleep']>): string {
+  const span = clockSpan(sleep.sleep_onset_local, sleep.final_wake_local);
+  return span ? `asleep ${span}` : `asleep · ${duration(sleep.session_ms)} recorded`;
+}
+
 export default function Overview() {
   const session = useSession();
   const overview = useApi<OverviewData>('/api/overview');
@@ -53,7 +61,7 @@ export default function Overview() {
               value={w.blood_pressure ? `${num(w.blood_pressure.systolic)}/${num(w.blood_pressure.diastolic)} ${w.blood_pressure.unit}` : '—'}
               sub={w.blood_pressure ? [w.blood_pressure.category, w.blood_pressure.pulse ? `pulse ${num(w.blood_pressure.pulse)}` : null].filter(Boolean).join(' · ') : null}/>
             <Tile title="Last night" to="/wellbeing/sleep" date={w.sleep?.date} value={w.sleep ? duration(w.sleep.sleep_ms) : '—'}
-              sub={w.sleep ? `asleep · ${duration(w.sleep.session_ms)} recorded` : null}/>
+              sub={w.sleep ? sleepSub(w.sleep) : null}/>
             <Tile title="Resting heart rate" to="/wellbeing/body/heart-rate" date={w.resting_heart_rate?.date}
               value={w.resting_heart_rate ? `${num(w.resting_heart_rate.value)} ${w.resting_heart_rate.unit}` : '—'}/>
             <Tile title="SpO₂" to="/wellbeing/body/spo2" date={w.spo2?.date} value={w.spo2 ? `${num(w.spo2.value)} ${w.spo2.unit}` : '—'}/>

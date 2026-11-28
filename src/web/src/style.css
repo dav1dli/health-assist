@@ -311,6 +311,11 @@ td .badge, p .badge { margin-left: 4px; }
 .chart-legend i.legend-goal { width: 14px; height: 0; border-top: 2px dashed #c2553f; border-radius: 0; }
 .chart-legend i.legend-bp { width: 6px; height: 14px; border-radius: 3px; background: #3f8f5d; }
 .chart-legend i.legend-whisker { width: 1px; height: 14px; border-radius: 0; background: #3f8f5d; }
+.chart-legend i.legend-bar { background: #3d5c9b; }
+.chart-legend i.legend-faded { opacity: 0.45; }
+.data-table tr.faded td { color: var(--muted); }
+.data-table tr.faded td:first-child { box-shadow: inset 3px 0 0 #e3b073; }
+.faded-reason { color: #8a5a12; }
 .chart-error { margin: 6px 0; }
 .hypnogram { margin: 12px 0 0; }
 .timing { margin: 0; }

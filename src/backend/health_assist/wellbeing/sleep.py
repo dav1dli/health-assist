@@ -1,6 +1,6 @@
-"""Sleep: derivation (METHOD ``sleep-v5``) and reads.
+"""Sleep: derivation (METHOD ``sleep-v6``) and reads.
 
-Derivation rules (wellbeing.md §3.1 with the §7 defaults):
+Derivation rules (wellbeing.md §3.1 with the §7 defaults and §10):
 
 * Inputs: preferred, valid wellbeing ``sleep.session`` (value ``recorded_sleep_session``)
   and ``sleep.stage`` observations with unit ``interval``, any ingest source. Series =
@@ -18,18 +18,28 @@ Derivation rules (wellbeing.md §3.1 with the §7 defaults):
   overlapping stages the later-recorded stage (higher observation id) wins the overlap;
   the earlier one is cut (flag ``overlap_resolved`` on the pieces and the day).
 * Day totals over all kept sessions: ``sleep_ms`` = deep+light+dream (NULL without an
-  asleep stage), awake/nap/unknown (recorded as their own values, not as ``partial``).
-* ``partial`` (sleep-v5) is set only when inputs of that night were discarded (a session
-  dropped or stages cut by an overlap, a stage with an invalid interval starting inside a
-  kept session, a stage overlapping a kept session without being contained in it) or when
-  more than 15 minutes of the main session are not covered by stages. It is a hint and
-  never hides data; ``awakening_count`` (asleep→awake→asleep per session) is always computed.
+  asleep stage), awake/nap/unknown (recorded as their own values).
+* Main session (stored as ``main_session``): most asleep time, then the longer session,
+  then the lower ordinal (``main_session()``; the UI uses the stored ordinal).
+* Timing of the main session (§10): ``sleep_onset_at`` = start of its first asleep stage
+  ("fell asleep"), ``final_wake_at`` = end of its last asleep stage ("woke up"; awake time
+  after it is excluded); both NULL without an asleep stage. ``utc_offset_minutes`` = the
+  main session's offset (the night's local clock).
+* ``stage_coverage`` = time of the main session covered by any stage ÷ its length, percent
+  truncated to one decimal (so a value below 80 always means the exact ratio is below 80 %).
+* Flags (hints, never hiding data): ``low_coverage`` when ``stage_coverage`` < 80;
+  ``inputs_discarded`` when inputs of that night were discarded (a session dropped or
+  stages cut by an overlap, a stage with an invalid interval starting inside a kept
+  session, a stage overlapping a kept session without being contained in it);
+  ``overlap_resolved``, ``offset_assumed``. ``partial`` is no longer set (sleep-v6).
+  ``awakening_count`` (asleep→awake→asleep per session) is always computed.
 """
 
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 
 from . import series
 from .common import local_day, parse_offset, source_key, zone_offset_minutes
@@ -44,7 +54,7 @@ STAGES = {
 }
 ASLEEP = frozenset({"deep", "light", "dream"})
 MAX_SESSION = timedelta(hours=24)
-UNCOVERED_PARTIAL_MS = 15 * 60 * 1000
+LOW_COVERAGE = Decimal(80)  # percent of the main session covered by stages
 SESSION_VALUE = "recorded_sleep_session"
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
@@ -108,6 +118,24 @@ def interruptions(intervals: list[dict]) -> int:
             count += int(pending)
             pending, asleep = False, True
     return count
+
+
+def night_timing(intervals: list[dict]) -> tuple[datetime | None, datetime | None]:
+    """(fell asleep, woke up) of one session's intervals: start of the first and end of the
+    last asleep stage; awake periods inside count towards the span, awake time after the
+    last asleep stage does not. (None, None) without an asleep stage."""
+    asleep = [i for i in intervals if i["stage"] in ASLEEP]
+    if not asleep:
+        return None, None
+    return min(i["start_at"] for i in asleep), max(i["end_at"] for i in asleep)
+
+
+def stage_coverage(session_ms: int, covered_ms: int) -> Decimal:
+    """Percent of a session covered by stages, truncated to one decimal (0.0-100.0)."""
+    if session_ms <= 0:
+        return Decimal("0.0")
+    tenths = min(1000, max(0, covered_ms) * 1000 // session_ms)
+    return Decimal(tenths).scaleb(-1)
 
 
 def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
@@ -218,11 +246,15 @@ def _night(day, night, ingest, device, source) -> dict:
         {"ordinal": o, "start_at": s["start_at"], "end_at": s["end_at"],
          "asleep_ms": sum(ms(i["start_at"], i["end_at"]) for i in intervals
                           if i["session_ordinal"] == o and i["stage"] in ASLEEP)} for o, s in enumerate(night)])
-    main_session_ms = ms(night[main]["start_at"], night[main]["end_at"])
-    main_covered = sum(ms(i["start_at"], i["end_at"]) for i in intervals if i["session_ordinal"] == main)
+    main_intervals = [i for i in intervals if i["session_ordinal"] == main]
+    onset, final_wake = night_timing(main_intervals)
+    coverage = stage_coverage(ms(night[main]["start_at"], night[main]["end_at"]),
+                              sum(ms(i["start_at"], i["end_at"]) for i in main_intervals))
     flags = []
-    if dropped or resolved_total or discarded or main_session_ms - main_covered > UNCOVERED_PARTIAL_MS:
-        flags.append("partial")
+    if coverage < LOW_COVERAGE:
+        flags.append("low_coverage")
+    if dropped or resolved_total or discarded:
+        flags.append("inputs_discarded")
     if dropped or resolved_total:
         flags.append("overlap_resolved")
     if any(s["assumed"] for s in night):
@@ -236,7 +268,8 @@ def _night(day, night, ingest, device, source) -> dict:
         "awakening_count": sum(interruptions([i for i in intervals if i["session_ordinal"] == o])
                                for o in range(len(night))),
         "boundary_variant_count": sum(len(set(s["ends"].values())) - 1 for s in night),
-        "flags": flags,
+        "flags": flags, "sleep_onset_at": onset, "final_wake_at": final_wake, "stage_coverage": coverage,
+        "main_session": main, "utc_offset_minutes": night[main]["offset"],
         "sessions": [{"start_at": s["start_at"], "end_at": s["end_at"], "offset": s["offset"],
                       "assumed": s["assumed"], "ids": sorted(s["ends"])} for s in night],
         "intervals": intervals,
@@ -259,11 +292,13 @@ def write(conn, subject: str, method: str, derived: Derived) -> int:
             cur.execute(
                 """INSERT INTO wellbeing.sleep_days (subject_key, day, source_key, method_version, device_code,
                        source_code, sleep_ms, session_ms, covered_ms, awake_ms, nap_ms, unknown_ms, session_count,
-                       conflict_count, awakening_count, boundary_variant_count, flags)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                       conflict_count, awakening_count, boundary_variant_count, flags, sleep_onset_at, final_wake_at,
+                       stage_coverage, main_session, utc_offset_minutes)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (*key, row["device_code"], row["source_code"], row["sleep_ms"], row["session_ms"], row["covered_ms"],
                  row["awake_ms"], row["nap_ms"], row["unknown_ms"], row["session_count"], row["conflict_count"],
-                 row["awakening_count"], row["boundary_variant_count"], row["flags"]))
+                 row["awakening_count"], row["boundary_variant_count"], row["flags"], row["sleep_onset_at"],
+                 row["final_wake_at"], row["stage_coverage"], row["main_session"], row["utc_offset_minutes"]))
             for ordinal, session in enumerate(row["sessions"]):
                 cur.execute(
                     """INSERT INTO wellbeing.sleep_sessions (subject_key, day, source_key, method_version, ordinal,
@@ -302,7 +337,75 @@ SERIES = series.SeriesTable(
                   round(avg(t.sleep_ms))::bigint AS mean_sleep_ms, round(avg(t.session_ms))::bigint AS mean_session_ms,
                   sum(t.session_count) AS session_count, sum(t.conflict_count) AS conflict_count,
                   round(avg(t.awakening_count), 2) AS mean_awakening_count, count(t.awakening_count) AS awakening_days,
-                  bool_or('partial' = ANY(t.flags)) AS partial""")
+                  CASE WHEN count(*) = 1 THEN min(t.sleep_onset_at) END AS sleep_onset_at,
+                  CASE WHEN count(*) = 1 THEN min(t.final_wake_at) END AS final_wake_at,
+                  CASE WHEN count(*) = 1 THEN min(t.utc_offset_minutes) END AS utc_offset_minutes,
+                  round(avg(EXTRACT(EPOCH FROM (t.final_wake_at - t.sleep_onset_at)) * 1000))::bigint
+                      AS mean_asleep_span_ms,
+                  count(t.sleep_onset_at) AS timed_days,
+                  round(avg(t.stage_coverage), 1) AS mean_stage_coverage, min(t.stage_coverage) AS min_stage_coverage,
+                  count(*) FILTER (WHERE 'low_coverage' = ANY(t.flags)) AS low_coverage_days,
+                  count(*) FILTER (WHERE 'inputs_discarded' = ANY(t.flags)) AS inputs_discarded_days""")
+
+# Flags that fade a night or bucket in the UI (wellbeing.md §10); the others are hints only.
+FADED_FLAGS = ("low_coverage", "inputs_discarded")
+FLAG_REASONS = {
+    "low_coverage": "stages cover less than 80 % of the main session",
+    "inputs_discarded": ("inputs of this night were discarded (an overlapping session or stage, a stage with an "
+                         "invalid interval, or a stage outside its session)"),
+    "overlap_resolved": "overlapping sessions or stages were reduced to one",
+    "offset_assumed": "the source had no valid offset; the home time zone was used",
+    "partial": "flag of an earlier sleep method; a stats refresh replaces it",
+}
+
+
+def _clock(instant: datetime | None, offset: int | None) -> tuple[datetime | None, str | None]:
+    """The instant on the night's clock (ISO with offset when serialised) and "HH:MM"."""
+    if instant is None or offset is None:
+        return instant, None
+    local = instant.astimezone(timezone(timedelta(minutes=offset)))
+    return local, local.strftime("%H:%M")
+
+
+def flag_reasons(row: dict) -> dict:
+    """``{flag: reason}`` for the flags of a night or bucket."""
+    reasons = {}
+    nights = row.get("recorded_days")
+    for flag in row.get("flags") or []:
+        reason = FLAG_REASONS.get(flag, flag.replace("_", " "))
+        if flag == "low_coverage":
+            if nights is None or nights == 1:
+                coverage = row.get("stage_coverage", row.get("min_stage_coverage"))
+                if coverage is not None:
+                    reason = f"stages cover {coverage} % of the main session (below 80 %)"
+            else:
+                reason = (f"stages cover less than 80 % of the main session on {row.get('low_coverage_days')} of "
+                          f"{nights} nights (lowest {row.get('min_stage_coverage')} %)")
+        elif flag == "inputs_discarded" and nights is not None and nights > 1:
+            reason += f" on {row.get('inputs_discarded_days')} of {nights} nights"
+        reasons[flag] = reason
+    return reasons
+
+
+def with_timing(row: dict) -> dict:
+    """Adds the night's local clock to a day summary or a bucket: ``sleep_onset_at`` and
+    ``final_wake_at`` with the night's offset plus ``*_local`` ("HH:MM"), ``asleep_span_ms``
+    (woke up − fell asleep) and ``flag_reasons``."""
+    offset = row.get("utc_offset_minutes")
+    onset, onset_local = _clock(row.get("sleep_onset_at"), offset)
+    wake, wake_local = _clock(row.get("final_wake_at"), offset)
+    span = ms(onset, wake) if onset is not None and wake is not None else None
+    return {**row, "sleep_onset_at": onset, "sleep_onset_local": onset_local, "final_wake_at": wake,
+            "final_wake_local": wake_local, "asleep_span_ms": span, "flag_reasons": flag_reasons(row)}
+
+
+def read_series(conn, subject: str, start: date, end: date, resolution: str, source: str | None = None) -> dict:
+    """``series.read_series`` of the sleep days; every bucket carries the timing fields of
+    ``with_timing`` (onset and final wake only for a bucket of one night) and the coverage
+    (``mean_stage_coverage``, ``min_stage_coverage``)."""
+    result = series.read_series(conn, SERIES, subject, start, end, resolution, source)
+    result["buckets"] = [with_timing(bucket) for bucket in result["buckets"]]
+    return result
 
 GRAPH_INTERVALS_MAX = 5000
 TIMING_SESSIONS_MAX = 100
@@ -311,7 +414,8 @@ EVIDENCE_MAX = 20
 
 _DAY_COLUMNS = """day, source_key, method_version, device_code, source_code, sleep_ms, session_ms, covered_ms,
                   awake_ms, nap_ms, unknown_ms, session_count, conflict_count, awakening_count,
-                  boundary_variant_count, flags, refreshed_at"""
+                  boundary_variant_count, flags, sleep_onset_at, final_wake_at, stage_coverage, main_session,
+                  utc_offset_minutes, refreshed_at"""
 
 
 def _sessions(conn, subject, day, source):
@@ -339,8 +443,10 @@ def main_session(sessions: list[dict]) -> int | None:
 
 
 def graph(conn, subject: str, day: date, source: str) -> dict:
-    """Day graph: summary, sessions (with the main session), compact segments
-    ``[ordinal, session, stage, start_ms, end_ms]`` (adjacent same-stage pieces merged)."""
+    """Day graph: summary (with the night's timing, ``with_timing``, and the main session's
+    in-bed bounds ``in_bed_{start,end}_{at,local}``), sessions, the stored main session,
+    compact segments ``[ordinal, session, stage, start_ms, end_ms]`` (adjacent same-stage
+    pieces merged)."""
     series.begin_read(conn)
     summary = conn.execute(f"SELECT {_DAY_COLUMNS} FROM wellbeing.sleep_days WHERE subject_key = %s AND day = %s "
                            "AND source_key = %s ORDER BY method_version LIMIT 1", (subject, day, source)).fetchone()
@@ -360,9 +466,17 @@ def graph(conn, subject: str, day: date, source: str) -> dict:
             segments[-1][4] = segment[4]
         else:
             segments.append(segment)
-    return {"day": day, "source_key": source, "summary": summary, "sessions": sessions[:100],
-            "main_session": main_session(sessions[:100]), "segments": segments,
-            "truncated": len(sessions) > 100 or len(intervals) > GRAPH_INTERVALS_MAX}
+    main = summary["main_session"]
+    if main is None:  # a night of a method before sleep-v6
+        main = main_session(sessions[:100])
+    summary = with_timing(summary)
+    in_bed = next((s for s in sessions if s["ordinal"] == main), None)
+    for edge in ("start", "end"):
+        instant, local = _clock(in_bed[f"{edge}_at"], in_bed["utc_offset_minutes"]) if in_bed else (None, None)
+        summary[f"in_bed_{edge}_at"], summary[f"in_bed_{edge}_local"] = instant, local
+    return series.exact({"day": day, "source_key": source, "summary": summary, "sessions": sessions[:100],
+                         "main_session": main, "segments": segments,
+                         "truncated": len(sessions) > 100 or len(intervals) > GRAPH_INTERVALS_MAX})
 
 
 def range_source(conn, subject: str, start: date, end: date) -> str | None:

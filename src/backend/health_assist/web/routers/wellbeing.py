@@ -84,15 +84,17 @@ def _empty_day(day, **extra):
 def sleep_series(request: Request, start: IsoDate, end: IsoDate, resolution: Resolution = "day",
                  source: str | None = SourceQuery(), subject: str | None = Depends(resolve_subject)):
     """Per bucket: recorded/observed days, mean sleep and session time, sessions, conflicts,
-    mean awakenings, flags, source."""
-    return _read(request, subject, lambda conn: {"method": sleep.SPEC.method, **series.read_series(
-        conn, sleep.SERIES, subject, start, end, resolution, source)}, _empty_series())
+    mean awakenings, stage coverage (mean, lowest), asleep span, fell asleep / woke up (a
+    bucket of one night), flags with reasons, source."""
+    return _read(request, subject, lambda conn: {"method": sleep.SPEC.method, **sleep.read_series(
+        conn, subject, start, end, resolution, source)}, _empty_series())
 
 
 @read_router.get("/sleep/graph")
 def sleep_graph(request: Request, day: IsoDate, source: str | None = SourceQuery(),
                 subject: str | None = Depends(resolve_subject)):
-    """One night: summary, sessions (with the main session), compact stage segments."""
+    """One night: summary (in bed, fell asleep, woke up, asleep span, stage coverage, flags
+    with reasons), sessions, the main session, compact stage segments."""
     def action(conn):
         series.begin_read(conn)
         chosen = series.resolve_day_source(conn, sleep.SERIES, subject, day, source)

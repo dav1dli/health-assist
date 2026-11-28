@@ -42,6 +42,8 @@ from health_assist.wellbeing.common import source_key  # noqa: E402
 
 HUAWEI = "huawei_health_export"
 WEIGHT_GAPS = {4, 5, 21, 23, 24, 25, *range(9, 21)}  # days before today without a weighing
+LOW_COVERAGE_NIGHTS = {2, 6, 16, 40}  # days before today whose night has a 2-hour stage gap
+DISCARDED_NIGHTS = {4, 30}  # days before today whose night has a stage outside its session
 RANDOM = random.Random(20240110)
 
 
@@ -173,7 +175,9 @@ def seed_recent(env, days: int = 120) -> None:
             day = first + timedelta(days=offset)
             if RANDOM.random() < 0.06 and days - offset > 3:
                 continue  # a few nights without a recording
-            # Sleep: night ending on ``day``, bedtime around 23:00 the previous evening.
+            back = days - offset  # 1 = yesterday
+            # Sleep: night ending on ``day``, bedtime around 23:00 the previous evening; a few
+            # nights with a stage gap (low_coverage) or a discarded stage (inputs_discarded).
             bed = -1.0 + RANDOM.uniform(-0.6, 0.8)
             wake = 6.6 + RANDOM.uniform(-0.5, 1.0)
             bulk.obs("sleep.session", text="recorded_sleep_session", unit="interval", start=at(day, bed),
@@ -187,9 +191,13 @@ def seed_recent(env, days: int = 120) -> None:
                     label = "WAKE"
                 length = {"SHALLOW": 0.6, "DEEP": 0.45, "DREAM": 0.35, "WAKE": 0.12}[label] * RANDOM.uniform(0.7, 1.3)
                 stop = min(wake, cursor + length)
-                bulk.obs("sleep.stage", text=f"PROFESSIONAL_SLEEP_{label}", unit="interval", start=at(day, cursor),
-                         end=at(day, stop))
+                if not (back in LOW_COVERAGE_NIGHTS and bed + 2 <= cursor < bed + 4.2):  # watch off: no stages
+                    bulk.obs("sleep.stage", text=f"PROFESSIONAL_SLEEP_{label}", unit="interval",
+                             start=at(day, cursor), end=at(day, stop))
                 cursor, index = stop, index + 1
+            if back in DISCARDED_NIGHTS:  # a stage running past the session end is discarded
+                bulk.obs("sleep.stage", text="PROFESSIONAL_SLEEP_WAKE", unit="interval", start=at(day, wake - 0.1),
+                         end=at(day, wake + 0.3))
             if offset % 9 == 0:  # an afternoon nap
                 bulk.obs("sleep.session", text="recorded_sleep_session", unit="interval", start=at(day, 14),
                          end=at(day, 14.5))
@@ -198,7 +206,6 @@ def seed_recent(env, days: int = 120) -> None:
             # Weight on about half the mornings, slowly trending down, with gaps in the last month:
             # 12 days without a weighing (dashed connection), a 2-day gap (solid across the empty
             # days) and an isolated weighing between two gaps. The last three days are always weighed.
-            back = days - offset  # 1 = yesterday
             if back <= 3 or back == 22 or (back not in WEIGHT_GAPS and RANDOM.random() < 0.55):
                 kg = 78.0 - offset * 0.02 + RANDOM.uniform(-0.4, 0.4)
                 bulk.obs("body_weight", value=f"{kg:.1f}", unit="kg", start=at(day, 7.2), device="scale")

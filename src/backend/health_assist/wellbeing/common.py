@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 # Method versions written by the refresh (wellbeing.md §3, §7). A refresh replaces every
 # row of its range whatever the method, so a bump never leaves old rows behind.
 METHODS = {
-    "sleep": "sleep-v5",
+    "sleep": "sleep-v6",
     "weight": "weight-v5",
     "blood_pressure": "bp-v2",
     "heart_rate": "heart-rate-v2",
@@ -52,11 +52,12 @@ CANONICAL_UNITS = {
     "steps": "count",
 }
 
-# Flag vocabulary (wellbeing.valid_flags in the schema).
+# Flag vocabulary (wellbeing.valid_flags in the schema). ``partial`` remains for activity
+# rows (and sleep rows of methods before sleep-v6 until they are refreshed).
 FLAGS = frozenset({
     "partial", "overlap_resolved", "tie_averaged", "tie_resolved", "offset_assumed", "split_at_midnight",
-    "unit_defaulted", "conflicting_snapshots", "missing_or_invalid_source_value", "source_merged_fields",
-    "source_merged_steps", "source_merged_calorie",
+    "unit_defaulted", "low_coverage", "inputs_discarded", "conflicting_snapshots", "missing_or_invalid_source_value",
+    "source_merged_fields", "source_merged_steps", "source_merged_calorie",
 })
 
 SOURCE_KEY_PATTERN = r"^[a-f0-9]{64}$"

@@ -7,7 +7,7 @@ import type { SleepBucket, SleepView } from '../../../api/types.ts';
 import { Async, Empty, PageHeader } from '../../../components/States.tsx';
 import { SlotChart } from '../../../components/Chart.tsx';
 import { duration, num, offsetLabel, plural } from '../../../lib/format.ts';
-import { graphIntervals, nightView, observedMean, clockLabel, localHour } from '../../../lib/sleep-plot.ts';
+import { clockSpan, coverageLabel, FADED_FLAGS, fadedReason, graphIntervals, nightView, observedMean, clockLabel, localHour } from '../../../lib/sleep-plot.ts';
 import { chartSlot, formatDay, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
 import { BucketSource, FlagChips, FlagHints, PeriodControls, SourcePicker, Stat, WellbeingNote, usePeriod, useView } from '../shared.tsx';
 import { Hypnogram, SleepTiming, STAGE_LABELS } from './SleepGraphs.tsx';
@@ -47,8 +47,15 @@ function SleepBody({ data, show }: { data: SleepView; show: (window: Window, anc
     const slot = slotList[index];
     const bucket = byKey.get(slot.key);
     if (!bucket) return <><strong>{slotRange(slot)}</strong> · no sleep recorded</>;
+    const span = clockSpan(bucket.sleep_onset_local, bucket.final_wake_local);
+    const faded = fadedReason(bucket);
+    const hints = (bucket.flags ?? []).filter(flag => !(FADED_FLAGS as readonly string[]).includes(flag));
     return <><strong>{slotRange(slot)}</strong> · {resolution === 'day' ? '' : 'mean '}{duration(bucket.mean_sleep_ms)} asleep
-      {resolution !== 'day' && ` · ${plural(bucket.observed_days, 'night')}`}{bucket.flags?.length ? ` · ${bucket.flags.join(', ').replace(/_/g, ' ')}` : ''}
+      {span && ` · ${span}`}
+      {resolution !== 'day' && ` · ${plural(bucket.observed_days, 'night')}`}
+      {bucket.mean_stage_coverage != null && ` · ${resolution === 'day' ? '' : 'mean '}stage coverage ${coverageLabel(bucket.mean_stage_coverage)}`}
+      {faded && <> · <span className="faded-reason">faded: {faded}</span></>}
+      {hints.length ? ` · ${hints.join(', ').replace(/_/g, ' ')}` : ''}
       {' '}<BucketSource bucket={bucket} sources={series.sources} selected={series.selected_source}/></>;
   };
   const selectedIndex = data.window === 'day' ? slotList.findIndex(slot => slot.start === data.anchor) : null;
@@ -63,9 +70,10 @@ function SleepBody({ data, show }: { data: SleepView; show: (window: Window, anc
       <h2>{data.window === 'day' ? 'The 7 nights up to this day' : resolution === 'day' ? 'Asleep per night' : `Mean asleep per night, by ${resolution}`}</h2>
       <SlotChart label="Asleep per night" slots={slotList.map(chartSlot)} unit="h"
         series={[{ id: 'sleep', label: 'Asleep', kind: 'bar', color: '#3d5c9b', values,
-                   muted: slotList.map(slot => !!byKey.get(slot.key)?.partial) }]}
+                   muted: slotList.map(slot => !!fadedReason(byKey.get(slot.key))) }]}
         readout={readout} onSelect={open} selected={selectedIndex !== null && selectedIndex >= 0 ? selectedIndex : null}/>
-      <p className="hint">Faded bars are flagged partial (inputs discarded or more than 15 minutes of the main night not covered). Select a bar to open it.</p>
+      <FadedLegend/>
+      <p className="hint">Hover or focus a bar for its values and, when faded, the reason. Select a bar to open it.</p>
       <FlagHints buckets={series.buckets}/>
     </section>
     {data.comparison && <Comparison current={series.buckets} previous={data.comparison.buckets} start={data.comparison.start} end={data.comparison.end}/>}
@@ -77,15 +85,32 @@ function SleepBody({ data, show }: { data: SleepView; show: (window: Window, anc
     </section>}
     <details className="card table-details"><summary>Table</summary>
       <div className="table-scroll"><table className="data-table">
-        <thead><tr><th>Period</th><th>Asleep</th><th>In bed</th><th>Nights</th><th>Sessions</th><th>Interruptions</th><th>Flags</th><th>Source</th></tr></thead>
-        <tbody>{series.buckets.map(bucket => <tr key={bucket.bucket_start}>
-          <td>{slotRange({ key: bucket.bucket_start, start: bucket.start, end: bucket.end })}</td><td>{duration(bucket.mean_sleep_ms)}</td><td>{duration(bucket.mean_session_ms)}</td>
-          <td>{bucket.observed_days}</td><td>{bucket.session_count}</td><td>{num(bucket.mean_awakening_count, 1)}</td>
-          <td><FlagChips flags={bucket.flags}/></td><td><BucketSource bucket={bucket} sources={series.sources} selected={series.selected_source}/></td>
-        </tr>)}</tbody>
+        <thead><tr><th>Period</th><th>Asleep</th>{resolution === 'day' ? <><th>Fell asleep</th><th>Woke up</th><th>Asleep span</th></> : <th>Mean asleep span</th>}
+          <th>In bed</th><th>{resolution === 'day' ? 'Stage coverage' : 'Stage coverage (mean, lowest)'}</th>
+          <th>Nights</th><th>Sessions</th><th>Interruptions</th><th>Flags</th><th>Source</th></tr></thead>
+        <tbody>{series.buckets.map(bucket => {
+          const faded = fadedReason(bucket);
+          return <tr key={bucket.bucket_start} className={faded ? 'faded' : undefined} title={faded ? `Faded: ${faded}` : undefined}>
+            <td>{slotRange({ key: bucket.bucket_start, start: bucket.start, end: bucket.end })}</td><td>{duration(bucket.mean_sleep_ms)}</td>
+            {resolution === 'day'
+              ? <><td>{bucket.sleep_onset_local ?? '—'}</td><td>{bucket.final_wake_local ?? '—'}</td><td>{duration(bucket.asleep_span_ms ?? bucket.mean_asleep_span_ms)}</td></>
+              : <td>{duration(bucket.mean_asleep_span_ms)}</td>}
+            <td>{duration(bucket.mean_session_ms)}</td>
+            <td>{resolution === 'day' ? coverageLabel(bucket.mean_stage_coverage)
+              : bucket.mean_stage_coverage == null ? '—' : `${coverageLabel(bucket.mean_stage_coverage)}, ${coverageLabel(bucket.min_stage_coverage)}`}</td>
+            <td>{bucket.observed_days}</td><td>{bucket.session_count}</td><td>{num(bucket.mean_awakening_count, 1)}</td>
+            <td><FlagChips flags={bucket.flags} reasons={bucket.flag_reasons}/></td><td><BucketSource bucket={bucket} sources={series.sources} selected={series.selected_source}/></td>
+          </tr>;
+        })}</tbody>
       </table></div>
     </details>
   </>;
+}
+
+/** Legend for the nightly bars: what a faded bar means (wellbeing.md §10). */
+function FadedLegend() {
+  return <div className="chart-legend"><span><i className="legend-bar"/>Asleep</span>
+    <span><i className="legend-bar legend-faded"/>Faded: stage coverage below 80 % of the main session, or inputs of the night discarded</span></div>;
 }
 
 function observedMeanOf(buckets: SleepBucket[], key: 'mean_session_ms') {
@@ -109,17 +134,28 @@ function NightDetail({ data }: { data: SleepView }) {
   if (!graph?.summary) return <Empty title={`No night recorded for ${formatDay(data.anchor)}.`}>Nights belong to the day you woke up.</Empty>;
   const summary = graph.summary;
   const view = nightView(graph.sessions, graphIntervals(graph.sessions, graph.segments), selected ?? graph.main_session, others);
+  const faded = fadedReason(summary);
+  const clock = summary.utc_offset_minutes != null ? `UTC${offsetLabel(summary.utc_offset_minutes)}` : null;
   return <section className="card">
     <h2>Night ending {formatDay(graph.day)}</h2>
+    <dl className="stats-row night-timing">
+      <Stat label="In bed" value={clockSpan(summary.in_bed_start_local, summary.in_bed_end_local) ?? '—'} sub="main session start–end"/>
+      <Stat label="Fell asleep" value={summary.sleep_onset_local ?? '—'} sub="first asleep stage"/>
+      <Stat label="Woke up" value={summary.final_wake_local ?? '—'} sub="end of the last asleep stage"/>
+      <Stat label="Asleep span" value={duration(summary.asleep_span_ms)} sub="woke up − fell asleep"/>
+      <Stat label="Asleep" value={duration(summary.sleep_ms)} sub="deep + light + dream; awake periods excluded"/>
+      <Stat label="Stage coverage" value={coverageLabel(summary.stage_coverage)} sub="of the main session covered by stages"/>
+    </dl>
+    {clock && <p className="hint">Times on the night's clock, {clock}.</p>}
+    {faded && <p className="hint faded-reason" role="note">Faded in charts and tables: {faded}.</p>}
     <dl className="stats-row">
-      <Stat label="Asleep" value={duration(summary.sleep_ms)} sub="deep + light + dream"/>
       <Stat label="Recorded sessions" value={duration(summary.session_ms)} sub={plural(summary.session_count, 'session')}/>
       <Stat label="Awake" value={duration(summary.awake_ms)}/>
       <Stat label="Nap label" value={duration(summary.nap_ms)}/>
       <Stat label="Unknown" value={duration(summary.unknown_ms)}/>
       <Stat label="Interruptions" value={summary.awakening_count ?? '—'}/>
     </dl>
-    <p className="chips"><FlagChips flags={summary.flags}/>{summary.conflict_count > 0 && <span className="hint">{plural(summary.conflict_count, 'overlap')} resolved.</span>}
+    <p className="chips"><FlagChips flags={summary.flags} reasons={summary.flag_reasons}/>{summary.conflict_count > 0 && <span className="hint">{plural(summary.conflict_count, 'overlap')} resolved.</span>}
       <span className="hint">Method {summary.method_version} · {summary.device_code} · {summary.source_code}</span></p>
     {graph.truncated && <p className="hint">The night has more stages than can be drawn; totals above are complete.</p>}
     {graph.sessions.length > 1 && <div className="inline-controls">

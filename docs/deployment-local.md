@@ -257,7 +257,7 @@ Expected: `postgres`, `web`, `agent-api`, `proxy` are `running (healthy)`, `work
 # host
 docker compose run --rm tools db status
 ```
-Expected: `database: ok`, `schema version: 005_backups` (the latest file), `pending: none`.
+Expected: `database: ok`, `schema version: 006_sleep_coverage` (the latest file), `pending: none`.
 
 ```sh
 # host
@@ -285,7 +285,7 @@ Expected: every file `present (0600)`; only `oauth2_client_secret`/`oauth2_allow
 # host (asks for the local admin password)
 curl -sk -u admin https://localhost:9443/api/status
 ```
-Expected: `{"app_version":"…","database":"ok","schema_version":"005_backups"}`.
+Expected: `{"app_version":"…","database":"ok","schema_version":"006_sleep_coverage"}`.
 
 ```sh
 # host
@@ -320,7 +320,7 @@ listed as `succeeded`, `ON DISK yes`.
 
 | Who | Sign in at | Expected |
 |---|---|---|
-| Local admin | `https://localhost:9443/` (Basic Auth) | Menu has App usage and Admin (Intake, Data, Operations, Access); subject switcher. Admin › Operations: Database `ok`, Schema `005_backups`, Migrations `0 pending`, Job worker `running`, Backups `ok` with the last backup's time, size and file (after §9). |
+| Local admin | `https://localhost:9443/` (Basic Auth) | Menu has App usage and Admin (Intake, Data, Operations, Access); subject switcher. Admin › Operations: Database `ok`, Schema `006_sleep_coverage`, Migrations `0 pending`, Job worker `running`, Backups `ok` with the last backup's time, size and file (after §9). |
 | Google `admin` | main listener | Same as the local admin. |
 | Google `user` | main listener | App usage only (Overview, Lab results, Documents, Activity, Sleep, Body, Profile) for their subject; Profile editable; no Admin menu, and an Admin URL opened directly shows "Your role does not allow this." |
 | Google `reader` | main listener | Like `user`, but Profile is view-only. |

@@ -238,6 +238,31 @@ async function interactions(browser) {
     if (SHOTS) await user.page.screenshot({ path: 'screenshots/user--activity-workout-heart-rate.png', fullPage: true });
     console.log('  ✓ user workout heart rate');
   }
+  // Sleep timing and stage coverage (wellbeing.md §10): the seed gives the night 6 days ago a
+  // 2-hour stage gap (low_coverage), so the day view names the reason and its bar is faded.
+  await visit(user, 'user', 'sleep-day-timing', `/wellbeing/sleep?window=day&anchor=${LAST_WEEK}`);
+  {
+    const where = 'user sleep timing and coverage';
+    const main = await user.page.locator('main').innerText();
+    for (const label of ['In bed', 'Fell asleep', 'Woke up', 'Asleep span', 'Stage coverage', 'Faded in charts and tables: stages cover']) {
+      if (!main.includes(label)) fail(where, `missing "${label}"`);
+    }
+    if (/partial/i.test(main)) fail(where, 'the page still says "partial"');
+    if (!/Faded: stage coverage below 80 %/.test(main)) fail(where, 'no faded-bar legend');
+    if (!(await user.page.locator('table.data-table tr.faded').count())) fail(where, 'no faded table row');
+    const bar = user.page.locator('figure.chart rect[opacity="0.45"]').first();
+    const box = await bar.boundingBox().catch(() => null);
+    if (!box) fail(where, 'no faded bar');
+    else {
+      await user.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      const readout = await bar.locator('xpath=ancestor::figure[1]').locator('.chart-readout').innerText();
+      if (!/faded: stages cover \d+(\.\d)? % of the main session/.test(readout)) fail(where, `hover readout without the reason: ${readout}`);
+    }
+    await visit(user, 'user', 'overview-sleep', '/');
+    const tile = await user.page.locator('.tile', { hasText: 'Last night' }).innerText();
+    if (!/asleep \d\d:\d\d–\d\d:\d\d/.test(tile)) fail(where, `overview tile without fell asleep–woke up: ${tile}`);
+    if (!failures.some(item => item.startsWith(where))) console.log(`  ✓ ${where}`);
+  }
   await visit(user, 'user', 'profile-edit', '/profile');
   await user.page.evaluate(async () => {
     const goals = await fetch('/api/profile/activity-goals').then(response => response.json());

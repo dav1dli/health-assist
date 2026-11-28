@@ -29,7 +29,7 @@ export type Overview = {
     available: boolean; today: string | null;
     weight: (Provenance & { value: Decimal; unit: string; unit_basis: string; bmi: Decimal | null; bmi_category: string | null }) | null;
     blood_pressure: (Provenance & { systolic: Decimal; diastolic: Decimal; unit: string; pulse: Decimal | null; measured_at: string; category: string | null; low: boolean | null; unavailable: string | null }) | null;
-    sleep: (Provenance & { sleep_ms: number | null; session_ms: number; session_count: number }) | null;
+    sleep: (Provenance & SleepTimingFields & { sleep_ms: number | null; session_ms: number; session_count: number; stage_coverage: Decimal | null }) | null;
     activity: { goals: Goals | null; today: ActivityDay; yesterday: ActivityDay };
     resting_heart_rate: (Provenance & { value: Decimal; unit: string }) | null;
     spo2: (Provenance & { value: Decimal; unit: string; measured_at: string }) | null;
@@ -90,14 +90,24 @@ export type Series<B> = {
   start: string; end: string; resolution: string; sources: Source[]; sources_truncated: boolean;
   selected_source: string | null; auto_rule: string | null; buckets: (BucketBase & B)[];
 };
-export type SleepBucket = {
-  recorded_days: number; observed_days: number; mean_sleep_ms: number | null; mean_session_ms: number | null;
-  session_count: number; conflict_count: number; mean_awakening_count: Decimal | null; awakening_days: number; partial: boolean;
+/** The night's clock (wellbeing.md §10): instants are ISO with the night's offset, `*_local`
+ * is "HH:MM" on that clock; null without an asleep stage (or for a bucket of several nights). */
+export type SleepTimingFields = {
+  sleep_onset_at: string | null; sleep_onset_local: string | null; final_wake_at: string | null; final_wake_local: string | null;
+  asleep_span_ms: number | null; utc_offset_minutes?: number | null; flag_reasons: Record<string, string>;
 };
-export type SleepSummary = {
+export type SleepBucket = SleepTimingFields & {
+  recorded_days: number; observed_days: number; mean_sleep_ms: number | null; mean_session_ms: number | null;
+  session_count: number; conflict_count: number; mean_awakening_count: Decimal | null; awakening_days: number;
+  mean_asleep_span_ms: number | null; timed_days: number; mean_stage_coverage: Decimal | null; min_stage_coverage: Decimal | null;
+  low_coverage_days: number; inputs_discarded_days: number;
+};
+export type SleepSummary = SleepTimingFields & {
   day: string; source_key: string; method_version: string; device_code: string; source_code: string; sleep_ms: number | null;
   session_ms: number; covered_ms: number; awake_ms: number; nap_ms: number; unknown_ms: number; session_count: number;
   conflict_count: number; awakening_count: number | null; boundary_variant_count: number; flags: string[]; refreshed_at: string;
+  stage_coverage: Decimal | null; main_session: number | null;
+  in_bed_start_at: string | null; in_bed_end_at: string | null; in_bed_start_local: string | null; in_bed_end_local: string | null;
 };
 export type SleepGraph = {
   day: string; source_key: string | null; summary: SleepSummary | null; sessions: SleepSession[]; main_session: number | null;
