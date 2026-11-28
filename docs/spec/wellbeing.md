@@ -339,3 +339,31 @@ decisions in [web-app.md](web-app.md) §8 Wellbeing.
 | `hourly_complete` | True when the day's hourly buckets are contiguous from local 00:00 to the next local 00:00 and not truncated; `partial` hour flags do not matter. `hourly_total` and `day_total` are shown side by side. |
 | Goals | From the profile (defaults when unset), for move and steps; exercise has none. |
 | Activity domain check | Dropped at read time (insert triggers guarantee wellbeing evidence). |
+
+## 10. Sleep Day Timing and Stage Coverage (decided)
+
+**Sleep interval.** The night's day view shows when sleep started and ended, not only its
+length, on the night's local clock (recorded offset, or the home time zone when assumed):
+
+| Value | Definition |
+|---|---|
+| In bed | Start and end of the main recorded session (as before) |
+| Fell asleep | Start of the first asleep stage (deep, light, dream) of the main session |
+| Woke up | End of the last asleep stage of the main session (final awakening; later awake time is excluded) |
+| Asleep span | Woke up minus fell asleep; shown next to the asleep total, which excludes awake periods inside the span |
+
+The values are computed at refresh and stored on the night (`sleep_onset_at`,
+`final_wake_at`), so the week/month tables and the agent can use them without reading stages.
+
+**Stage coverage replaces `partial`.** The binary `partial` flag was set on about half of real
+nights and said nothing about how much was missing. Each night now carries
+`stage_coverage` = time of the main session covered by any stage ÷ main session length,
+0–100 %, shown on the day view and in tables. Flags:
+
+| Flag | When |
+|---|---|
+| `low_coverage` | `stage_coverage` below 80 % |
+| `inputs_discarded` | inputs of that night were discarded (overlap, invalid stage, stage outside its session) |
+
+Bars and rows are faded only for these flags, with the reason on hover/focus. The method
+becomes `sleep-v6`; a refresh rebuilds every night.
