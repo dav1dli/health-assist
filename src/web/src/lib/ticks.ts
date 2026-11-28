@@ -1,4 +1,4 @@
-// Axis ticks for every chart (docs/spec/web-app.md §9.1): one implementation, pure and
+// Axis ticks for every chart (docs/reference/web-app.md §8.1): one implementation, pure and
 // tested in tests/ticks.test.mjs. Value axes use "nice" steps (1, 2, 2.5, 5 × 10ⁿ); time axes
 // use a fixed ladder (15 min … 5 years) aligned to calendar boundaries in the displayed zone;
 // clock-time value axes (sleep timing) use hour steps across midnight. Density: about one
@@ -108,7 +108,7 @@ export type TimeStep = { unit: TimeUnit; count: number; label: string; approx: n
 const MINUTE = 60000, HOUR = 3600000, DAY = 86400000;
 const step = (unit: TimeUnit, count: number, label: string, approx: number): TimeStep => ({ unit, count, label, approx });
 
-/** The fixed ladder (§9.1), smallest first; 10, 20 and 50 years only for longer spans. */
+/** The fixed ladder (web-app.md §8.1), smallest first; 10, 20 and 50 years only for longer spans. */
 export const TIME_STEPS: TimeStep[] = [
   step('minute', 15, '15 min', 15 * MINUTE), step('minute', 30, '30 min', 30 * MINUTE),
   step('hour', 1, '1 h', HOUR), step('hour', 2, '2 h', 2 * HOUR), step('hour', 3, '3 h', 3 * HOUR),

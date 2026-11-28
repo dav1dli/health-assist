@@ -1,4 +1,4 @@
-// Clinical › Clinical stats: planned; the design is pending (overview.md, Deferred).
+// Clinical › Clinical stats: planned; the design is pending (docs/backlog.md).
 
 import { BarChart3 } from 'lucide-react';
 import { Link } from '../../../app/router.tsx';

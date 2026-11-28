@@ -1,7 +1,8 @@
 # Migration from the Legacy App (temporary)
 
-This runbook moves the data from the legacy deployment to Health Assist. Delete this file
-once the cutover is complete and the legacy app is shut down.
+**Temporary.** This runbook moves the data from the legacy deployment to Health Assist. Delete
+this directory (with [legacy-mapping.md](legacy-mapping.md)) once the cutover is complete and
+the legacy app is shut down.
 
 ## Principles
 
@@ -16,7 +17,7 @@ once the cutover is complete and the legacy app is shut down.
 |---|---|
 | Legacy host | The machine running the legacy app (Docker Compose checkout `~/health-assistant`) |
 | Workstation | The development machine with the `health-assist` checkout |
-| Bundle | Password-protected (AES-256) ZIP with the database contents, evidence files and secrets; see [spec/bundle.md](spec/bundle.md) |
+| Bundle | Password-protected (AES-256) ZIP with the database contents, evidence files and secrets; see [reference/bundle.md](../reference/bundle.md) |
 
 ## Steps
 
@@ -30,7 +31,7 @@ once the cutover is complete and the legacy app is shut down.
 | 5 | Create a local baseline database and load the bundle | Workstation | done |
 | 6 | Rebuild the derived wellbeing stats (`health-assist stats refresh`, about 15 min for full history) | Workstation | done |
 | 7 | Run and check the new app locally | Workstation | after the port |
-| 8 | Set up the target host from a fresh bundle: `bash src/scripts/bootstrap.sh --bundle … --password-file …` ([deployment-local.md](deployment-local.md) §5) | Target host | |
+| 8 | Set up the target host from a fresh bundle: `bash src/scripts/bootstrap.sh --bundle … --password-file …` ([deployment-local.md](../deployment-local.md) §5) | Target host | |
 | 9 | Cut over: stop the legacy app; keep its volume and last dump until the new setup is accepted | Legacy host | |
 | 10 | Delete this file | Repo | |
 

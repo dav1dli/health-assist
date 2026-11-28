@@ -1,4 +1,4 @@
-"""Body measurements (wellbeing.md §8): manual entry and body-composition reads.
+"""Body measurements (wellbeing.md §4.7): manual entry and body-composition reads.
 
 Measurements are wellbeing observations (device imports or manual entries):
 

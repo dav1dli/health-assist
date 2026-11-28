@@ -1,4 +1,4 @@
-"""Map a verified identity to a role and a subject (web-app.md §5.3, data-model.md §9.7).
+"""Map a verified identity to a role and a subject (web-app.md §5.3, data-model.md §9).
 
 * ``local`` identities are always ``admin`` (all subjects); no database lookup.
 * ``google`` identities need an enabled row in ``access.principals``; the lookup runs as

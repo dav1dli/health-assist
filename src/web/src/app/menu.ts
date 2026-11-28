@@ -49,7 +49,7 @@ export type Page = 'overview' | 'labs' | 'lab' | 'documents' | 'document' | 'cli
 
 type RouteDef = { pattern: string; page: Page; menu: string };
 
-/** Path routes (web-app.md §4.2). `:name` matches one URL segment. */
+/** Path routes (web-app.md §2). `:name` matches one URL segment. */
 export const ROUTES: RouteDef[] = [
   { pattern: '/', page: 'overview', menu: 'overview' },
   { pattern: '/overview', page: 'overview', menu: 'overview' },

@@ -2,7 +2,7 @@
 
 Tool names, parameters, bounds, defaults, descriptions and the result envelope are the
 legacy ones (app/mcp_service.py), because the Hermes registration
-(hermes/register_medical_mcp.py) includes exactly these nine tools and the skills call
+(agent/register_medical_mcp.py) includes exactly these nine tools and the skills call
 them by name. Streamable HTTP at ``/mcp``, stateless, JSON responses, every tool
 ``readOnlyHint``; DNS-rebinding protection with the configured host allowlist and no
 browser origins.

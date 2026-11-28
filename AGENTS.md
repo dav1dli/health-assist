@@ -2,8 +2,9 @@
 
 Health Assist: a self-hosted health record for one household (clinical documents and device
 wellbeing data in PostgreSQL, a web app, a read-only agent API for a Hermes chat agent). Start
-with [docs/spec/overview.md](docs/spec/overview.md); deployment is
-[docs/deployment-local.md](docs/deployment-local.md).
+with [docs/design.md](docs/design.md); deployment is
+[docs/deployment-local.md](docs/deployment-local.md). Exact rules are in `docs/reference/`, one
+file per component in `docs/components/`.
 
 ## Rules
 

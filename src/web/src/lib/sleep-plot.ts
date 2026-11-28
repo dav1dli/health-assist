@@ -115,7 +115,7 @@ export function observedMean(buckets: { mean_sleep_ms: number | null; observed_d
   return { days, value: days ? total / days : null };
 }
 
-/** Flags that fade a night or bucket (wellbeing.md §10); every other flag is only a hint. */
+/** Flags that fade a night or bucket (wellbeing.md §4.2); every other flag is only a hint. */
 export const FADED_FLAGS = ['low_coverage', 'inputs_discarded'] as const;
 const FADED_TEXT: Record<(typeof FADED_FLAGS)[number], string> = {
   low_coverage: 'stages cover less than 80 % of the main session',

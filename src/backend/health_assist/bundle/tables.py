@@ -1,4 +1,4 @@
-"""Which tables a bundle carries, in foreign-key load order (data-model.md §9.5).
+"""Which tables a bundle carries, in foreign-key load order (data-model.md §7).
 
 Derived wellbeing tables (sleep, weight, blood pressure, heart rate) are never carried:
 the stats refresh rebuilds them from the carried evidence after a load.

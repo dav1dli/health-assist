@@ -1,6 +1,6 @@
 """Body weight: derivation (METHOD ``weight-v5``) and reads (series, day with BMI).
 
-Derivation rules (wellbeing.md §3.2 with the §7 defaults):
+Derivation rules (wellbeing.md §4.3 with the §3 defaults):
 
 * Inputs: preferred, valid wellbeing ``body_weight`` observations with qualifier ``=``,
   from any ingest source, including manual entries (``manual_entry``: their own series).

@@ -1,7 +1,7 @@
 """Activity reads (primary data, no refresh): rings per day, hours, workouts, workout HR.
 
 Activity rows are written by the (future) importer and carried in bundles; they are read
-as stored with the §7 defaults applied at read time:
+as stored with the wellbeing.md §3 defaults applied at read time:
 
 * Flags (``partial`` and the import quality flags) are informational and never hide a
   value. The legacy read-time domain check per row is dropped: insert triggers already

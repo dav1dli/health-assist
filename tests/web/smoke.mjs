@@ -47,7 +47,7 @@ const APP_ROUTES = [
   ['body-spo2', '/wellbeing/body/spo2'],
   ['profile', '/profile'],
 ];
-// Every chart in every window (§9.1 axes): visited by the admin role on desktop and phone.
+// Every chart in every window (web-app.md §8.1 axes): visited by the admin role on desktop and phone.
 const CHART_ROUTES = [
   ...['day', 'week', 'month', 'year', '3y', '10y'].flatMap(window => [
     [`chart-activity-${window}`, `/wellbeing/activity?metric=steps&window=${window}&anchor=${YESTERDAY}`],
@@ -129,7 +129,7 @@ async function visit(session, role, name, path, options = {}, shots = []) {
   console.log(`  ✓ ${where}`);
 }
 
-/** Every rendered chart (§9.1) has at least two labelled ticks on each axis, and the labels of
+/** Every rendered chart (web-app.md §8.1) has at least two labelled ticks on each axis, and the labels of
  * one axis do not overlap. Returns the number of charts checked. */
 async function checkCharts(page, where) {
   const charts = await page.locator('[data-chart]').evaluateAll(figures => figures.map(figure => {
@@ -238,7 +238,7 @@ async function interactions(browser) {
     if (SHOTS) await user.page.screenshot({ path: 'screenshots/user--activity-workout-heart-rate.png', fullPage: true });
     console.log('  ✓ user workout heart rate');
   }
-  // Sleep timing and stage coverage (wellbeing.md §10): the seed gives the night 6 days ago a
+  // Sleep timing and stage coverage (wellbeing.md §4.2): the seed gives the night 6 days ago a
   // 2-hour stage gap (low_coverage), so the day view names the reason and its bar is faded.
   await visit(user, 'user', 'sleep-day-timing', `/wellbeing/sleep?window=day&anchor=${LAST_WEEK}`);
   {

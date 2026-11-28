@@ -280,7 +280,7 @@ def test_derived_rows_follow_the_rules(env):
     assert (night["sleep_ms"], night["nap_ms"], night["session_count"], night["conflict_count"]) == \
         (int(7.5 * HOUR), HOUR, 2, 2)
     assert set(night["flags"]) == {"overlap_resolved", "inputs_discarded"} and night["method_version"] == "sleep-v6"
-    # wellbeing.md §10: the main session's timing and coverage are stored on the night
+    # wellbeing.md §4.2: the main session's timing and coverage are stored on the night
     assert (night["main_session"], night["utc_offset_minutes"], str(night["stage_coverage"])) == (0, 60, "100.0")
     assert (night["sleep_onset_at"], night["final_wake_at"]) == (datetime(2024, 1, 9, 21, tzinfo=timezone.utc),
                                                                  datetime(2024, 1, 10, 5, tzinfo=timezone.utc))

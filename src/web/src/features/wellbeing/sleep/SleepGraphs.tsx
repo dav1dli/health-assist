@@ -19,7 +19,7 @@ export function SleepLegend() {
 const HYPNOGRAM_HEIGHT = 216;
 
 /** The night's stages over time: stage rows (labelled y ticks with a grid line each) and hour
- * ticks on the night's offset (x), from the shared axes (docs/spec/web-app.md §9.1). */
+ * ticks on the night's offset (x), from the shared axes (docs/reference/web-app.md §8.1). */
 export function Hypnogram({ view, day }: { view: NightView; day: string }) {
   const [active, setActive] = useState<number | null>(null);
   const [box, width] = useWidth<HTMLDivElement>();

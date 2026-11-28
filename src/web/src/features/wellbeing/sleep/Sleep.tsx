@@ -107,7 +107,7 @@ function SleepBody({ data, show }: { data: SleepView; show: (window: Window, anc
   </>;
 }
 
-/** Legend for the nightly bars: what a faded bar means (wellbeing.md §10). */
+/** Legend for the nightly bars: what a faded bar means (wellbeing.md §4.2). */
 function FadedLegend() {
   return <div className="chart-legend"><span><i className="legend-bar"/>Asleep</span>
     <span><i className="legend-bar legend-faded"/>Faded: stage coverage below 80 % of the main session, or inputs of the night discarded</span></div>;

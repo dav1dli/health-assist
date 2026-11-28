@@ -21,7 +21,7 @@ from decimal import Decimal
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-# Method versions written by the refresh (wellbeing.md §3, §7). A refresh replaces every
+# Method versions written by the refresh (wellbeing.md §3.8, §4). A refresh replaces every
 # row of its range whatever the method, so a bump never leaves old rows behind.
 METHODS = {
     "sleep": "sleep-v6",
@@ -38,7 +38,7 @@ MIN_DAY = date(1900, 1, 4)
 MAX_DAY = date(2099, 12, 29)
 MAX_OFFSET_MINUTES = 14 * 60
 
-# Canonical units (data-model.md §9.4). Body weight is always kg.
+# Canonical units (data-model.md §5.2). Body weight is always kg.
 CANONICAL_UNITS = {
     "body_weight": "kg",
     "body_composition.muscle_mass": "kg",
@@ -202,7 +202,7 @@ def mean(values: list[Decimal]) -> Decimal:
 
 def split_at_midnight(start: datetime, end: datetime, value: Decimal, offset_minutes: int) -> list[dict]:
     """Split an interval value at local midnight, proportionally to duration (wellbeing.md
-    §7: an activity interval crossing midnight is split instead of dropped). Returns
+    §3.3: an activity interval crossing midnight is split instead of dropped). Returns
     ``[{day, start_at, end_at, value, flags}]``; pieces carry ``split_at_midnight`` when a
     split happened. The parts add up to ``value`` exactly (the last piece takes the
     rounding remainder). For the activity importer (deferred) and its tests."""

@@ -1,4 +1,4 @@
-"""Legacy (migrations 001-034) to baseline mapping, as SQL (docs/spec/legacy-mapping.md).
+"""Legacy (migrations 001-034) to baseline mapping, as SQL (docs/migration/legacy-mapping.md).
 
 One SELECT per carried baseline table. Each SELECT reads the legacy database and returns
 exactly the baseline columns, in baseline column order, so its COPY output can be loaded

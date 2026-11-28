@@ -1,6 +1,6 @@
 """Sleep: derivation (METHOD ``sleep-v6``) and reads.
 
-Derivation rules (wellbeing.md §3.1 with the §7 defaults and §10):
+Derivation rules (wellbeing.md §4.1 with the §3 defaults and §4.2):
 
 * Inputs: preferred, valid wellbeing ``sleep.session`` (value ``recorded_sleep_session``)
   and ``sleep.stage`` observations with unit ``interval``, any ingest source. Series =
@@ -21,7 +21,7 @@ Derivation rules (wellbeing.md §3.1 with the §7 defaults and §10):
   asleep stage), awake/nap/unknown (recorded as their own values).
 * Main session (stored as ``main_session``): most asleep time, then the longer session,
   then the lower ordinal (``main_session()``; the UI uses the stored ordinal).
-* Timing of the main session (§10): ``sleep_onset_at`` = start of its first asleep stage
+* Timing of the main session (§4.2): ``sleep_onset_at`` = start of its first asleep stage
   ("fell asleep"), ``final_wake_at`` = end of its last asleep stage ("woke up"; awake time
   after it is excluded); both NULL without an asleep stage. ``utc_offset_minutes`` = the
   main session's offset (the night's local clock).
@@ -347,7 +347,7 @@ SERIES = series.SeriesTable(
                   count(*) FILTER (WHERE 'low_coverage' = ANY(t.flags)) AS low_coverage_days,
                   count(*) FILTER (WHERE 'inputs_discarded' = ANY(t.flags)) AS inputs_discarded_days""")
 
-# Flags that fade a night or bucket in the UI (wellbeing.md §10); the others are hints only.
+# Flags that fade a night or bucket in the UI (wellbeing.md §4.2); the others are hints only.
 FADED_FLAGS = ("low_coverage", "inputs_discarded")
 FLAG_REASONS = {
     "low_coverage": "stages cover less than 80 % of the main session",
@@ -435,7 +435,7 @@ def _sessions(conn, subject, day, source):
 
 def main_session(sessions: list[dict]) -> int | None:
     """The night's main session: most asleep time, then the longer session, then the lower
-    ordinal (wellbeing.md §3.1). Naps never count as asleep."""
+    ordinal (wellbeing.md §4.1). Naps never count as asleep."""
     if not sessions:
         return None
     best = min(sessions, key=lambda s: (-s["asleep_ms"], -(s["end_at"] - s["start_at"]), s["ordinal"]))

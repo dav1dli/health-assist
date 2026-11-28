@@ -95,7 +95,7 @@ function WeightBody({ data, show }: { data: WeightView; show: Show }) {
   </>;
 }
 
-/** The §9 point-series reading aid under weight, composition, heart-rate and SpO₂ charts. */
+/** The §8 (web-app.md) point-series reading aid under weight, composition, heart-rate and SpO₂ charts. */
 function PointHint() {
   return <p className="hint">Every measured value has a marker; a dashed line crosses a period longer than a week without measurements. Empty periods are not zero.</p>;
 }

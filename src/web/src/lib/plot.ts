@@ -59,7 +59,7 @@ export function weightedMean<T>(items: T[], value: (item: T) => number | null, w
   return weights ? total / weights : null;
 }
 
-// ---- Point series (docs/spec/web-app.md §9) ------------------------------------------------------
+// ---- Point series (docs/reference/web-app.md §8) ------------------------------------------------------
 
 /** How the measured slots of a point series are joined: `solid` runs of slot indices drawn as
  * one line, `dashed` single connections across a gap longer than the expected interval, and a
@@ -91,7 +91,7 @@ export function pointMaxStep(resolution: string, expectedDays = 7): number {
   return Math.max(1, Math.floor(expectedDays / slotDays));
 }
 
-// ---- Blood pressure bars (docs/spec/web-app.md §9) -----------------------------------------------
+// ---- Blood pressure bars (docs/reference/web-app.md §8) -----------------------------------------------
 
 export type BpBarInput = { systolic: number; diastolic: number; systolicMax?: number | null; diastolicMin?: number | null; count?: number };
 export type BpBarGeometry = {

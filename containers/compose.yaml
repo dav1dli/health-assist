@@ -12,7 +12,7 @@
 #   hermes-register                           profile agent-setup (one-off: MCP registration)
 #   tools                                     profile tools   (the CLI: docker compose run --rm tools ...)
 #
-# Networks (docs/spec/overview.md): database, proxy and agent are internal (no internet);
+# Networks (docs/design.md): database, proxy and agent are internal (no internet);
 # ingress carries the published proxy ports (and oauth2-proxy's calls to Google);
 # model_egress is Hermes's only way out. Only the proxy publishes ports.
 
@@ -109,7 +109,7 @@ services:
     volumes:
       - ${HEALTH_PRIVATE_DIR:-../private}/documents:/documents:ro
     # No depends_on postgres: the app starts with the database down and shows
-    # "database unavailable" until it is reachable (web-app.md §4.4).
+    # "database unavailable" until it is reachable (web-app.md §7).
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8600/api/healthz', headers={'Host': '127.0.0.1'}), timeout=3).close()"]
       interval: 10s

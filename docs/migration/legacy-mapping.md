@@ -1,9 +1,12 @@
-# Legacy to Baseline Mapping
+# Legacy to Baseline Mapping (temporary)
+
+**Temporary.** Used only by `bundle export-legacy` during the migration from the legacy app
+([README.md](README.md)); removed at cutover.
 
 This file maps the legacy schema (state after legacy migrations 001–034) to the baseline
 in `src/db/schema/001_baseline.sql`. It is the contract for the bundle exporter (reads the
 legacy database) and the bundle importer (loads the baseline). Scope and rules come from
-[data-model.md](data-model.md) §9.
+[reference/data-model.md](../reference/data-model.md).
 
 ## 1. General rules
 

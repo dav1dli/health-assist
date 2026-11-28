@@ -1,4 +1,4 @@
-"""Bundle container: AES-256 encrypted ZIP with a manifest (docs/spec/bundle.md).
+"""Bundle container: AES-256 encrypted ZIP with a manifest (docs/reference/bundle.md).
 
 Everything streams: members are written and read in chunks, and their SHA-256 is
 computed on the way, so no plaintext copy of a member ever touches the disk.

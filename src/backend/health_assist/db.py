@@ -1,6 +1,6 @@
 """Database access: one login per purpose, lazy pools, and the database state check.
 
-Logins (data-model.md §9.2): ``migrator``, ``agent``, ``web_read``, ``web_write`` and
+Logins (data-model.md §4): ``migrator``, ``agent``, ``web_read``, ``web_write`` and
 ``stats_writer``, each connecting as ``health_<login>`` with the password read from its
 ``HEALTH_DB_<LOGIN>_PASSWORD_FILE``. Read-only logins (``agent``, ``web_read``) also ask
 for read-only sessions on the client side, as a second layer under the role setting.

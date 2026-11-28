@@ -90,7 +90,7 @@ export type Series<B> = {
   start: string; end: string; resolution: string; sources: Source[]; sources_truncated: boolean;
   selected_source: string | null; auto_rule: string | null; buckets: (BucketBase & B)[];
 };
-/** The night's clock (wellbeing.md §10): instants are ISO with the night's offset, `*_local`
+/** The night's clock (wellbeing.md §4.2): instants are ISO with the night's offset, `*_local`
  * is "HH:MM" on that clock; null without an asleep stage (or for a bucket of several nights). */
 export type SleepTimingFields = {
   sleep_onset_at: string | null; sleep_onset_local: string | null; final_wake_at: string | null; final_wake_local: string | null;

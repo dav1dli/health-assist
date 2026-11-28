@@ -3,8 +3,8 @@
 // keyboard accessible: the chart is one focusable element, arrow keys move between
 // slots/samples, Enter selects, and the active value is read out in a live region above the
 // plot. Each chart sits in its own error boundary, so one failing chart shows an inline error
-// instead of blanking the app. Drawing rules: docs/spec/web-app.md §9; axes, ticks and grid
-// (§9.1) come from lib/ticks.ts through `Axes`, which every chart (also the sleep graphs) uses.
+// instead of blanking the app. Drawing rules: docs/reference/web-app.md §8; axes, ticks and grid
+// (§8.1) come from lib/ticks.ts through `Axes`, which every chart (also the sleep graphs) uses.
 
 import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { bpBar, pointLinks, scale } from '../lib/plot.ts';
@@ -40,7 +40,7 @@ export function useWidth<T extends HTMLElement>(fallback = 640) {
   return [ref, width] as const;
 }
 
-// ---- Axes (docs/spec/web-app.md §9.1) ----------------------------------------------------------
+// ---- Axes (docs/reference/web-app.md §8.1) ----------------------------------------------------------
 
 export type Margin = { left: number; right: number; top: number; bottom: number };
 export type XTick = { x: number; main: string; sub: string | null };

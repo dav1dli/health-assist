@@ -1,4 +1,4 @@
-"""The subject profile, shared by clinical and wellbeing views (wellbeing.md §4).
+"""The subject profile, shared by clinical and wellbeing views (wellbeing.md §5).
 
 A profile belongs to one subject and is made of:
 
@@ -11,7 +11,7 @@ A profile belongs to one subject and is made of:
 | activity goals  | ``profile.activity_goal_entries``  | latest revision, else ``DEFAULT_ACTIVITY_GOALS``       |
 
 "Today" is the current date in the subject's home time zone, computed by the database.
-Muscle mass is not part of the profile: it is a body measurement (wellbeing.md §8;
+Muscle mass is not part of the profile: it is a body measurement (wellbeing.md §4.7;
 migration 003 removed the legacy per-day table).
 
 Writes go through the SECURITY DEFINER functions of the baseline with optimistic

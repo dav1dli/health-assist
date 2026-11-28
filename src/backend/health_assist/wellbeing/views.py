@@ -2,7 +2,7 @@
 
 ``view(conn, subject, metric, window, anchor, ...)`` answers ``GET
 /api/wellbeing/{metric}/view?window=&anchor=`` with everything one chart needs: the
-period bounds, the series at the window's resolution (wellbeing.md §3.7), the sources,
+period bounds, the series at the window's resolution (wellbeing.md §7.4), the sources,
 the extent, goals or reference, and the extra parts of the window (Day detail, sleep
 comparison period and timing).
 

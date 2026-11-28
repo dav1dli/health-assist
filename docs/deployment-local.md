@@ -2,7 +2,7 @@
 
 From zero to a running Health Assist on one Linux host or a Mac with Docker. Everything runs in
 Docker Compose; the host needs no Python or Node. Every command block says where it runs. "Host"
-always means a shell in the repository root.
+always means a shell in the repository root. How the parts fit together: [design.md](design.md).
 
 ## 1. What runs
 
@@ -13,7 +13,7 @@ always means a shell in the repository root.
 | `agent-api` | health-assist | Read-only REST/MCP API for Hermes (`health-assist agent serve`) | `database` and internal `agent` networks |
 | `worker` | health-assist | Job worker (`health-assist jobs worker`) | — |
 | `proxy` | nginx | TLS front door: main listener (Google sign-in) and local-admin listener (Basic Auth) | published ports |
-| `oauth2-proxy` | oauth2-proxy | Google sign-in (profile `google`) | `proxy` |
+| `oauth2-proxy` | oauth2-proxy | Google sign-in (profile `google`) | `proxy`; reaches Google through `ingress` |
 | `hermes` | hermes-agent | Telegram chat agent (profile `agent`), volume `<project>_hermes_home` | `agent` + `model_egress` |
 | `tools` | health-assist | The operator CLI (profile `tools`): `docker compose run --rm tools <command>` | `database` |
 
@@ -163,7 +163,7 @@ seconds; `access revoke EMAIL` disables an account (kept for the audit).
 
 Hermes (pinned `nousresearch/hermes-agent:v0.22.2` by digest) runs on the internal `agent`
 network with the agent API and on `model_egress` for the LLM provider and Telegram; it gets no
-database credentials. Material and its tests: [agent/README.md](../agent/README.md).
+database credentials. Material, policy and tests: [components/hermes.md](components/hermes.md).
 
 ```sh
 # host: one-time setup (interactive; provider keys and Telegram bot token are entered here
@@ -257,7 +257,7 @@ Expected: `postgres`, `web`, `agent-api`, `proxy` are `running (healthy)`, `work
 # host
 docker compose run --rm tools db status
 ```
-Expected: `database: ok`, `schema version: 006_sleep_coverage` (the latest file), `pending: none`.
+Expected: `database: ok`, `schema version:` the newest file in `src/db/schema/`, `pending: none`.
 
 ```sh
 # host
@@ -285,7 +285,7 @@ Expected: every file `present (0600)`; only `oauth2_client_secret`/`oauth2_allow
 # host (asks for the local admin password)
 curl -sk -u admin https://localhost:9443/api/status
 ```
-Expected: `{"app_version":"…","database":"ok","schema_version":"006_sleep_coverage"}`.
+Expected: `{"app_version":"…","database":"ok","schema_version":"<newest schema file>"}`.
 
 ```sh
 # host
@@ -300,7 +300,7 @@ enabled on this host …` (503); with it, `curl -sk https://HOST:8443/api/me` pr
 # host
 docker compose run --rm tools agent smoke
 ```
-Expected: one `ok` line per check and finally `{"status": "passed", "checks": 28, "failed": []}`.
+Expected: one `ok` line per check and finally `{"status": "passed", "checks": N, "failed": []}`.
 
 ```sh
 # host
@@ -320,7 +320,7 @@ listed as `succeeded`, `ON DISK yes`.
 
 | Who | Sign in at | Expected |
 |---|---|---|
-| Local admin | `https://localhost:9443/` (Basic Auth) | Menu has App usage and Admin (Intake, Data, Operations, Access); subject switcher. Admin › Operations: Database `ok`, Schema `006_sleep_coverage`, Migrations `0 pending`, Job worker `running`, Backups `ok` with the last backup's time, size and file (after §9). |
+| Local admin | `https://localhost:9443/` (Basic Auth) | Menu has App usage and Admin (Intake, Data, Operations, Access); subject switcher. Admin › Operations: Database `ok`, Schema = newest schema file, Migrations `0 pending`, Job worker `running`, Backups `ok` with the last backup's time, size and file (after §9). |
 | Google `admin` | main listener | Same as the local admin. |
 | Google `user` | main listener | App usage only (Overview, Lab results, Documents, Activity, Sleep, Body, Profile) for their subject; Profile editable; no Admin menu, and an Admin URL opened directly shows "Your role does not allow this." |
 | Google `reader` | main listener | Like `user`, but Profile is view-only. |

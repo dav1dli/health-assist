@@ -12,7 +12,7 @@ whether it changes data.
 
 | Where | How |
 |---|---|
-| Tools container (normal operation) | `health-assist <group> <command>` inside the container (e.g. `docker compose run --rm tools health-assist db status`); the image installs the package, and settings and password files come from the container environment |
+| Tools container (normal operation) | `health-assist <group> <command>` inside the container (e.g. `docker compose run --rm tools db status`); the image installs the package, and settings and password files come from the container environment |
 | Host, from a checkout | `pip install -e src/backend` (Python 3.13+), then `health-assist ...`, or without installing: `PYTHONPATH=src/backend python -m health_assist ...` |
 
 Settings are `HEALTH_*` environment variables ([configuration.md](configuration.md)); secrets
@@ -1104,7 +1104,7 @@ health-assist bundle load --bundle private/backup.bundle --password-file private
 
 Export the legacy database (migrations 001-034) as a baseline bundle.
 
-Connects to the legacy database, checks it is at migration 034, runs the preflight checks and maps every carried table to the baseline (docs/spec/legacy-mapping.md). Connection options are required (they name the legacy database). The bundle password is read from --password-file (mode 0600).
+Connects to the legacy database, checks it is at migration 034, runs the preflight checks and maps every carried table to the baseline (docs/migration/legacy-mapping.md). Connection options are required (they name the legacy database). The bundle password is read from --password-file (mode 0600).
 
 - Login: health_migrator (legacy database)
 - Changes data: no

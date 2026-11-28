@@ -1,7 +1,7 @@
 """Heart rate: derivation (METHOD ``heart-rate-v2``) and reads; the sample aggregation is
 shared with SpO2 (spo2.py).
 
-Derivation rules (wellbeing.md §3.4 with the §7 defaults):
+Derivation rules (wellbeing.md §4.5 with the §3 defaults):
 
 * ``heart_rate.dynamic`` samples: preferred, valid wellbeing observations with an instant,
   qualifier ``=``, value > 0. Unit: confirmed ``bpm`` → ``source``; unverified →

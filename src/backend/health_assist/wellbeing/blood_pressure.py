@@ -1,6 +1,6 @@
 """Blood pressure: derivation (METHOD ``bp-v2``) and reads (series, day).
 
-Derivation rules (wellbeing.md §3.3 with the §7 defaults):
+Derivation rules (wellbeing.md §4.4 with the §3 defaults):
 
 * Pairing: systolic and diastolic come from the **same source record**, exactly one of
   each, with the same instant, device, source and ingest source, and 0 < diastolic <

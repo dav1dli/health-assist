@@ -1,15 +1,64 @@
 # Backlog
 
-Open work after the refactor. The refactor itself is tracked in the spec's Target sections.
+Open work, one line per item. Nothing here is implemented. Current behaviour is described in
+[design.md](design.md) and the references.
+
+## Data intake
 
 | Item | Notes |
 |---|---|
-| Intake rework | Web-first upload, extraction and review of new documents; replaces the split chat/web flow ([clinical.md](spec/clinical.md) §9) |
-| Import of new device exports | Designed fresh against the current schema; applies the wellbeing defaults ([wellbeing.md](spec/wellbeing.md) §7) |
-| Clinical stats | Aggregate clinical views in the Clinical menu; design to be added to the spec |
-| Transcription ↔ original link | Bundle-imported transcriptions are not linked in the database to the PDF their records hang off, so a transcription's detail shows no linked observations and its "original" is the transcription file itself; record the link at import and serve the PDF ([web-app.md](spec/web-app.md) §8 Clinical #9, #10) |
+| Intake rework | Web-first upload, extraction, review and filing of new documents; replaces the inactive chat intake material in `agent/` and gives the `import_clinical` job kind a handler (today it fails with `not_implemented`) |
+| Import of new device exports | Designed fresh against the current schema; applies the wellbeing defaults, re-import as upsert by source and time range, summary report; uses the midnight split of [reference/wellbeing.md](reference/wellbeing.md) §3.3 |
+| Assay mapping write path | Propose, decide, apply and revoke mappings; today mappings arrive only through bundles ([reference/clinical.md](reference/clinical.md) §5) |
+| Intake lab results as observations | Decide whether accepted intake lab results become numeric observations directly, not only through assay mappings |
+| Transcription ↔ original link | Record at load which PDF a bundle transcription belongs to, so its detail shows linked observations and its original is the PDF |
+| Intake proposal hashes | Re-verify retained intake proposal hashes (shown as `hash_verified: false`) |
+| Clinical de-duplication | Preference logic between duplicate clinical values; today `is_preferred` is taken as stored |
+
+## Wellbeing
+
+| Item | Notes |
+|---|---|
+| Refresh on home time zone change | Queue a wellbeing refresh when a subject's home time zone changes; today derived stats keep the old zone until refreshed |
+| Time-effective activity goals | Goals with an effective date instead of one current value |
+| Activity refresh | Method column on activity days and a rebuild from source records |
+| Keep rows without device or source | Store them with a quality flag instead of excluding them (`missing_device_or_source`) |
+| Body composition day placement | Place device rows by recorded offset or home time zone instead of the UTC date |
+| Clinical values in Body charts | Show clinical body-composition values as separately marked points |
 | Plausibility ranges | Optional per-subject ranges that flag outlier wellbeing values without dropping them |
+| Unused activity value | Remove or map the never-produced `other` value of `activity_workouts.activity` |
+
+## Web app and agent
+
+| Item | Notes |
+|---|---|
+| Clinical stats | Aggregate clinical views in the Clinical menu; the screen is a placeholder |
 | LLM analysis in dashboards | Analysis panels that call the model with bounded read tools |
 | Web chat | Chat panel in the web app alongside Hermes over Telegram |
-| Row-level security | PostgreSQL RLS per subject as a second layer under backend scoping ([data-model.md](spec/data-model.md) §8) |
-| Cloud deployment | Azure host using the same bundle bootstrap and OIDC sign-in |
+| Unused wellbeing endpoints | Keep or drop the wellbeing endpoints the UI does not call ([reference/web-app.md](reference/web-app.md) §4.7) |
+| Operations live updates | Admin › Operations does not poll job state; a reload shows progress |
+| Multi-subject agent API | One agent API instance answers for one subject today |
+| Agent token rotation | A command for it; today replace the file, re-run `hermes-register`, restart `agent-api` and `hermes` |
+| Agent API defaults | Change the code defaults of `HEALTH_AGENT_URL` and `HEALTH_AGENT_ALLOWED_HOSTS` from `medical-api` to `agent-api` (Compose overrides them) |
+| Agent API metric name length | Align the agent API cap (128 characters) with the schema and web API (200) |
+| Agent API rate limiter | Shared or persistent limiter; today it is in memory per process |
+| Unused Hermes settings | Remove or use `MEDICAL_API_URL` and `MEDICAL_API_TOKEN_FILE` in the `hermes` service |
+| Sign-in redirect | Keep the query string when redirecting after sign-in (today `rd=$uri`) |
+| Other identity providers | Providers other than Google; local non-admin users |
+
+## Platform and operations
+
+| Item | Notes |
+|---|---|
+| Row-level security | PostgreSQL RLS per subject as a second layer under backend scoping; read logins see every subject today |
+| Agent API network | Restrict `agent-api` to the `agent` network, with a separate path for `agent smoke` |
+| Observation provenance constraints | Enforce provenance and domain agreement of `observation_sources` in the schema; today `db check` reports them |
+| Clinical time offsets | Move `health.source_records` and `health.observations` from text `timezone_name` to UTC offset minutes |
+| Bundle schema versions | A mapping step for bundles of an older bundle schema; only `001_baseline` exists |
+| Bundle metadata | ZIP member names and sizes are visible without the password |
+| Deletion and assay locks | Document deletion should also take the assay-review lock once an assay write path exists |
+| Partial restore | Bundle load only into an empty database; no merge or incremental restore |
+| Backup scheduling and off-host copy | Built-in schedule and copy; today host cron and a manual copy |
+| Hermes home backup | The Hermes home volume is not part of bundles or backups |
+| Job queue | Retries, scheduled jobs, cancelling a running job, more than one worker |
+| Cloud deployment | Azure host using the same bundle bootstrap and an OIDC sign-in in front of the app |

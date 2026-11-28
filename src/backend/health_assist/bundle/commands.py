@@ -63,7 +63,7 @@ def add_arguments(command, p):
 
 def _parser():
     parser = argparse.ArgumentParser(prog="python -m health_assist.bundle",
-                                     description="Encrypted Health Assist data bundles (docs/spec/bundle.md)")
+                                     description="Encrypted Health Assist data bundles (docs/reference/bundle.md)")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in HELP.items():
         add_arguments(name, commands.add_parser(name, help=text))

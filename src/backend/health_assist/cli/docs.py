@@ -27,7 +27,7 @@ whether it changes data.
 
 | Where | How |
 |---|---|
-| Tools container (normal operation) | `health-assist <group> <command>` inside the container (e.g. `docker compose run --rm tools health-assist db status`); the image installs the package, and settings and password files come from the container environment |
+| Tools container (normal operation) | `health-assist <group> <command>` inside the container (e.g. `docker compose run --rm tools db status`); the image installs the package, and settings and password files come from the container environment |
 | Host, from a checkout | `pip install -e src/backend` (Python 3.13+), then `health-assist ...`, or without installing: `PYTHONPATH=src/backend python -m health_assist ...` |
 
 Settings are `HEALTH_*` environment variables ([configuration.md](configuration.md)); secrets
