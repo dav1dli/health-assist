@@ -202,6 +202,10 @@ docker compose exec hermes hermes cron create "every 10m" "Work through pending 
 docker compose exec hermes hermes cron list
 ```
 
+`<chat id>` is your own Telegram user id (the private chat with the bot), not the bot's id
+(the number before the colon in the bot token): `TELEGRAM_ALLOWED_USERS` in `/opt/data/.env`
+lists it. Fix a job with `hermes cron edit <job id> --deliver telegram:<chat id>`.
+
 Reading page images needs a vision-capable main model (Hermes passes the image to it), or an
 auxiliary vision model configured in Hermes (`auxiliary.vision`); otherwise the agent only sees
 the OCR text.

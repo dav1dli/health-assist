@@ -178,3 +178,7 @@ operator-specific content (chat links, foreign URLs, long numbers, API keys).
   requests); corrections, imports, assay approvals, reminders and messages are offered as drafts
   only.
 - The Hermes home (provider keys, chat history, memory) is outside the bundle and backups.
+- Hermes's background review (`auxiliary.background_review.enabled`, on by default) may try to
+  patch a skill after a run. The reviewed skills are read-only mounts, so the write fails with
+  `Read-only file system` in the log and nothing changes; set it to `false` in the Hermes home's
+  `config.yaml` to stop the attempts (it also stops automatic memory saving).

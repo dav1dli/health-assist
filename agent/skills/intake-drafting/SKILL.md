@@ -60,4 +60,5 @@ claimable, reply exactly `[SILENT]`.
 
 Never diagnose, interpret results, or comment on treatment. A transcription and a draft are not
 verification: the person reviews every line against the original before anything is filed.
-No patient-specific values belong in this file.
+No patient-specific values belong in this file. This is a reviewed, read-only skill: never edit
+it (writes fail); if a rule seems wrong or missing, say so in one line of your report instead.

@@ -162,3 +162,23 @@ def test_pending_check_script_prints_ids_only():
     text = (AGENT / 'scripts' / 'intake_pending.py').read_text()
     assert "URL = 'http://intake:8001/v1/pending'" in text and 'print(item)' in text
     assert 'import requests' not in text  # standard library only
+
+
+def test_pending_check_reads_the_token_hermes_can_read(tmp_path, monkeypatch):
+    # The Hermes runtime user cannot read the mounted secret file (owner and mode of the host);
+    # the token comes from the environment or from the home's .env written by register_intake.py.
+    spec = importlib.util.spec_from_file_location('intake_pending', AGENT / 'scripts' / 'intake_pending.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    token = 'p' * 48
+    monkeypatch.delenv('MEDICAL_INTAKE_TOKEN', raising=False)
+    monkeypatch.setenv('HERMES_HOME', str(tmp_path))
+    monkeypatch.setattr(module, 'TOKEN_FILE', str(tmp_path / 'missing'))
+    (tmp_path / '.env').write_text('OTHER=1\nMEDICAL_INTAKE_TOKEN=' + token + '\n')
+    assert module.token() == token
+    monkeypatch.setenv('MEDICAL_INTAKE_TOKEN', 'e' * 48)
+    assert module.token() == 'e' * 48
+    monkeypatch.delenv('MEDICAL_INTAKE_TOKEN')
+    (tmp_path / '.env').write_text('MEDICAL_INTAKE_TOKEN=short\n')
+    with pytest.raises(OSError):
+        module.token()
