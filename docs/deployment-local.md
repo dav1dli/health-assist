@@ -173,7 +173,7 @@ docker compose run --rm hermes-register          # registers the medical MCP ser
 # host: in .env set COMPOSE_PROFILES=agent (or google,agent), then
 docker compose up -d hermes
 docker compose exec hermes hermes mcp test medical
-docker compose exec hermes python3 /opt/health-assist/check_skills.py
+docker compose exec -u 10000 hermes python3 /opt/health-assist/check_skills.py
 ```
 
 Use a Telegram private chat with an allowlist of your user ids. The dashboard is published on

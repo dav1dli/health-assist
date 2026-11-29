@@ -2,7 +2,7 @@
 Hermes runtime user: checks that the reviewed skills are discoverable and enabled, that their
 directories are read-only mounts and that the skills parent stays writable.
 
-    docker compose exec hermes python3 /opt/health-assist/check_skills.py
+    docker compose exec -u 10000 hermes python3 /opt/health-assist/check_skills.py
 """
 
 import errno

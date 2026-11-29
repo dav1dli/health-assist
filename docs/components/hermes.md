@@ -117,7 +117,7 @@ docker compose run --rm hermes-register
 # host, repository root: after setting COMPOSE_PROFILES=agent (or google,agent) in .env
 docker compose up -d hermes
 docker compose exec hermes hermes mcp test medical
-docker compose exec hermes python3 /opt/health-assist/check_skills.py
+docker compose exec -u 10000 hermes python3 /opt/health-assist/check_skills.py
 ```
 
 Stop Hermes before changing its configuration (`docker compose stop hermes`). After a token

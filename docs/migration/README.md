@@ -136,3 +136,34 @@ Only after step 7 (and step 8 if a different host is used) is accepted:
    delete its volumes.
 3. Keep the legacy volume and the last legacy dump until the new setup has run without
    problems for an agreed period. Then remove them deliberately.
+
+## Moving Hermes from the legacy app
+
+Done on the target host while both stacks run side by side:
+
+```sh
+# legacy checkout: stop the old Hermes (its volume is kept)
+docker compose stop hermes
+# new checkout: create the new Hermes volume, then copy the old home into it
+docker compose --profile agent create hermes
+docker run --rm --log-driver none --network none \
+  -v <legacy-project>_hermes_home:/from:ro -v health-assist_hermes_home:/to \
+  alpine sh -c 'cp -a /from/. /to/'
+```
+
+Then, in the copy only:
+
+1. In `/opt/data/config.yaml`, remove `medical-intake` from `plugins.enabled` (keep a backup of
+   the file). The legacy intake plugin is not mounted in the new stack.
+2. Remove the empty mount-point folders the legacy bind mounts left behind
+   (`plugins/medical-intake`, `skills/document-intake`, and the two reviewed skill folders,
+   which the new stack mounts again).
+3. `COMPOSE_PROFILES=agent` in `.env`, then
+   `docker compose --profile agent-setup run --rm hermes-register` (points `medical` at
+   `agent-api:8000`; the agent token was carried in the bundle) and `docker compose up -d hermes`.
+4. Remove the legacy intake MCP server:
+   `docker compose exec -u 10000 hermes hermes mcp remove medical_intake`, then
+   `docker compose restart hermes`.
+5. Check: `docker compose exec hermes hermes mcp test medical` (9 tools),
+   `docker compose exec -u 10000 hermes python3 /opt/health-assist/check_skills.py`, the log
+   shows "Connected to Telegram", and a Telegram question is answered from the record.
