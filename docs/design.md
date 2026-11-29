@@ -97,7 +97,7 @@ and only on the host loopback. The web backend and the agent API are never publi
 | Schema | Holds | Kind |
 |---|---|---|
 | `health` | subjects, import runs, source files, source records, observations and their sources, quality issues, documents, document deletions, schema migrations | primary |
-| `intake` | retained intake documents, proposals, decisions and review records; read-only in the app | primary |
+| `intake` | uploads, extracted documents, draft requests, proposals, decisions, review records and an intake audit; written only through `intake.*` functions | primary |
 | `assay` | reviewed assay mapping versions, decisions, applications and revocations | primary |
 | `wellbeing` | activity sources, days, hours, workouts, workout heart rate (primary); per-metric daily stats and samples for sleep, weight, blood pressure, heart rate, SpO₂ (derived) | primary and derived |
 | `profile` | per-subject profile entries, activity goals | primary |
@@ -249,6 +249,7 @@ rows in `ops.jobs`. One worker at a time (advisory lock) runs them in order as
 | `database_check` | connectivity, database state and row counts |
 | `validate_clinical` | structural checks of the clinical evidence |
 | `refresh_wellbeing` | rebuilds derived wellbeing stats for one subject (metric and range optional) |
+| `intake_extract` | extracts the page text of received intake uploads (queued by uploads, not requestable) |
 
 Details: [components/worker-and-jobs.md](components/worker-and-jobs.md).
 
@@ -286,8 +287,9 @@ not part of a bundle. Details: [components/bundles-and-backups.md](components/bu
 ## 7. Limits
 
 - One host, one PostgreSQL database, one active worker. No high availability.
-- Documents and device data enter through bundles. There is no upload of new documents and
-  no import of new device exports yet.
+- Device data enters through bundles; there is no import of new device exports yet.
+  Clinical documents enter through bundles or intake, whose write path and extraction job
+  exist but whose web and chat entry points are not wired yet ([spec/intake.md](spec/intake.md)).
 - Per-subject scoping is enforced in the backend, not by PostgreSQL row-level security.
 
 Open work: [backlog.md](backlog.md).

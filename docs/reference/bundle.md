@@ -61,6 +61,7 @@ A bundle whose `schema` is not `001_baseline` is refused. Every schema file in
 |---|---|---|
 | `LAYOUT_COMPATIBLE_MIGRATIONS` | Carried tables keep the `001_baseline` columns | `001_baseline`, `002_admin_jobs`, `004_wellbeing`, `005_backups`, `006_sleep_coverage` |
 | `TABLE_REMOVING_MIGRATIONS` | Only removes carried tables (§4.2) | `003_profile_without_muscle_mass` (removes `profile.muscle_mass_entries`) |
+| `TABLE_ADDING_MIGRATIONS` | Only adds carried tables (§4.3) | `007_intake_write` (adds `intake.uploads`, `intake.draft_requests`, `intake.events`) |
 
 A unit test (`test_every_schema_file_is_classified_for_bundles` in
 `tests/backend/test_admin_unit.py`) requires every schema file to be in exactly one list,
@@ -172,6 +173,20 @@ Secrets are the files named by `--secret`; `backup create` carries the set liste
 | `load` of a bundle without the member into a database with the table | Table stays empty |
 
 Any other table missing from the target is an error (schema not applied).
+
+### 4.3 Added tables
+
+`intake.uploads`, `intake.draft_requests` and `intake.events` are carried tables added by
+`007_intake_write` (`tables.ADDED_TABLES`). Bundles stay `001_baseline` bundles.
+
+| Case | Behaviour |
+|---|---|
+| `export` from a database with the tables | Written as usual |
+| `export` from a database before `007` | Omitted from the manifest; the progress output says so |
+| `export-legacy` | Never written (the legacy database has no such tables) |
+| `load` of a bundle without the members | Tables stay empty |
+| `load` into a database before `007`, member empty | Skipped (`empty, added by 007_…, not applied in the target; skipped`) |
+| `load` into a database before `007`, member has rows | Refused before anything is written: migrate the target first |
 
 ### 4.3 Never carried
 

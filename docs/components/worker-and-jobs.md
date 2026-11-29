@@ -25,10 +25,13 @@ jobs; they never run them. Every transition is audited.
 | `database_check` | none (system job) | none | Connectivity, login, server version, database state, schema version, row counts. Fails `validation_failed` when the schema is not at the newest file. |
 | `validate_clinical` | one subject, or none for all | none | `validation.validate_clinical`; fails `validation_failed` when a check fails |
 | `refresh_wellbeing` | required (API and CLI default: the default subject) | `metric`: `all`, `sleep`, `weight`, `blood_pressure`, `heart_rate`, `spo2`; optional `start` and `end` (`YYYY-MM-DD`, both or neither, at most 3661 days) | `wellbeing.refresh.refresh` (§2.6) |
+| `intake_extract` | none (system job) | none | `intake.worker.extract_uploads`: page text of every received intake upload (§2.7) |
 
-`operations.REQUESTABLE_KINDS` and `jobs.REGISTRY` list exactly these three. The schema
-also accepts `import_clinical`; it cannot be requested through the web or CLI and has no
-handler, so such a job fails with `not_implemented`.
+`operations.REQUESTABLE_KINDS` lists the first three; `jobs.REGISTRY` also has
+`intake_extract`, which only `intake.receive_upload()` and `intake.retry_extraction()` queue
+(at most one queued, outside the four-job limit, so an upload is never refused for a busy
+queue). The schema also accepts `import_clinical`; it cannot be requested through the web
+or CLI and has no handler, so such a job fails with `not_implemented`.
 
 ### 2.2 Tables
 
@@ -128,6 +131,28 @@ uses it after a bundle load.
 | `jobs worker` | `health_stats_writer` | Run jobs until stopped; `--poll-seconds` (0.1–3600), `--max-jobs N` |
 | `stats refresh` | `health_stats_writer` | Refresh directly (§2.6) |
 
+
+### 2.7 Intake extraction
+
+`intake_extract` claims uploads (`intake.claim_extraction()`, oldest first, also those left
+`extracting` by a crash), extracts each outside a transaction and records the pages
+(`intake.record_extraction()`) or a failure code (`intake.fail_extraction()`). The fourth
+claim of the same upload fails it with `extraction_error`. A failing file never fails the
+job; the result is `{extracted, failed, failure_codes}`.
+
+| Media type | Method |
+|---|---|
+| Markdown (`.md`) | UTF-8 text in sections of at most 30 000 characters (`markdown_text`) |
+| PDF | per page the text layer (`pdftotext`); a page without text is rendered (`pdftoppm`, 2500 px) and recognized with `tesseract -l deu+eng` (`pdf_text`, `local_ocr`, `pdf_text_and_local_ocr`) |
+| JPEG, PNG | EXIF rotation, RGB, at most 2500 px (Pillow), then `tesseract` (`local_ocr`) |
+
+Untrusted bytes are parsed only in a child process (`python -I -m
+health_assist.intake.extract`) with an address-space limit of 1.5 GiB, a CPU limit of 600 s,
+a file-size limit and no settings or secrets in its environment; each tool call has 60 s.
+Limits: 30 pages, 30 000 characters per page, 20 million pixels, no encrypted PDFs, no
+animated images. Failure codes: `unsupported_file`, `encrypted_pdf`, `too_many_pages`,
+`unreadable`, `too_much_text`, `extraction_error`. The worker container has 1 GB of memory
+and a 128 MB `/tmp` for this.
 ## 3. Configuration
 
 | Setting | Use |

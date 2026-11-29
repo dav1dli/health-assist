@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Backend tests (unit + database integration) in throwaway containers, synthetic data only.
 #
-#   1. builds the test image ha-core-test:latest (python:3.13-slim + src/backend[test]);
+#   1. builds the test image ha-core-test:latest (python:3.13-slim + the intake OCR tools +
+#      src/backend[test]);
 #   2. starts PostgreSQL 17 (ha-core-test-db) with the login password files that
 #      src/db/roles.sql reads; each integration test creates its own database;
 #   3. runs pytest in ha-core-test-runner on the same network, with the repository mounted
@@ -48,6 +49,8 @@ step "test image $IMAGE"
 docker build -q -t "$IMAGE" -f - "$ROOT/src/backend" >/dev/null <<'EOF' || fail "image build"
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_ROOT_USER_ACTION=ignore
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends poppler-utils tesseract-ocr \
+        tesseract-ocr-deu tesseract-ocr-eng >/dev/null && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml /build/pyproject.toml
 COPY health_assist /build/health_assist
 RUN pip install -q "/build[test]" && rm -rf /build

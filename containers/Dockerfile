@@ -24,6 +24,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp \
     HEALTH_SCHEMA_DIR=/opt/health-assist/schema \
     HEALTH_STATIC_DIR=/opt/health-assist/web
+# Intake extraction (worker): PDF text layer and rendering (poppler), OCR in German and English.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-deu tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
 COPY src/backend/pyproject.toml /build/pyproject.toml
 COPY src/backend/health_assist /build/health_assist
 # PyYAML only for agent/register_medical_mcp.py (Hermes configuration); not a backend dependency.

@@ -20,13 +20,17 @@ describes them only where clinical behaviour depends on them.
 
 ## 2. How clinical data enters
 
-Clinical data enters **only** through a bundle: `bundle load` copies the carried tables
-into an empty baseline database in one transaction, and `--files-out` writes the bundle's
-evidence files (the documents tree). See [bundle.md](bundle.md) and
-[bundles-and-backups](../components/bundles-and-backups.md).
+Clinical data enters in two ways:
 
-There is no clinical importer, no document upload, no intake write path and no assay
-mapping write path in this repository. The `import_clinical` job kind is still accepted
+- **Bundle:** `bundle load` copies the carried tables into an empty baseline database in
+  one transaction, and `--files-out` writes the bundle's evidence files (the documents
+  tree). See [bundle.md](bundle.md) and [bundles-and-backups](../components/bundles-and-backups.md).
+- **Intake:** an uploaded document is extracted, drafted, reviewed and, when accepted,
+  filed as a document with its medication, pharmacy and laboratory lines as written (§9).
+  Intake never creates observations.
+
+There is no clinical observation importer and no assay mapping write path in this
+repository. The `import_clinical` job kind is still accepted
 by `ops.request_job()` for history but has no handler; the worker fails it with
 `not_implemented` (`jobs.py`). Manual body measurements are wellbeing data
 (`ingest_source = 'manual_entry'`), not clinical.
@@ -356,31 +360,49 @@ observations, documents, accepted intakes, deleted documents).
 | `health-assist db check [--subject KEY] [--json]` (exit 1 on a failed check; default: every subject) | `health_web_read` |
 | Job `validate_clinical` (`jobs request validate_clinical`, or `POST /api/admin/jobs`); fails with `validation_failed` | `health_stats_writer` (worker) |
 
-## 9. Intake view
+## 9. Intake
 
-Retained intake data (uploads, proposals, decisions) is readable; nothing writes it. The
-view (`intake.py`, `health_web_read`) lists the approval queue, opens one upload with
-its latest proposal and decisions, and returns the original. There are no decision,
-upload or proposal writes.
+An upload goes through extraction, one or more draft proposals and a human decision; an
+accepted proposal is filed. Design: [../spec/intake.md](../spec/intake.md). Package
+`health_assist.intake` (`view` reads as `health_web_read`; `store` writes through the
+`intake.*` SQL functions as `health_web_write`; the worker extracts as
+`health_stats_writer`). Tables and functions: [data-model.md](data-model.md) §3.3.
+
+| Step | What happens |
+|---|---|
+| Upload | PDF, JPEG, PNG or UTF-8 Markdown (`.md`), at most 10 MiB, recognized by content; the file name loses any path. The database computes the SHA-256; the same bytes for the same subject return the existing upload. Queues `intake_extract`. |
+| Extraction | The worker stores the page text (at most 30 pages) and the method, or a failure code ([../components/worker-and-jobs.md](../components/worker-and-jobs.md) §2.7). A failed upload can be retried. |
+| Draft request | Asks the agent to draft, or to revise the latest revision with a note; records the requester's consent to send the page text to the configured model. One open request per upload. The agent claims it for 20 minutes, at most three times. |
+| Proposal | Validated by the proposal model (`intake/model.py`): every line quotes its page verbatim, laboratory context appears literally, unknowns stay null, an indication needs a source attribution, a missing currency becomes `EUR` with a clarification. Hashed canonically (the same hash as the retained proposals). A person's revision is labelled `human_form` and supersedes an open request. |
+| Decision | `accept`, `reject` or `defer` on the latest revision, bound to the upload hash, revision and proposal hash the reviewer saw. The stored proposal is re-hashed first. Accepting a proposal with clarifications must acknowledge them. Accepted uploads are immutable. |
+| Filing (accept) | Source file `intake/<sha256>.<ext>` (clinical, `reviewed_medical`, `kind` = document type), a `health.documents` text with the proposal and the page text, `health.accepted_intakes`, medication orders, pharmacy sale and items, laboratory lines as written. Intake lab results are not observations (§10). |
+| File as unverified | The page text as an `unverified_document` without structured facts, for search; idempotent. |
+
+Every step is recorded in `intake.events` (actor, revision, codes and counts).
 
 Queue states (latest proposal revision of each active upload):
 
 | Status | Condition | In the queue |
 |---|---|---|
-| `awaiting_draft` | Upload stored, no proposal | yes |
+| `extracting` | Upload received, page text not extracted yet | yes |
+| `extraction_failed` | The worker could not extract it (`failure_code`) | yes |
+| `draft_requested` | An open draft request waits for the agent | yes |
+| `drafting` | The agent claimed the open request | yes |
+| `draft_failed` | The latest draft request failed and nothing newer exists | yes |
+| `awaiting_draft` | Page text stored, no proposal | yes |
 | `pending` | Latest revision has no decision | yes |
 | `needs_review` | Latest decision is `defer` or `correct` | yes |
-| `rejected` | Latest decision is `reject` | no |
+| `rejected` | Latest decision is `reject` (queued again with an open draft request) | no |
 | `accepted` | Row in `health.accepted_intakes` | no |
 
 | Rule | Detail |
 |---|---|
 | Ordering | Display date (proposal `document_date`, else pharmacy `sale_date`, else receive date) newest first |
 | Filters | `start`, `end`, `kind` (`laboratory`, `prescription`, `pharmacy_receipt`, `other`), `query` (filename or title, at most 200), `limit` 1-100 (50), `offset` 0-100000 |
-| Queue item | Upload id, hashes, filename, media type, revision, title, kind, display date, status, review intent count, clarification count |
-| Detail | Upload metadata (no page text), bytes, page count, extraction method, latest proposal with payload, accepted snapshot, all decisions, chat review intents |
+| Queue item | Upload id, hashes, filename, media type, revision, title, kind, display date, status, failure code, draft request, review intent count, clarification count |
+| Detail | Upload metadata (no page text), bytes, page count, extraction method, latest proposal with payload and `hash_verified`, accepted snapshot, filed document, decisions, draft requests, events, chat review intents; for an upload not extracted yet: its status and failure code |
+| Pages | The extracted page text (untrusted document content), separately |
 | Original | Verified against the stored SHA-256 before it is returned; mismatch 409 `integrity_failed` |
-| Proposal hash | Reported as stored (`hash_verified: false`); not re-hashed |
 | Deleted uploads | Hidden from the queue; detail and original answer 410 `document_deleted` |
 
 | Entry point | Role / login |
@@ -391,14 +413,15 @@ Queue states (latest proposal revision of each active upload):
 | `health-assist intake list`, `intake show UPLOAD_ID [--json]` | `health_web_read` |
 
 Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`, 400
-`invalid_filter`. Former decision paths match no route and answer 404.
+`invalid_filter`. The web and Telegram entry points for uploads, draft requests and
+decisions are not wired yet ([../spec/intake.md](../spec/intake.md) §7); former decision
+paths match no route and answer 404.
 
 ## 10. Limits and known gaps
 
 | Limit | Detail |
 |---|---|
-| Bundle-only ingestion | No clinical importer, upload or intake write path exists; new clinical data cannot be added to a running database. The `import_clinical` job kind fails with `not_implemented` |
-| No intake decisions | The intake view is read-only; uploads in the queue cannot be accepted, rejected or corrected |
+| No clinical importer | Clinical observations arrive only by bundle; new documents arrive through intake (§9), whose web and chat entry points are not wired yet. The `import_clinical` job kind fails with `not_implemented` |
 | No assay mapping writes | Mappings cannot be proposed, decided, applied or revoked; the `assay_review` lock is registered but unused |
 | Transcription and original are not linked | A bundle-loaded transcription document and the original PDF are separate source files with no link in the schema. The transcription's detail shows no linked observations (they cite the PDF's records), and its "original" is the transcription Markdown file, not the PDF |
 | Intake lab results are not observations | They appear only through reviewed assay mappings, never in coverage, history or summary of observations |

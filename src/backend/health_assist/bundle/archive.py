@@ -34,8 +34,18 @@ LAYOUT_COMPATIBLE_MIGRATIONS = ("001_baseline", "002_admin_jobs", "004_wellbeing
 TABLE_REMOVING_MIGRATIONS = {
     "003_profile_without_muscle_mass": ("profile.muscle_mass_entries",),
 }
+# Applied schema files that add new carried tables (and change no column of a table a
+# 001_baseline bundle carries). Bundles stay SCHEMA bundles: export from such a database
+# includes the added tables; a bundle without them loads with the tables left empty; a
+# bundle with rows in them needs a target at that migration or later (bundle/load.py).
+# 007_intake_write adds intake.uploads, intake.draft_requests and intake.events and widens
+# the ops.jobs kind check ('intake_extract').
+TABLE_ADDING_MIGRATIONS = {
+    "007_intake_write": ("intake.uploads", "intake.draft_requests", "intake.events"),
+}
 # Every schema file a SCHEMA bundle can be exported from or loaded into.
-BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)))
+BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)
+                                            + tuple(TABLE_ADDING_MIGRATIONS)))
 SOURCES = ("legacy-034", "health-assist")
 MANIFEST = "manifest.json"
 CHUNK = 1 << 20

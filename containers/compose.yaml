@@ -147,6 +147,10 @@ services:
       HEALTH_WORKER_POLL_SECONDS: ${HEALTH_WORKER_POLL_SECONDS:-5}
     secrets:
       - postgres_stats_writer_password
+    # Intake extraction renders PDF pages and runs tesseract in a child process: more
+    # memory and a larger /tmp than the other services.
+    mem_limit: 1g
+    tmpfs: ["/tmp:mode=1777,size=128m"]
     # SIGTERM stops the worker after the current job; a job cut off here is marked
     # interrupted by the next worker.
     stop_grace_period: 120s

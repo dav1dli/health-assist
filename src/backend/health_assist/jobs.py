@@ -19,6 +19,7 @@ raise ``JobFailed(error_code, result)``. Any other exception fails the job with
 | database_check    | connectivity, database state and row counts                              |
 | validate_clinical | ``validation.validate_clinical``; ``validation_failed`` when a check fails |
 | refresh_wellbeing | ``wellbeing.refresh.refresh`` for the job's subject (metric, optional range) |
+| intake_extract    | ``intake.worker.extract_uploads``: page text of every received upload; queued by uploads |
 
 A queued kind without a handler (e.g. ``import_clinical`` from history) also fails with
 ``not_implemented``.
@@ -40,6 +41,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import db, migrate, validation
+from .intake import worker as intake_worker
 from .wellbeing import refresh as wellbeing_refresh
 from .config import Settings
 
@@ -129,10 +131,17 @@ def refresh_wellbeing(ctx: JobContext) -> dict:
         raise JobFailed("validation_failed", {"message": str(exc)}) from None
 
 
+def intake_extract(ctx: JobContext) -> dict:
+    """Extract the page text of every received intake upload (intake/worker.py). Result:
+    counts of extracted and failed uploads and the failure codes; never content."""
+    return intake_worker.extract_uploads(ctx.conn, worker_actor())
+
+
 REGISTRY: dict[str, Handler] = {
     "database_check": database_check,
     "validate_clinical": validate_clinical,
     "refresh_wellbeing": refresh_wellbeing,
+    "intake_extract": intake_extract,
 }
 
 

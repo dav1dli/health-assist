@@ -125,7 +125,8 @@ def export_legacy(conn, args, password, progress=print):
                 problems.append(f"  {table}: {count} row(s) violate '{rule}'")
         if problems:
             raise BundleError("legacy data does not fit the baseline (nothing was written):\n" + "\n".join(problems))
-    queries = [(name, sql.SQL(legacy_mapping.mapping_sql(name))) for name in tables.CARRIED_TABLES]
+    queries = [(name, sql.SQL(legacy_mapping.mapping_sql(name))) for name in tables.CARRIED_TABLES
+               if name not in tables.ADDED_TABLES]
     return _write_bundle(conn, args, password, "legacy-034", queries,
                          [legacy_mapping.BUNDLE_SUBJECT], progress)
 
@@ -147,6 +148,8 @@ def export_current(conn, args, password, progress=print):
                 names.append(name)
             elif name in tables.REMOVED_TABLES:
                 progress(f"table {name}: removed by {tables.REMOVED_TABLES[name]}; not exported")
+            elif name in tables.ADDED_TABLES:
+                progress(f"table {name}: added by {tables.ADDED_TABLES[name]}, not applied here; not exported")
             else:
                 raise BundleError(f"database has no table {name}; is the schema applied?")
     queries = [(name, sql.SQL("SELECT * FROM {}").format(quote_table(name))) for name in names]

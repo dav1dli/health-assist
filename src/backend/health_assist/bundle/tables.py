@@ -13,8 +13,11 @@ CARRIED_TABLES = (
     "health.observation_sources",
     "health.quality_issues",
     "health.documents",
+    "intake.uploads",
     "intake.documents",
     "intake.proposals",
+    "intake.draft_requests",
+    "intake.events",
     "intake.decisions",
     "intake.review_cards",
     "intake.review_intents",
@@ -51,6 +54,15 @@ CARRIED_TABLES = (
 # migration (archive.TABLE_REMOVING_MIGRATIONS): table -> migration that removed it.
 REMOVED_TABLES = {
     "profile.muscle_mass_entries": "003_profile_without_muscle_mass",
+}
+
+# Carried tables added by a migration after 001_baseline (archive.TABLE_ADDING_MIGRATIONS):
+# table -> migration that added it. A bundle without them still loads (they stay empty);
+# a database before that migration exports without them.
+ADDED_TABLES = {
+    "intake.uploads": "007_intake_write",
+    "intake.draft_requests": "007_intake_write",
+    "intake.events": "007_intake_write",
 }
 
 # Subjects are upserted (the baseline seeds 'default'), not required to be empty.

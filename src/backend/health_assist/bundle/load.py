@@ -33,7 +33,8 @@ def _table_exists(cur, name):
 
 
 def _removed_in_target(cur, by_name):
-    """Bundle tables the target schema no longer has (removed by a later migration).
+    """Bundle tables the target schema does not have: removed by a later migration, or
+    added by a migration the target has not applied yet.
 
     Their members must be empty: a non-empty member would lose rows, so the load is
     refused. Any other table missing from the target is an error.
@@ -41,6 +42,13 @@ def _removed_in_target(cur, by_name):
     removed = []
     for name, entry in by_name.items():
         if _table_exists(cur, name):
+            continue
+        if name in tables.ADDED_TABLES:
+            if entry["rows"]:
+                raise BundleError(
+                    f"{name}: the bundle carries {entry['rows']} row(s), but the target schema predates this table "
+                    f"({tables.ADDED_TABLES[name]}); run `db migrate` on the target first.")
+            removed.append(name)
             continue
         if name not in tables.REMOVED_TABLES:
             raise BundleError(f"target database has no table {name}; is the schema applied?")
@@ -56,7 +64,7 @@ def _removed_in_target(cur, by_name):
 def _check_empty(cur):
     busy = []
     for name in tables.MUST_BE_EMPTY:
-        if name in tables.REMOVED_TABLES and not _table_exists(cur, name):
+        if (name in tables.REMOVED_TABLES or name in tables.ADDED_TABLES) and not _table_exists(cur, name):
             continue
         cur.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(quote_table(name)))
         if cur.fetchone()[0]:
@@ -288,7 +296,9 @@ def load(conn, reader, args, progress=print):
         with conn.cursor() as cur:
             removed = _removed_in_target(cur, by_name)
             for name in removed:
-                progress(f"table {name}: empty, removed by {tables.REMOVED_TABLES[name]}; skipped")
+                why = (f"removed by {tables.REMOVED_TABLES[name]}" if name in tables.REMOVED_TABLES
+                       else f"added by {tables.ADDED_TABLES[name]}, not applied in the target")
+                progress(f"table {name}: empty, {why}; skipped")
             order = [name for name in tables.LOAD_ORDER if name in by_name and name not in removed]
             _check_empty(cur)
             cur.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(STAGE_SCHEMA)))

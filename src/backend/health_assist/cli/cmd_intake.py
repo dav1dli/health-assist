@@ -1,4 +1,4 @@
-"""``intake`` group: read-only view of the intake queue (health_assist/intake.py).
+"""``intake`` group: read-only view of the intake queue (health_assist/intake/view.py).
 
 Decisions are not available until intake is rebuilt. Uses ``health_web_read``.
 """
@@ -59,9 +59,9 @@ def _list(args, settings) -> int:
             page = intake.queue(conn, subject, args.start, args.end, args.query, args.kind, args.limit, args.offset)
         except ValueError as exc:
             raise CliError(str(exc)) from None
-    print(f"{'UPLOAD':<36} {'STATUS':<14} {'DATE':<10} {'KIND':<16} {'REV':>3} FILENAME")
+    print(f"{'UPLOAD':<36} {'STATUS':<17} {'DATE':<10} {'KIND':<16} {'REV':>3} FILENAME")
     for row in page["items"]:
-        print(f"{row['document_id']:<36} {row['status']:<14} {row['display_date'].isoformat():<10} "
+        print(f"{row['document_id']:<36} {row['status']:<17} {row['display_date'].isoformat():<10} "
               f"{row['kind'] or '-':<16} {row['revision'] or '-':>3} {row['filename']}")
     return 0
 
@@ -77,6 +77,12 @@ def _show(args, settings) -> int:
         print(json.dumps(detail, indent=2, sort_keys=True, default=str))
         return 0
     print(f"upload:        {detail['document_id']}")
+    if detail.get("status"):  # received, page text not extracted (yet)
+        print(f"filename:      {detail['filename']} ({detail['media_type']}, {detail['bytes']} bytes)")
+        print(f"sha256:        {detail['source_sha256']}")
+        print(f"status:        {detail['status']}"
+              + (f" ({detail['failure_code']})" if detail.get("failure_code") else ""))
+        return 0
     print(f"filename:      {detail['filename']} ({detail['media_type']}, {detail['bytes']} bytes, "
           f"{detail['page_count']} page(s))")
     print(f"sha256:        {detail['source_sha256']} (original verified)")
@@ -89,7 +95,8 @@ def _show(args, settings) -> int:
         payload = proposal["payload"] if isinstance(proposal["payload"], dict) else {}
         counts = ", ".join(f"{len(payload.get(k) or [])} {k}" for k in ("laboratories", "medications", "clarifications"))
         print(f"proposal:      revision {proposal['revision']}, sha256 {proposal['sha256']} "
-              f"({payload.get('document_type', '-')}; {counts})")
+              f"({'hash verified' if proposal.get('hash_verified') else 'hash NOT verified'}; "
+              f"{payload.get('document_type', '-')}; {counts})")
     accepted = detail["accepted"]
     print(f"accepted:      {'revision ' + str(accepted['revision']) if accepted else 'no'}")
     print("decisions:")

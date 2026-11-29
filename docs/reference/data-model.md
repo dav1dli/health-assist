@@ -94,6 +94,23 @@ never physically deleted; reads exclude documents that have a receipt.
 | `decisions` | `accept`, `reject`, `defer` or `correct` with `reviewer`, `reason`, `clarifications_acknowledged`, `proposal_sha256` | FK proposal revision, same subject |
 | `review_cards` | Chat review card bound to proposal and source hashes and a chat user id; expires 30 minutes after creation by default | FK proposal revision |
 | `review_intents` | Accept or reject tap on a card | UQ `card_id` |
+| `uploads` | A received original until extraction: `sha256` (computed by the database), `filename` (no path), `media_type`, `bytes`, `original` (NULL once extracted), `channel` (`web`, `telegram`, `cli`), `uploaded_by`, `status` (`received`, `extracting`, `extracted`, `failed`), `attempts`, `failure_code` | PK uuid (= the `documents` id after extraction); UQ (`subject_key`, `sha256`) |
+| `draft_requests` | Request for the agent to draft (`base_revision` NULL) or revise a proposal: `note` (≤ 1000), `requested_by`, `channel`, `consent_at`, `status` (`requested`, `claimed`, `proposed`, `failed`, `cancelled`, `superseded`), `claimed_by`, `lease_until` (20 min), `attempts` (≤ 3), `result_revision`, `failure_code` | PK uuid; FK upload, base and result revision; one open request per upload (partial UQ) |
+| `events` | Audit of intake actions: `event`, `revision`, `actor`, `detail` (codes and counts, ≤ 4 KiB) | `document_id` names an upload (no FK) |
+
+Functions (`SECURITY DEFINER`, lock `clinical_filing`; a stale hash raises `40001`, a
+refused action `22023`, a second open draft request `23505`):
+
+| Function | Login | Effect |
+|---|---|---|
+| `intake.receive_upload(id, subject, filename, media_type, original, channel, actor)` | `health_web_write` | Stores an upload and queues `intake_extract`; the same bytes return the existing upload or retained document (`duplicate`) |
+| `intake.retry_extraction(id, subject, actor)` | `health_web_write` | A failed upload back to `received` |
+| `intake.claim_extraction(actor)`, `record_extraction(id, pages, method, actor)`, `fail_extraction(id, code, actor)` | `health_stats_writer` | Worker side; recording moves the bytes into `intake.documents` |
+| `intake.request_draft(id, document, subject, expected_source, base_revision, note, channel, actor)`, `cancel_draft(id, subject, actor)` | `health_web_write` | Draft request (idempotent by id); a base must be the latest revision |
+| `intake.claim_draft(id, actor)`, `fail_draft(id, code, actor)` | not granted yet (intake service) | Agent side: claim with a lease; close without a proposal |
+| `intake.add_proposal(document, subject, expected_source, expected_revision, payload, sha256, request_id, actor)` | `health_web_write` | Next revision; with `request_id` completes the claimant's request, without supersedes an open request; repeating the latest payload is a no-op |
+| `intake.decide(document, subject, expected_source, expected_revision, expected_proposal, decision, reason, acknowledge_clarifications, actor)` | `health_web_write` | `accept`, `reject` or `defer` the latest revision; accept files it (clinical.md §9) |
+| `intake.file_unverified(document, subject, expected_source, actor)` | `health_web_write` | Files the page text as `unverified_document` (idempotent) |
 
 ### 3.4 `assay`
 
@@ -247,9 +264,9 @@ read-only sessions for `agent` and `web_read` on the client side.
 |---|---|---|
 | `health_migrator` | owner | Everything |
 | `health_agent` | `health`, `assay`, `wellbeing`, `profile` | SELECT on every `health` table and `exact_observations`; on `document_deletions` only `document_id`, `subject_key`, `filed_document_id`, `source_file_id`; all `assay` and `profile` tables; every derived and activity table in `wellbeing` except the three `*_imports` tables. No `intake`, `access` or `ops`. |
-| `health_web_read` | all seven | SELECT on all `health`, `intake`, `assay` and `profile` tables; the same `wellbeing` tables as the agent; `ops.jobs`, `job_events`, `job_results`, `lock_ids`, `backups`; `access.principals` |
-| `health_web_write` | `health`, `intake`, `profile`, `access`, `ops`, `wellbeing` | EXECUTE on `health.delete_filed_document`, `create_subject`, `update_subject`, `set_default_subject`; `profile.add_entry`, `add_activity_goals`; `access.create_principal`, `update_principal`; `ops.request_job`, `cancel_job`; `wellbeing.add_body_measurement`. SELECT on `health.subjects`, `schema_migrations`, `documents`, `source_files`, `accepted_intakes`, `document_deletions`; `intake.documents`, `proposals`; all `profile` tables; `ops.jobs`, `job_events`, `job_results`; `access.principals`, `principal_events`. No direct DML. |
-| `health_stats_writer` | `health`, `profile`, `wellbeing`, `ops`, `intake` | SELECT on all `health`, `profile` and `wellbeing` tables; INSERT, UPDATE, DELETE on the derived `wellbeing` tables (§3.6); SELECT on `ops.lock_ids`, `ops.jobs`; on `intake.documents` only `id`, `subject_key`, `sha256`; EXECUTE on `ops.lock_id`, `recover_interrupted_jobs`, `start_next_job`, `record_job_result`, `finish_job`, `wellbeing.valid_flags` |
+| `health_web_read` | all seven | SELECT on all `health`, `intake` (including `uploads`, `draft_requests`, `events`), `assay` and `profile` tables; the same `wellbeing` tables as the agent; `ops.jobs`, `job_events`, `job_results`, `lock_ids`, `backups`; `access.principals` |
+| `health_web_write` | `health`, `intake`, `profile`, `access`, `ops`, `wellbeing` | EXECUTE on `health.delete_filed_document`, `create_subject`, `update_subject`, `set_default_subject`; `profile.add_entry`, `add_activity_goals`; `access.create_principal`, `update_principal`; `ops.request_job`, `cancel_job`; `wellbeing.add_body_measurement`; the web-side `intake` functions (§3.3). SELECT on `health.subjects`, `schema_migrations`, `documents`, `source_files`, `accepted_intakes`, `document_deletions`; `intake.documents`, `proposals`; all `profile` tables; `ops.jobs`, `job_events`, `job_results`; `access.principals`, `principal_events`. No direct DML. |
+| `health_stats_writer` | `health`, `profile`, `wellbeing`, `ops`, `intake` | SELECT on all `health`, `profile` and `wellbeing` tables; INSERT, UPDATE, DELETE on the derived `wellbeing` tables (§3.6); SELECT on `ops.lock_ids`, `ops.jobs`; on `intake.documents` only `id`, `subject_key`, `sha256`; EXECUTE on `ops.lock_id`, `recover_interrupted_jobs`, `start_next_job`, `record_job_result`, `finish_job`, `wellbeing.valid_flags`, `intake.claim_extraction`, `record_extraction`, `fail_extraction` |
 
 No default privileges exist for other logins. A table added by a migration stays invisible
 to them until the migration grants it.
@@ -259,6 +276,7 @@ to them until the migration grants it.
 | Data | Written by |
 |---|---|
 | Evidence (`health`, `intake`, `assay`), activity tables | `bundle load` as `health_migrator` |
+| Intake uploads, draft requests, proposals, decisions, filed intake documents and rows | the `intake.*` functions (§3.3) via `health_web_write` and `health_stats_writer` |
 | Manual body measurements | `wellbeing.add_body_measurement()` via `health_web_write` |
 | Deletion receipts, subjects, profile, principals, job requests | `SECURITY DEFINER` functions via `health_web_write` |
 | Derived wellbeing tables | stats refresh as `health_stats_writer` |
@@ -437,15 +455,16 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `004_wellbeing.sql` | `ingest_source='manual_entry'`; flag `tie_resolved`; job metric `spo2`; `resting_heart_rate_days`, `spo2_days`, `spo2_samples`; read indexes on (`subject_key`, `source_key`, `day`); `wellbeing.add_body_measurement()` |
 | `005_backups.sql` | `ops.backups` and lock `backup` |
 | `006_sleep_coverage.sql` | Night timing and stage coverage on `sleep_days`; flags `low_coverage` and `inputs_discarded` |
+| `007_intake_write.sql` | `intake.uploads`, `draft_requests`, `events`; the intake write functions (§3.3); job kind `intake_extract` |
 
 ## 11. Limits and Known Gaps
 
 - Row-level security is not implemented. The backend does the subject scoping; read logins
   can read every subject's rows.
-- The `intake` and `assay` tables have no write path. Only bundle load fills them.
-- No importer writes clinical or device evidence directly. Evidence arrives only by bundle
-  load and manual body measurements. Job kind `import_clinical` fails with
-  `not_implemented`.
+- The `assay` tables have no write path. Only bundle load fills them.
+- Clinical documents arrive by bundle load or through intake (upload, review, accept).
+  No importer writes clinical observations or device evidence directly. Job kind
+  `import_clinical` fails with `not_implemented`.
 - Constraints do not enforce provenance links or domain agreement in `observation_sources`;
   `db check` does.
 - `health.source_records` and `observations` keep offsets as text (`timezone_name`). Only

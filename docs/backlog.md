@@ -7,12 +7,11 @@ Open work, one line per item. Nothing here is implemented. Current behaviour is 
 
 | Item | Notes |
 |---|---|
-| Intake rework | Web-first upload, extraction, review and filing of new documents; replaces the inactive chat intake material in `agent/` and gives the `import_clinical` job kind a handler (today it fails with `not_implemented`) |
+| Intake rework | In progress ([spec/intake.md](spec/intake.md)): write path, extraction job and proposal model done; web API and Intake page, intake service, Hermes skill and plugin open |
 | Import of new device exports | Designed fresh against the current schema; applies the wellbeing defaults, re-import as upsert by source and time range, summary report; uses the midnight split of [reference/wellbeing.md](reference/wellbeing.md) §3.3 |
 | Assay mapping write path | Propose, decide, apply and revoke mappings; today mappings arrive only through bundles ([reference/clinical.md](reference/clinical.md) §5) |
 | Intake lab results as observations | Decide whether accepted intake lab results become numeric observations directly, not only through assay mappings |
 | Transcription ↔ original link | Record at load which PDF a bundle transcription belongs to, so its detail shows linked observations and its original is the PDF |
-| Intake proposal hashes | Re-verify retained intake proposal hashes (shown as `hash_verified: false`) |
 | Clinical de-duplication | Preference logic between duplicate clinical values; today `is_preferred` is taken as stored |
 
 ## Wellbeing

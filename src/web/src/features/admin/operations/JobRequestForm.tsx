@@ -10,6 +10,7 @@ import { ErrorBanner, Notice } from '../../../components/States.tsx';
 
 export const JOB_LABELS: Record<string, string> = {
   database_check: 'Database check', validate_clinical: 'Validate clinical data', refresh_wellbeing: 'Refresh wellbeing stats', import_clinical: 'Import clinical data',
+  intake_extract: 'Extract intake uploads',
 };
 const METRICS = ['all', 'sleep', 'weight', 'blood_pressure', 'heart_rate', 'spo2'];
 

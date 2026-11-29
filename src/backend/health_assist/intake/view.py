@@ -1,23 +1,24 @@
-"""Read-only view of the intake data kept from the legacy system (clinical.md §9).
+"""Intake reads (clinical.md §9): the queue, one upload, its pages and its original.
 
-The intake service is rebuilt later (web-first); until then admins can list the approval
-queue, open an upload with its latest proposal and decisions, and fetch the original.
-There are no decision writes here.
+Queue states (latest proposal revision of each active upload, draft request, extraction):
 
-Queue states (latest proposal revision of each active upload):
-
-| Status          | Condition                                     | In the queue |
-|-----------------|-----------------------------------------------|--------------|
-| awaiting_draft  | upload stored, no proposal                    | yes          |
-| pending         | latest revision has no decision              | yes          |
-| needs_review    | latest decision is ``defer`` or ``correct``   | yes          |
-| rejected        | latest decision is ``reject``                 | no           |
-| accepted        | a row in ``health.accepted_intakes``          | no           |
+| Status             | Condition                                                  | In the queue |
+|--------------------|------------------------------------------------------------|--------------|
+| extracting         | upload received, page text not extracted yet               | yes          |
+| extraction_failed  | the worker could not extract it (``failure_code``)         | yes          |
+| draft_requested    | an open draft request waits for the agent                  | yes          |
+| drafting           | the agent has claimed the open request                     | yes          |
+| draft_failed       | the latest draft request failed and nothing newer exists   | yes          |
+| awaiting_draft     | page text stored, no proposal                              | yes          |
+| pending            | latest revision has no decision                            | yes          |
+| needs_review       | latest decision is ``defer`` or ``correct``                | yes          |
+| rejected           | latest decision is ``reject``                              | no           |
+| accepted           | a row in ``health.accepted_intakes``                       | no           |
 
 Deleted uploads (a receipt in ``health.document_deletions``) are hidden everywhere.
 Originals are verified against their stored SHA-256 before they are returned; a mismatch
-raises ``IntegrityFailure``. Proposal hashes are reported as stored: re-hashing needs the
-proposal model of the rebuilt intake and is not done here. Reads use ``health_web_read``.
+raises ``IntegrityFailure``. Proposal hashes are re-verified with the proposal model
+(``hash_verified``). Reads use ``health_web_read``.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ import uuid
 from datetime import date
 
 import psycopg
+
+from . import model
 
 DOCUMENT_TYPES = ("laboratory", "prescription", "pharmacy_receipt", "other")
 QUEUE_PAGE_DEFAULT = 50
@@ -59,35 +62,51 @@ _QUEUE_SQL = """
 WITH latest AS (
     SELECT d.id AS document_id, d.sha256 AS source_sha256, d.filename, d.media_type, d.received_at,
            p.revision, p.sha256 AS proposal_sha256, p.payload,
-           EXISTS (SELECT 1 FROM health.accepted_intakes a WHERE a.document_id = d.id) AS accepted
+           EXISTS (SELECT 1 FROM health.accepted_intakes a WHERE a.document_id = d.id) AS accepted,
+           NULL::text AS upload_status, NULL::text AS failure_code
       FROM intake.documents d
       LEFT JOIN LATERAL (SELECT revision, sha256, payload FROM intake.proposals
                           WHERE document_id = d.id ORDER BY revision DESC LIMIT 1) p ON true
      WHERE d.subject_key = %(subject)s
        AND NOT EXISTS (SELECT 1 FROM health.document_deletions deleted WHERE deleted.document_id = d.id)
+    UNION ALL
+    SELECT u.id, u.sha256, u.filename, u.media_type, u.received_at, NULL, NULL, NULL, false, u.status, u.failure_code
+      FROM intake.uploads u
+     WHERE u.subject_key = %(subject)s AND u.status <> 'extracted'
 ), filtered AS (
     SELECT l.*,
            COALESCE(""" + _SAFE_DATE.format(v="l.payload->>'document_date'") + """,
                     """ + _SAFE_DATE.format(v="l.payload#>>'{pharmacy,sale_date}'") + """,
                     l.received_at::date) AS display_date,
            decision.decision AS latest_decision,
+           request.id AS draft_request_id, request.status AS draft_status, request.base_revision AS draft_base,
+           request.failure_code AS draft_failure_code,
            (SELECT count(*) FROM intake.review_intents ri JOIN intake.review_cards rc ON rc.id = ri.card_id
              WHERE rc.document_id = l.document_id AND rc.revision = l.revision) AS review_intent_count
       FROM latest l
       LEFT JOIN LATERAL (SELECT decision FROM intake.decisions
                           WHERE document_id = l.document_id AND revision = l.revision
                           ORDER BY id DESC LIMIT 1) decision ON true
+      LEFT JOIN LATERAL (SELECT id, status, base_revision, failure_code FROM intake.draft_requests
+                          WHERE document_id = l.document_id ORDER BY created_at DESC, id DESC LIMIT 1) request ON true
 )
 SELECT document_id, source_sha256, filename, media_type, received_at, revision, proposal_sha256,
        payload->>'title' AS title, payload->>'document_type' AS kind, display_date, accepted, latest_decision,
-       CASE WHEN accepted THEN 'accepted' WHEN revision IS NULL THEN 'awaiting_draft'
+       CASE WHEN upload_status IN ('received', 'extracting') THEN 'extracting'
+            WHEN upload_status = 'failed' THEN 'extraction_failed'
+            WHEN accepted THEN 'accepted'
+            WHEN draft_status = 'requested' THEN 'draft_requested'
+            WHEN draft_status = 'claimed' THEN 'drafting'
+            WHEN draft_status = 'failed' AND draft_base IS NOT DISTINCT FROM revision THEN 'draft_failed'
+            WHEN revision IS NULL THEN 'awaiting_draft'
             WHEN latest_decision = 'reject' THEN 'rejected'
             WHEN latest_decision IN ('defer', 'correct') THEN 'needs_review' ELSE 'pending' END AS status,
-       review_intent_count,
+       failure_code, draft_request_id, draft_status, draft_failure_code, review_intent_count,
        CASE WHEN jsonb_typeof(payload->'clarifications') = 'array'
             THEN jsonb_array_length(payload->'clarifications') ELSE 0 END AS clarification_count
   FROM filtered
- WHERE NOT accepted AND (revision IS NULL OR latest_decision IS DISTINCT FROM 'reject')
+ WHERE NOT accepted
+   AND (revision IS NULL OR latest_decision IS DISTINCT FROM 'reject' OR draft_status IN ('requested', 'claimed'))
    AND (%(start)s::date IS NULL OR display_date >= %(start)s::date)
    AND (%(end)s::date IS NULL OR display_date <= %(end)s::date)
    AND (%(kind)s::text IS NULL OR payload->>'document_type' = %(kind)s::text)
@@ -109,8 +128,9 @@ def queue(conn: psycopg.Connection, subject_key: str, start: date | None = None,
     conn.execute("SET LOCAL statement_timeout = '5s'")
     rows = conn.execute(_QUEUE_SQL, {"subject": subject_key, "start": start, "end": end, "kind": kind,
                                      "query": query.strip(), "limit": limit, "offset": offset}).fetchall()
-    return {"items": [{**row, "document_id": str(row["document_id"])} for row in rows],
-            "limit": limit, "offset": offset}
+    items = [{**row, "document_id": str(row["document_id"]),
+              "draft_request_id": str(row["draft_request_id"]) if row["draft_request_id"] else None} for row in rows]
+    return {"items": items, "limit": limit, "offset": offset}
 
 
 def _active_upload(conn, subject_key: str, upload_id: uuid.UUID, columns: str) -> dict:
@@ -129,12 +149,36 @@ def _verify(original: bytes, sha256: str) -> None:
         raise IntegrityFailure("stored original failed its integrity check")
 
 
+def _upload_only(conn, subject_key: str, upload_id: uuid.UUID) -> dict:
+    """An upload whose page text is not extracted yet (no original served, no proposal)."""
+    row = conn.execute("SELECT id, sha256, filename, media_type, bytes, status, failure_code, received_at, channel "
+                       "FROM intake.uploads WHERE id = %s AND subject_key = %s AND status <> 'extracted'",
+                       (upload_id, subject_key)).fetchone()
+    if row is None:
+        raise UploadNotFound("upload not found")
+    return {"document_id": str(row["id"]), "source_sha256": row["sha256"], "filename": row["filename"],
+            "media_type": row["media_type"], "bytes": row["bytes"], "page_count": None, "extraction_method": None,
+            "received_at": row["received_at"], "status": "extraction_failed" if row["status"] == "failed" else "extracting",
+            "failure_code": row["failure_code"], "channel": row["channel"], "original_verified": None,
+            "accepted": None, "proposal": None, "decisions": [], "review_intents": [], "draft_requests": [],
+            "events": _events(conn, upload_id)}
+
+
+def _events(conn, upload_id: uuid.UUID) -> list[dict]:
+    return conn.execute("SELECT event, revision, actor, detail, created_at FROM intake.events WHERE document_id = %s "
+                        "ORDER BY id", (upload_id,)).fetchall()
+
+
 def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> dict:
-    """Upload metadata, latest proposal, decisions and chat review intents."""
+    """Upload metadata, latest proposal (hash re-verified), decisions, draft requests, events
+    and chat review intents. Page text: ``pages``."""
     conn.execute("SET LOCAL statement_timeout = '5s'")
-    row = _active_upload(conn, subject_key, upload_id,
-                         "d.id, d.sha256, d.filename, d.media_type, d.original, d.pages, d.extraction_method, "
-                         "d.received_at")
+    try:
+        row = _active_upload(conn, subject_key, upload_id,
+                             "d.id, d.sha256, d.filename, d.media_type, d.original, d.pages, d.extraction_method, "
+                             "d.received_at")
+    except UploadNotFound:
+        return _upload_only(conn, subject_key, upload_id)
     original = bytes(row.pop("original"))
     _verify(original, row["sha256"])
     pages = row.pop("pages")
@@ -150,15 +194,30 @@ def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> 
         "SELECT c.revision, ri.choice, ri.created_at FROM intake.review_intents ri "
         "JOIN intake.review_cards c ON c.id = ri.card_id WHERE c.document_id = %s ORDER BY ri.created_at, ri.id",
         (upload_id,)).fetchall()
+    requests = conn.execute(
+        "SELECT id, base_revision, note, requested_by, channel, status, attempts, result_revision, failure_code, "
+        "created_at, finished_at FROM intake.draft_requests WHERE document_id = %s ORDER BY created_at, id",
+        (upload_id,)).fetchall()
+    filed = conn.execute(
+        "SELECT d.id, d.kind FROM health.source_files f JOIN health.documents d ON d.source_file_id = f.id "
+        "WHERE f.subject_key = %s AND f.sha256 = %s AND f.path LIKE 'intake/%%'", (subject_key, row["sha256"])).fetchone()
     if proposal is not None:
-        proposal["hash_verified"] = False  # see the module docstring
+        proposal["hash_verified"] = model.stored_hash_matches(proposal["payload"], proposal["sha256"])
     return {
         "document_id": str(row["id"]), "source_sha256": row["sha256"], "filename": row["filename"],
         "media_type": row["media_type"], "bytes": len(original), "page_count": len(pages),
         "extraction_method": row["extraction_method"], "received_at": row["received_at"],
         "original_verified": True, "accepted": accepted, "proposal": proposal, "decisions": decisions,
-        "review_intents": intents,
+        "review_intents": intents, "draft_requests": [{**r, "id": str(r["id"])} for r in requests],
+        "filed_document": filed, "events": _events(conn, upload_id),
     }
+
+
+def pages(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> dict:
+    """``{source_sha256, extraction_method, pages: [str]}``: extracted page text (untrusted content)."""
+    conn.execute("SET LOCAL statement_timeout = '5s'")
+    row = _active_upload(conn, subject_key, upload_id, "d.sha256, d.extraction_method, d.pages")
+    return {"source_sha256": row["sha256"], "extraction_method": row["extraction_method"], "pages": row["pages"]}
 
 
 def original(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> dict:

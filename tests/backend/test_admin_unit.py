@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from health_assist import jobs, migrate, operations, validation
 from health_assist.bundle import tables as bundle_tables
 from health_assist.bundle.archive import (BUNDLE_COMPATIBLE_MIGRATIONS, LAYOUT_COMPATIBLE_MIGRATIONS,
-                                         TABLE_REMOVING_MIGRATIONS)
+                                          TABLE_ADDING_MIGRATIONS, TABLE_REMOVING_MIGRATIONS)
 from health_assist.web import create_app
 from health_assist.web.authorization import api_routes, route_requirements
 from health_assist.web.principals import Principal
@@ -126,11 +126,11 @@ def test_job_request_body_is_strict(client):
 
 
 def test_registry_matches_requestable_and_schema_kinds():
-    assert set(jobs.REGISTRY) == set(operations.REQUESTABLE_KINDS)
-    baseline = (ROOT / "src" / "db" / "schema" / "001_baseline.sql").read_text()
-    kinds = re.search(r"CREATE TABLE ops\.jobs \(.*?kind\s+TEXT NOT NULL CHECK \(kind IN \(([^)]*)\)\)", baseline,
-                      re.S).group(1)
-    assert set(operations.REQUESTABLE_KINDS) <= {k.strip(" '") for k in kinds.split(",")}
+    # intake_extract is queued by uploads, never requested by an operator.
+    assert set(jobs.REGISTRY) == set(operations.REQUESTABLE_KINDS) | {"intake_extract"}
+    latest = (ROOT / "src" / "db" / "schema" / "007_intake_write.sql").read_text()
+    kinds = re.search(r"CONSTRAINT jobs_kind_known\s+CHECK \(kind IN \(([^)]*)\)\)", latest, re.S).group(1)
+    assert set(jobs.REGISTRY) <= {k.strip(" '\n") for k in kinds.split(",")}
 
 
 def test_validation_checks_are_generic():
@@ -142,13 +142,21 @@ def test_validation_checks_are_generic():
 def test_every_schema_file_is_classified_for_bundles():
     # Tripwire: a new migration must decide whether bundles keep the 001_baseline layout
     # (then list it in LAYOUT_COMPATIBLE_MIGRATIONS), only remove carried tables (list it in
-    # TABLE_REMOVING_MIGRATIONS and tables.REMOVED_TABLES) or need a new bundle schema.
+    # TABLE_REMOVING_MIGRATIONS and tables.REMOVED_TABLES), only add carried tables (list it in
+    # TABLE_ADDING_MIGRATIONS and tables.ADDED_TABLES) or need a new bundle schema.
     versions = [f.version for f in migrate.discover(ROOT / "src" / "db" / "schema")]
     assert versions == list(BUNDLE_COMPATIBLE_MIGRATIONS)
-    assert not set(LAYOUT_COMPATIBLE_MIGRATIONS) & set(TABLE_REMOVING_MIGRATIONS)
+    groups = (set(LAYOUT_COMPATIBLE_MIGRATIONS), set(TABLE_REMOVING_MIGRATIONS), set(TABLE_ADDING_MIGRATIONS))
+    assert sum(len(g) for g in groups) == len(set().union(*groups))
     removed = {table: version for version, names in TABLE_REMOVING_MIGRATIONS.items() for table in names}
     assert removed == bundle_tables.REMOVED_TABLES
     assert set(removed) <= set(bundle_tables.CARRIED_TABLES)
+    added = {table: version for version, names in TABLE_ADDING_MIGRATIONS.items() for table in names}
+    assert added == bundle_tables.ADDED_TABLES
+    assert set(added) <= set(bundle_tables.CARRIED_TABLES)
+    for version, names in TABLE_ADDING_MIGRATIONS.items():  # the migration really creates them
+        text = next(f for f in migrate.discover(ROOT / "src" / "db" / "schema") if f.version == version).path.read_text()
+        assert all(f"CREATE TABLE {name} (" in text for name in names)
 
 
 def test_migration_003_removes_only_muscle_mass():

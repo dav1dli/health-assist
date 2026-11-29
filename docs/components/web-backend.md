@@ -35,7 +35,7 @@ does not authenticate users (nginx and oauth2-proxy do, see
 | `web/routers/*.py` | `system`, `subjects`, `overview`, `profile`, `clinical`, `wellbeing`, `admin_ops`, `admin_data`, `admin_intake`, `admin_access` |
 
 Routers call the domain modules (`clinical.py`, `profile.py`, `wellbeing/`,
-`operations.py`, `deletion.py`, `intake.py`, `access.py`); they hold no SQL beyond subject
+`operations.py`, `deletion.py`, `intake/`, `access.py`); they hold no SQL beyond subject
 lookups.
 
 ### 2.2 HTTP
