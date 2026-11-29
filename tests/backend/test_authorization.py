@@ -196,6 +196,8 @@ def test_every_registered_route_declares_a_requirement(settings):
         ("POST", "/api/intake/documents/{upload_id}/proposals"): {"user"},
         ("POST", "/api/intake/documents/{upload_id}/decisions"): {"user"},
         ("POST", "/api/intake/documents/{upload_id}/file-unverified"): {"user"},
+        ("POST", "/api/intake/documents/{upload_id}/discard"): {"user"},
+        ("POST", "/api/intake/documents/{upload_id}/reopen"): {"user"},
         # Every /api/admin route requires admin (listed in test_admin_unit.py).
         **{key: {"admin"} for key in routes if key[1].startswith("/api/admin/")},
     }

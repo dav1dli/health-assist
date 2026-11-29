@@ -267,7 +267,7 @@ export type IntakeEvent = { event: string; revision: number | null; actor: strin
 export type IntakeDetail = {
   document_id: string; source_sha256: string; filename: string; media_type: string; bytes: number; page_count: number | null;
   extraction_method: string | null; received_at: string; original_verified: boolean | null;
-  status?: 'extracting' | 'extraction_failed'; failure_code?: string | null;
+  status?: 'extracting' | 'extraction_failed' | 'discarded'; failure_code?: string | null; discarded?: boolean;
   accepted: { revision: number; proposal_sha256: string; source_file_id: number } | null;
   proposal: { revision: number; sha256: string; payload: Proposal; created_at: string; hash_verified: boolean } | null;
   decisions: { id: number; revision: number; decision: string; reviewer: string; reason: string; clarifications_acknowledged: boolean; decided_at: string }[];

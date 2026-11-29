@@ -28,6 +28,7 @@ const EVENTS: Record<string, string> = {
   uploaded: 'uploaded', extracted: 'text read', extraction_failed: 'text not readable', extraction_retried: 'reading retried',
   draft_requested: 'draft requested', draft_cancelled: 'draft request withdrawn', draft_claimed: 'agent started drafting',
   draft_failed: 'draft failed', proposed: 'revision saved', decided: 'decision', filed_unverified: 'filed as unverified',
+  discarded: 'discarded', reopened: 'reopened',
 };
 
 export default function IntakeDetail({ params }: { params: Record<string, string> }) {
@@ -55,16 +56,20 @@ function Body({ data, reload }: { data: Detail; reload: () => void }) {
   const header = <PageHeader eyebrow="Intake upload" title={data.filename} subtitle={<>{data.media_type} · {data.bytes.toLocaleString('en-GB')} bytes
     {data.page_count ? ` · ${plural(data.page_count, 'page')}` : ''} · received {dateTime(data.received_at)}</>}/>;
 
-  if (data.status) {  // not extracted (yet)
+  if (data.status) {  // not extracted (yet), or discarded before
     return <>{header}
-      {data.status === 'extracting' ? <Notice>Reading the text of this document… This page updates by itself.</Notice> : <>
+      {data.status === 'discarded' ? <Discarded data={data} reload={reload}/>
+        : data.status === 'extracting' ? <Notice>Reading the text of this document… This page updates by itself.</Notice> : <>
         <ErrorBanner error={new Error(FAILURES[data.failure_code ?? ''] ?? 'Reading the text failed.')} title="The text could not be read."/>
-        {session.canWrite && <Action label="Try again" path={`/api/intake/documents/${data.document_id}/retry-extraction`} body={{}} onDone={reload}/>}
+        {session.canWrite && <div className="intake-actions">
+          <Action label="Try again" path={`/api/intake/documents/${data.document_id}/retry-extraction`} body={{}} onDone={reload}/>
+          <DiscardButton data={data} onDone={reload}/></div>}
       </>}
       <History data={data}/>
     </>;
   }
   return <>{header}
+    {data.discarded && <Discarded data={data} reload={reload}/>}
     <div className="split intake-review">
       <Sources data={data}/>
       <section className="card pane" aria-labelledby="review-title"><Review data={data} openRequest={openRequest} reload={reload}/></section>
@@ -125,7 +130,7 @@ function Review({ data, openRequest, reload }: { data: Detail; openRequest: Deta
       <ProposalView proposal={proposal.payload}/>
     </> : !openRequest && <p className="muted">No draft yet. Ask the agent to draft one, write it yourself, or file the text without structured facts.</p>}
 
-    {session.canWrite && !accepted && <Actions data={data} openRequest={!!openRequest} onEdit={() => setEditing(true)} reload={reload}
+    {session.canWrite && !accepted && !data.discarded && <Actions data={data} openRequest={!!openRequest} onEdit={() => setEditing(true)} reload={reload}
       rejected={latestDecision?.decision === 'reject' || latestDecision?.decision === 'correct'}/>}
 
     {data.decisions.length > 0 && <><h3>Decisions</h3>
@@ -155,6 +160,7 @@ function Actions({ data, openRequest, rejected, onEdit, reload }: {
     {!openRequest && <button type="button" className="button" onClick={() => setDialog(proposal ? 'revise' : 'draft')}>
       {proposal ? 'Ask the agent to revise…' : 'Ask the agent to draft…'}</button>}
     {!data.filed_document && <button type="button" className="button" onClick={() => setDialog('file')}>File as unverified…</button>}
+    {!data.filed_document && <DiscardButton data={data} onDone={reload}/>}
 
     <Dialog title={dialog === 'revise' ? 'Ask the agent to revise' : 'Ask the agent to draft'} open={dialog === 'draft' || dialog === 'revise'} onClose={close}>
       <DraftRequestForm data={data} revise={dialog === 'revise'} onDone={done}/></Dialog>
@@ -236,12 +242,39 @@ function Action({ label, path, body, onDone, primary = false, small = false }: {
   </>;
 }
 
+function Discarded({ data, reload }: { data: Detail; reload: () => void }) {
+  const session = useSession();
+  const event = [...(data.events ?? [])].reverse().find(item => item.event === 'discarded');
+  return <Notice tone="warning">Discarded{event ? <> by {event.actor} on {dateTime(event.created_at)}
+    {typeof event.detail.reason === 'string' ? <> — <q>{event.detail.reason}</q></> : null}</> : null}. It is not in the queue and nothing can be
+    drafted or filed until it is reopened. Uploading the same file again also reopens it.
+    {session.canWrite && <> <Action label="Reopen" small path={`/api/intake/documents/${data.document_id}/reopen`} body={{}} onDone={reload}/></>}</Notice>;
+}
+
+function DiscardButton({ data, onDone }: { data: Detail; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  return <>
+    <button type="button" className="button" onClick={() => setOpen(true)}>Discard upload…</button>
+    <Dialog title="Discard this upload" open={open} onClose={() => setOpen(false)}>
+      <Submit label="Discard" disabled={!reason.trim()} path={`/api/intake/documents/${data.document_id}/discard`}
+        body={() => ({ expected_source: data.source_sha256, reason: reason.trim() })} onDone={() => { setOpen(false); onDone(); }}>
+        <p>The upload leaves the queue and an open draft request is withdrawn. Nothing is deleted: it stays in the history and
+          can be reopened. Nothing from it is in the record unless it was filed.</p>
+        <label>Reason<textarea rows={2} maxLength={500} required value={reason} onChange={event => setReason(event.target.value)}
+          placeholder="e.g. a better scan is uploaded"/></label>
+      </Submit>
+    </Dialog>
+  </>;
+}
+
 function History({ data }: { data: Detail }) {
   if (!data.events?.length) return null;
   return <details className="card table-details"><summary>History ({data.events.length})</summary>
     <table className="data-table compact"><thead><tr><th>When</th><th>What</th><th>Revision</th><th>By</th></tr></thead>
       <tbody>{data.events.map((item, index) => <tr key={index}><td>{dateTime(item.created_at)}</td>
         <td>{EVENTS[item.event] ?? item.event}{typeof item.detail.decision === 'string' ? `: ${item.detail.decision}` : ''}
+          {typeof item.detail.reason === 'string' ? ` — ${item.detail.reason}` : ''}
           {typeof item.detail.code === 'string' ? ` (${item.detail.code})` : ''}</td>
         <td>{item.revision ?? '—'}</td><td>{item.actor}</td></tr>)}</tbody></table>
   </details>;

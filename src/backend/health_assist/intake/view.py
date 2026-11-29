@@ -13,6 +13,8 @@ Queue states (latest proposal revision of each active upload, draft request, ext
 | pending            | latest revision has no decision                            | yes          |
 | needs_review       | latest decision is ``defer`` or ``correct``                | yes          |
 | rejected           | latest decision is ``reject``                              | no           |
+| discarded          | taken out of the process (latest discard event, or an      | no           |
+|                    | upload failed with ``discarded``); reopening brings it back |              |
 | accepted           | a row in ``health.accepted_intakes``                       | no           |
 
 Deleted uploads (a receipt in ``health.document_deletions``) are hidden everywhere.
@@ -69,10 +71,11 @@ WITH latest AS (
                           WHERE document_id = d.id ORDER BY revision DESC LIMIT 1) p ON true
      WHERE d.subject_key = %(subject)s
        AND NOT EXISTS (SELECT 1 FROM health.document_deletions deleted WHERE deleted.document_id = d.id)
+       AND NOT intake.is_discarded(d.id)
     UNION ALL
     SELECT u.id, u.sha256, u.filename, u.media_type, u.received_at, NULL, NULL, NULL, false, u.status, u.failure_code
       FROM intake.uploads u
-     WHERE u.subject_key = %(subject)s AND u.status <> 'extracted'
+     WHERE u.subject_key = %(subject)s AND u.status <> 'extracted' AND u.failure_code IS DISTINCT FROM 'discarded'
 ), filtered AS (
     SELECT l.*,
            COALESCE(""" + _SAFE_DATE.format(v="l.payload->>'document_date'") + """,
@@ -158,7 +161,10 @@ def _upload_only(conn, subject_key: str, upload_id: uuid.UUID) -> dict:
         raise UploadNotFound("upload not found")
     return {"document_id": str(row["id"]), "source_sha256": row["sha256"], "filename": row["filename"],
             "media_type": row["media_type"], "bytes": row["bytes"], "page_count": None, "extraction_method": None,
-            "received_at": row["received_at"], "status": "extraction_failed" if row["status"] == "failed" else "extracting",
+            "received_at": row["received_at"],
+            "status": ("discarded" if row["failure_code"] == "discarded"
+                       else "extraction_failed" if row["status"] == "failed" else "extracting"),
+            "discarded": row["failure_code"] == "discarded",
             "failure_code": row["failure_code"], "channel": row["channel"], "original_verified": None,
             "accepted": None, "proposal": None, "decisions": [], "review_intents": [], "draft_requests": [],
             "events": _events(conn, upload_id)}
@@ -201,6 +207,7 @@ def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> 
     filed = conn.execute(
         "SELECT d.id, d.kind FROM health.source_files f JOIN health.documents d ON d.source_file_id = f.id "
         "WHERE f.subject_key = %s AND f.sha256 = %s AND f.path LIKE 'intake/%%'", (subject_key, row["sha256"])).fetchone()
+    discarded = conn.execute("SELECT intake.is_discarded(%s) AS d", (upload_id,)).fetchone()["d"]
     if proposal is not None:
         proposal["hash_verified"] = model.stored_hash_matches(proposal["payload"], proposal["sha256"])
     return {
@@ -209,7 +216,7 @@ def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> 
         "extraction_method": row["extraction_method"], "received_at": row["received_at"],
         "original_verified": True, "accepted": accepted, "proposal": proposal, "decisions": decisions,
         "review_intents": intents, "draft_requests": [{**r, "id": str(r["id"])} for r in requests],
-        "filed_document": filed, "events": _events(conn, upload_id),
+        "filed_document": filed, "discarded": discarded, "events": _events(conn, upload_id),
     }
 
 

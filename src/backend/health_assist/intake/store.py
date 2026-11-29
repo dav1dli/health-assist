@@ -97,6 +97,21 @@ def retry_extraction(conn: psycopg.Connection, subject_key: str, upload_id: uuid
     return {"document_id": str(row["id"]), "status": row["status"]}
 
 
+def discard(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, expected_source: str, reason: str,
+            actor: str) -> dict:
+    """Take an upload out of the process (not deleted; reopening brings it back)."""
+    reason = (reason or "").strip()
+    if not 1 <= len(reason) <= 500:
+        raise Refused("a reason of 1 to 500 characters is required")
+    _call(conn, "SELECT intake.discard_upload(%s, %s, %s, %s, %s)", (upload_id, subject_key, expected_source, reason, actor))
+    return {"document_id": str(upload_id), "discarded": True}
+
+
+def reopen(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, actor: str) -> dict:
+    _call(conn, "SELECT intake.reopen_upload(%s, %s, %s)", (upload_id, subject_key, actor))
+    return {"document_id": str(upload_id), "discarded": False}
+
+
 # ---- Draft requests ---------------------------------------------------------------------
 
 def _request(row: dict) -> dict:

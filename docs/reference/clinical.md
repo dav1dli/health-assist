@@ -377,6 +377,7 @@ accepted proposal is filed. Design: [../spec/intake.md](../spec/intake.md). Pack
 | Decision | `accept`, `reject` or `defer` on the latest revision, bound to the upload hash, revision and proposal hash the reviewer saw. The stored proposal is re-hashed first. Accepting a proposal with clarifications must acknowledge them. Accepted uploads are immutable. |
 | Filing (accept) | Source file `intake/<sha256>.<ext>` (clinical, `reviewed_medical`, `kind` = document type), a `health.documents` text with the proposal and the page text, `health.accepted_intakes`, medication orders, pharmacy sale and items, laboratory lines as written. Intake lab results are not observations (§10). |
 | File as unverified | The page text as an `unverified_document` without structured facts, for search; idempotent. |
+| Discard, reopen | Takes an upload that is neither accepted nor filed out of the process, with a reason (not while its text is being read). Nothing is deleted: the state is the latest `discarded`/`reopened` event (an upload not read yet fails with the code `discarded`). It leaves the queue, an open draft request is withdrawn, and drafts, proposals, decisions and filing are refused until it is reopened, explicitly or by uploading the same bytes again. |
 
 Every step is recorded in `intake.events` (actor, revision, codes and counts).
 
@@ -393,6 +394,7 @@ Queue states (latest proposal revision of each active upload):
 | `pending` | Latest revision has no decision | yes |
 | `needs_review` | Latest decision is `defer` or `correct` | yes |
 | `rejected` | Latest decision is `reject` (queued again with an open draft request) | no |
+| `discarded` | Taken out of the process; detail shows it, reopening brings it back | no |
 | `accepted` | Row in `health.accepted_intakes` | no |
 
 | Rule | Detail |

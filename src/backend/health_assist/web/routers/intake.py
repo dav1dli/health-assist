@@ -21,6 +21,8 @@ Writes (role ``user``; the actor is the caller's identity):
 | POST | /api/intake/documents/{id}/proposals | `{expected_source, expected_revision, proposal}` (at most 512 KiB; 201) |
 | POST | /api/intake/documents/{id}/decisions | `{expected_source, expected_revision, expected_proposal, decision, reason, acknowledge_clarifications}` |
 | POST | /api/intake/documents/{id}/file-unverified | `{expected_source}` |
+| POST | /api/intake/documents/{id}/discard | `{expected_source, reason}` |
+| POST | /api/intake/documents/{id}/reopen | `{}` |
 
 Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`,
 409 `stale_view` (reload and review again), 409 `intake_refused` (not allowed in this
@@ -175,6 +177,11 @@ class FileIn(Strict):
     expected_source: SHA256
 
 
+class DiscardIn(Strict):
+    expected_source: SHA256
+    reason: str = Field(min_length=1, max_length=500)
+
+
 @write_router.post("/uploads", status_code=201)
 async def upload(request: Request, filename: str = Query(..., min_length=1, max_length=255),
                  subject: str | None = Depends(resolve_subject), caller: Caller = Depends(current_caller)):
@@ -240,3 +247,19 @@ def file_unverified(body_in: FileIn, request: Request, upload_id: uuid.UUID = Pa
     """File the page text as an unverified, searchable document (no structured facts)."""
     return _run(request, "web_write", lambda conn: store.file_unverified(
         conn, _need(subject), upload_id, body_in.expected_source, caller.identity.key))
+
+
+@write_router.post("/documents/{upload_id}/discard")
+def discard(body_in: DiscardIn, request: Request, upload_id: uuid.UUID = Path(...),
+            subject: str | None = Depends(resolve_subject), caller: Caller = Depends(current_caller)):
+    """Take an upload out of the process: hidden from the queue, open draft request withdrawn,
+    no drafts or decisions until reopened. Nothing is deleted. Not for accepted or filed uploads."""
+    return _run(request, "web_write", lambda conn: store.discard(
+        conn, _need(subject), upload_id, body_in.expected_source, body_in.reason, caller.identity.key))
+
+
+@write_router.post("/documents/{upload_id}/reopen")
+def reopen(body_in: Empty, request: Request, upload_id: uuid.UUID = Path(...),
+           subject: str | None = Depends(resolve_subject), caller: Caller = Depends(current_caller)):
+    """Bring a discarded upload back into the process."""
+    return _run(request, "web_write", lambda conn: store.reopen(conn, _need(subject), upload_id, caller.identity.key))

@@ -111,6 +111,7 @@ refused action `22023`, a second open draft request `23505`):
 | `intake.add_proposal(document, subject, expected_source, expected_revision, payload, sha256, request_id, actor)` | `health_web_write` | Next revision; with `request_id` completes the claimant's request, without supersedes an open request; repeating the latest payload is a no-op |
 | `intake.decide(document, subject, expected_source, expected_revision, expected_proposal, decision, reason, acknowledge_clarifications, actor)` | `health_web_write` | `accept`, `reject` or `defer` the latest revision; accept files it (clinical.md §9) |
 | `intake.file_unverified(document, subject, expected_source, actor)` | `health_web_write` | Files the page text as `unverified_document` (idempotent) |
+| `intake.discard_upload(document, subject, expected_source, reason, actor)`, `reopen_upload(document, subject, actor)` | `health_web_write` | Take an upload that is neither accepted nor filed out of the process and back (008); `is_discarded(document)` (also `health_web_read`) reads the state from the latest `discarded`/`reopened` event |
 
 ### 3.4 `assay`
 
@@ -456,6 +457,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `005_backups.sql` | `ops.backups` and lock `backup` |
 | `006_sleep_coverage.sql` | Night timing and stage coverage on `sleep_days`; flags `low_coverage` and `inputs_discarded` |
 | `007_intake_write.sql` | `intake.uploads`, `draft_requests`, `events`; the intake write functions (§3.3); job kind `intake_extract` |
+| `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
 
 ## 11. Limits and Known Gaps
 

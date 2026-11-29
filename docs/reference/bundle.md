@@ -59,7 +59,7 @@ A bundle whose `schema` is not `001_baseline` is refused. Every schema file in
 
 | List | Meaning | Members |
 |---|---|---|
-| `LAYOUT_COMPATIBLE_MIGRATIONS` | Carried tables keep the `001_baseline` columns | `001_baseline`, `002_admin_jobs`, `004_wellbeing`, `005_backups`, `006_sleep_coverage` |
+| `LAYOUT_COMPATIBLE_MIGRATIONS` | Carried tables keep the `001_baseline` columns | `001_baseline`, `002_admin_jobs`, `004_wellbeing`, `005_backups`, `006_sleep_coverage`, `008_intake_discard` |
 | `TABLE_REMOVING_MIGRATIONS` | Only removes carried tables (§4.2) | `003_profile_without_muscle_mass` (removes `profile.muscle_mass_entries`) |
 | `TABLE_ADDING_MIGRATIONS` | Only adds carried tables (§4.3) | `007_intake_write` (adds `intake.uploads`, `intake.draft_requests`, `intake.events`) |
 

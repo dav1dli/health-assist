@@ -170,3 +170,27 @@ def test_failed_extraction_can_be_retried(client, settings):
     assert ok(client.post(f"/api/intake/documents/{doc}/retry-extraction", headers=USER, json={}))["status"] == "received"
     error(client.post(f"/api/intake/documents/{doc}/retry-extraction", headers=USER, json={}), 409, "intake_refused")
     run_worker(settings)
+
+
+def test_discard_and_reopen(client, settings):
+    created = ok(put_file(client, USER, "wrong-scan.md", b"Synthetic wrong scan"), 201)
+    doc, source = created["document_id"], created["sha256"]
+    error(client.post(f"/api/intake/documents/{doc}/discard", headers=READER,
+                      json={"expected_source": source, "reason": "wrong file"}), 403, "forbidden")
+    error(client.post(f"/api/intake/documents/{doc}/discard", headers=USER, json={"expected_source": source}),
+          422, "invalid_request")
+    ok(client.post(f"/api/intake/documents/{doc}/discard", headers=USER,
+                   json={"expected_source": source, "reason": "wrong file"}))
+    assert doc not in [i["document_id"] for i in ok(client.get("/api/intake/queue", headers=USER))["items"]]
+    assert ok(client.get(f"/api/intake/documents/{doc}", headers=USER))["status"] == "discarded"
+    ok(client.post(f"/api/intake/documents/{doc}/reopen", headers=USER, json={}))
+    run_worker(settings)
+    ok(client.post(f"/api/intake/documents/{doc}/discard", headers=USER,
+                   json={"expected_source": source, "reason": "a better scan exists"}))
+    detail = ok(client.get(f"/api/intake/documents/{doc}", headers=USER))
+    assert detail["discarded"] is True and detail["events"][-1]["detail"] == {"reason": "a better scan exists"}
+    error(client.post(f"/api/intake/documents/{doc}/file-unverified", headers=USER, json={"expected_source": source}),
+          409, "intake_refused")
+    again = ok(put_file(client, USER, "wrong-scan.md", b"Synthetic wrong scan"))
+    assert again["duplicate"] is True
+    assert ok(client.get(f"/api/intake/documents/{doc}", headers=USER))["discarded"] is False
