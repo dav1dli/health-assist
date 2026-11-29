@@ -34,7 +34,7 @@ SECURITY_HEADERS = (
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"no-referrer"),
     (b"content-security-policy",
-     b"default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; worker-src 'self' blob:; "
+     b"default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; "
      b"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
 )
 

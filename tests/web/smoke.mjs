@@ -204,6 +204,13 @@ async function interactions(browser) {
   const status = await reader.page.evaluate(() => fetch('/api/wellbeing/body/measurements', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ measurement: 'body_weight', day: new Date().toISOString().slice(0, 10), value: '70' }) }).then(response => response.status));
   if (status !== 403) fail('reader write', `expected 403, got ${status}`); else console.log('  ✓ reader write refused (403)');
+  // pdf.js image decoders (JBIG2 scans, JPEG 2000) are served from the app origin and the CSP
+  // lets them compile; without them such PDF pages render blank.
+  const decoder = await reader.page.evaluate(() => fetch('/pdfjs/wasm/jbig2.wasm').then(async response =>
+    ({ status: response.status, type: response.headers.get('content-type'), csp: response.headers.get('content-security-policy'),
+       magic: Array.from(new Uint8Array(await response.arrayBuffer()).slice(0, 4)).join(',') })));
+  if (decoder.status !== 200 || decoder.magic !== '0,97,115,109' || !decoder.csp.includes("'wasm-unsafe-eval'"))
+    fail('pdf decoders', JSON.stringify({ ...decoder, csp: undefined })); else console.log('  ✓ pdf.js decoders served');
   await visit(reader, 'reader', 'intake-readonly', '/clinical/intake');
   if (await reader.page.getByRole('heading', { name: 'Upload documents' }).count()) fail('reader intake', 'upload box visible');
   const upload = await reader.page.evaluate(() => fetch('/api/intake/uploads?filename=x.md', { method: 'POST',
