@@ -56,7 +56,7 @@ def make_secrets_dir(directory: Path) -> Path:
     directory.mkdir(mode=0o700)
     _write_secret(directory / "proxy_token", GOOGLE_TOKEN)
     _write_secret(directory / "local_proxy_token", LOCAL_TOKEN)
-    for login in ("migrator", "agent", "web_read", "web_write", "stats_writer"):
+    for login in ("migrator", "agent", "web_read", "web_write", "stats_writer", "intake_agent"):
         _write_secret(directory / f"postgres_{login}_password", f"unit-test-{login}-password")
     return directory
 
@@ -81,7 +81,7 @@ def make_base_env(secrets_dir: Path) -> dict[str, str]:
         "HEALTH_LOCAL_PROXY_TOKEN_FILE": str(secrets_dir / "local_proxy_token"),
         "HEALTH_ALLOWED_HOSTS": "testserver",
     }
-    for login in ("migrator", "agent", "web_read", "web_write", "stats_writer"):
+    for login in ("migrator", "agent", "web_read", "web_write", "stats_writer", "intake_agent"):
         env[f"HEALTH_DB_{login.upper()}_PASSWORD_FILE"] = str(secrets_dir / f"postgres_{login}_password")
     return env
 
@@ -105,7 +105,7 @@ def local_headers(name: str = "admin", token: str = LOCAL_TOKEN) -> dict[str, st
 #   HEALTH_TEST_SECRETS_DIR                     postgres_<login>_password files + postgres_superuser_password
 
 HAS_TEST_DB = bool(os.environ.get("HEALTH_TEST_DB_HOST"))
-LOGINS = ("migrator", "agent", "web_read", "web_write", "stats_writer")
+LOGINS = ("migrator", "agent", "web_read", "web_write", "stats_writer", "intake_agent")
 
 
 def _test_secrets() -> Path:

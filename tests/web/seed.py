@@ -108,8 +108,13 @@ def seed_clinical(env, docs: Path) -> None:
                               "source_file_id, source_sha256, deleted_by, reason) VALUES (%s, 'default', %s, %s, %s, "
                               "'local:test', 'synthetic')",
                          (deleted["upload_id"], deleted["document_id"], deleted["file_id"], deleted["sha256"]))
-    seed.upload("default", minimal_pdf(["Synthetic pending upload"]), accepted=False, filename="pending-review.pdf",
-                payload={"document_type": "laboratory", "title": "Synthetic pending", "document_date": "2024-08-01"})
+    pending = seed.upload("default", minimal_pdf(["Synthetic pending upload"]), accepted=False,
+                          filename="pending-review.pdf",
+                          payload={"document_type": "laboratory", "title": "Synthetic pending", "document_date": "2024-08-01"})
+    # A page transcription read from the image (the Intake review shows it first).
+    clinical_fixture.sql(env, "INSERT INTO intake.transcriptions (document_id, version, subject_key, pages, source, actor) "
+                              "VALUES (%s, 1, 'default', '[\"Synthetic pending upload\\nGlucose: 5.4 mmol/L\"]', 'person', "
+                              "'local:test')", (pending["upload_id"],))
     alex_file = seed.file("alex", "transcriptions/alex.md", b"# Alex synthetic\n")
     seed.observation("alex", [seed.record("alex", alex_file, "lab:1")], value="4.4", day="2024-07-01")
     seed.document("alex", alex_file, "# Alex synthetic report")

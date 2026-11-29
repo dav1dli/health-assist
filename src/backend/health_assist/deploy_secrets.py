@@ -40,7 +40,8 @@ class Spec:
 
 
 DB_PASSWORDS = tuple(f"postgres_{login}_password"
-                     for login in ("superuser", "migrator", "agent", "web_read", "web_write", "stats_writer"))
+                     for login in ("superuser", "migrator", "agent", "web_read", "web_write", "stats_writer",
+                                   "intake_agent"))
 
 SPECS: tuple[Spec, ...] = (
     Spec("postgres_superuser_password", "PostgreSQL superuser (init, roles.sql)", "postgres", "random"),
@@ -49,9 +50,11 @@ SPECS: tuple[Spec, ...] = (
     Spec("postgres_web_read_password", "health_web_read (read-only)", "postgres, web, tools", "random"),
     Spec("postgres_web_write_password", "health_web_write", "postgres, web, tools", "random"),
     Spec("postgres_stats_writer_password", "health_stats_writer", "postgres, worker, tools", "random"),
+    Spec("postgres_intake_agent_password", "health_intake_agent (drafts only)", "postgres, intake", "random"),
     Spec("health_proxy_token", "token of the main (Google) listener", "proxy, web", "random"),
     Spec("health_local_proxy_token", "token of the local-admin listener", "proxy, web", "random"),
     Spec("medical_api_token", "bearer token of the agent API", "agent-api, hermes, tools", "random"),
+    Spec("medical_intake_token", "bearer token of the intake service", "intake, hermes", "random"),
     Spec("backup_password", "password of backup bundles (keep a copy off the host)", "tools", "random"),
     Spec("local_admin.htpasswd", "local-admin Basic Auth user", "proxy", "htpasswd"),
     Spec("tls.crt", "TLS certificate of both listeners", "proxy", "tls"),
@@ -64,7 +67,7 @@ NAMES = tuple(spec.name for spec in SPECS)
 
 # Carried by backup bundles and adopted from a loaded bundle. Database passwords and proxy
 # tokens are not carried: every host generates its own.
-CARRIED = ("tls.crt", "tls.key", "local_admin.htpasswd", "medical_api_token", "oauth2_client_secret",
+CARRIED = ("tls.crt", "tls.key", "local_admin.htpasswd", "medical_api_token", "medical_intake_token", "oauth2_client_secret",
            "oauth2_cookie_secret", "oauth2_allowed_emails")
 
 # Target name -> names accepted in a bundle's secrets, preferred first (legacy names last).
@@ -73,6 +76,7 @@ ADOPT_ALIASES = {
     "tls.key": ("tls.key", "reviewer-ui.key"),
     "local_admin.htpasswd": ("local_admin.htpasswd", "reviewer-ui.htpasswd"),
     "medical_api_token": ("medical_api_token", "medical_api_token.json"),
+    "medical_intake_token": ("medical_intake_token",),
     "oauth2_client_secret": ("oauth2_client_secret", "reviewer-google-client-secret"),
     "oauth2_cookie_secret": ("oauth2_cookie_secret", "reviewer-google-cookie-secret"),
     "oauth2_allowed_emails": ("oauth2_allowed_emails", "reviewer-google-allowed-emails"),

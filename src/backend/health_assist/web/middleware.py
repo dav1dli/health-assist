@@ -48,6 +48,7 @@ PUBLIC_API_PATHS = frozenset({"/api/healthz"})
 BODY_RULES = (
     (re.compile(r"^/api/intake/uploads$"), b"application/octet-stream", 10 * 1024 * 1024),
     (re.compile(r"^/api/intake/documents/[^/]+/proposals$"), b"application/json", 512 * 1024),
+    (re.compile(r"^/api/intake/documents/[^/]+/transcriptions$"), b"application/json", 1024 * 1024),
 )
 
 _IDENTITY_MESSAGES = {

@@ -49,12 +49,12 @@ Clarifications must be acknowledged on accept.
 
 | Piece | Change |
 |---|---|
-| Schema `007_intake_write.sql` | `intake.uploads` (staging: original, channel `web`/`telegram`, actor, status `received`/`extracting`/`extracted`/`failed`); `intake.draft_requests` (§6.2); `access.chat_links` (Telegram user id → principal); SQL functions `intake.receive_upload`, `intake.record_extraction`, `intake.request_draft`, the draft-request functions (§6.2), `intake.add_proposal`, `intake.decide`, `intake.file_unverified` (lock `clinical_filing`); login `health_intake` (EXECUTE on the proposal-side functions only). `intake.documents` and the filed tables keep their baseline layout. Bundles carry the new tables (bundle format bump). |
+| Schema `007_intake_write.sql` | `intake.uploads` (staging: original, channel `web`/`telegram`, actor, status `received`/`extracting`/`extracted`/`failed`); `intake.draft_requests` (§6.2); `access.chat_links` (Telegram user id → principal); SQL functions `intake.receive_upload`, `intake.record_extraction`, `intake.request_draft`, the draft-request functions (§6.2), `intake.add_proposal`, `intake.decide`, `intake.file_unverified` (lock `clinical_filing`); login `health_intake_agent` (EXECUTE on the proposal-side functions only). `intake.documents` and the filed tables keep their baseline layout. Bundles carry the new tables (bundle format bump). |
 | `health_assist/intake/` | Rebuilt package: proposal model and hash (compatible with retained payloads; a test re-hashes retained fixtures), extraction, queue/detail reads (today's `intake.py`), writes through the functions above. Shared by web, intake service and CLI. |
 | Worker | New job kind `intake_extract` (one upload): PDF text layer via `pdftotext`, pages without text via `pdftoppm` + `tesseract -l deu+eng`, Markdown as sections; at most 30 pages. Image gains `poppler-utils`, `tesseract-ocr`, `-deu`, `-eng`. `import_clinical` stays unimplemented. |
 | Web backend | `/api/intake/...` (user/admin, reader GET only): upload (multipart, 10 MiB, own body limit), queue, detail, pages, original, request draft, proposal revision, decision, file unverified. The admin intake view moves here. |
 | Web UI | Intake page: upload, queue with status, detail with original and page text side by side, proposal rendered by kind (labs, medications, pharmacy), source quotes beside each line, clarifications, "Edit as new revision" form, Accept / Reject / Defer, File as unverified. |
-| Intake service | `health-assist intake serve` (service `intake`, profile `agent`, networks `agent` + `database`, login `health_intake`, token `medical_intake_token`). REST for the Telegram plugin (upload, file unverified, draft request, review card, review intent) and MCP `/mcp` for Hermes (tools in §6.2). The read-only agent API stays read-only. |
+| Intake service | `health-assist intake serve` (service `intake`, profile `agent`, networks `agent` + `database`, login `health_intake_agent`, token `medical_intake_token`). REST for the Telegram plugin (upload, file unverified, draft request, review card, review intent) and MCP `/mcp` for Hermes (tools in §6.2). The read-only agent API stays read-only. |
 | Hermes material | Plugin `medical-intake` reactivated and pointed at `intake:8001`; new skill `intake-drafting` (§6.3), `document-intake` reduced to the Telegram dialog; `register_intake.py` adds the `intake` MCP server and the scheduled task; policy addition. |
 
 ## 4. Flows
@@ -115,7 +115,7 @@ At most one open request (`requested`/`claimed`) per upload (partial unique inde
 proposal from any source (Hermes or the web form) closes an open request it supersedes.
 
 Functions: `intake.request_draft` and `intake.cancel_draft` (web, plugin), and for the
-`health_intake` login `intake.claim_draft`, `intake.add_proposal(…, request_id)` (completes
+`health_intake_agent` login `intake.claim_draft`, `intake.add_proposal(…, request_id)` (completes
 the request) and `intake.fail_draft(request_id, code)`. The queue status gets
 `draft_requested`, `drafting` and `draft_failed`.
 
@@ -190,7 +190,7 @@ The web shows the request status live, so whichever trigger runs it, the user se
    bundle tests. *(done)*
 2. Web API and Intake page; web tests (upload → file unverified, form revision → accept);
    discard and reopen. *(done)*
-3a. Transcription layer (§6.3), intake service with login `health_intake` and token
+3a. Transcription layer (§6.3), intake service with login `health_intake_agent` and token
    `medical_intake_token` (MCP tools of §6.2 plus `intake_page_image`, `intake_transcribe`),
    skill `intake-drafting` with its schedule (§6.4), web: transcription tab, correction,
    quote sources, consent wording; schema, backend, agent, web and deploy tests; docs.

@@ -1,6 +1,6 @@
-"""``intake`` group: read-only view of the intake queue (health_assist/intake/view.py).
-
-Decisions are not available until intake is rebuilt. Uses ``health_web_read``.
+"""``intake`` group: the intake queue (health_assist/intake/view.py, ``health_web_read``) and
+the intake service for the agent (health_assist/intake_service, ``health_intake_agent``).
+Uploads, reviews and decisions happen in the web app.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from datetime import date
 
 from .. import db, intake
 from .cmd_documents import resolve_subject
-from .registry import CliError, Command
+from .registry import CliError, Command, no_arguments
 
 
 def _date(value: str) -> date:
@@ -129,7 +129,33 @@ def _show_arguments(parser):
     parser.add_argument("--json", action="store_true", help="print the full detail, including the proposal payload")
 
 
+def _serve(args, settings) -> int:
+    import uvicorn
+
+    from ..intake_service import create_app
+
+    app = create_app(settings)  # fails here (before binding) without a valid token
+    uvicorn.run(app, host=settings.intake_bind_host, port=settings.intake_bind_port, workers=1,
+                proxy_headers=False, server_header=False, access_log=False, log_level=settings.log_level.lower())
+    return 0
+
+
 COMMANDS = (
+    Command(
+        group="intake", name="serve",
+        summary="Run the intake service for Hermes (token-authenticated MCP; drafting only).",
+        description="Listens on HEALTH_INTAKE_BIND_HOST:HEALTH_INTAKE_BIND_PORT and serves the MCP endpoint /mcp with "
+                    "the drafting tools (intake_pending_drafts, intake_claim_draft, intake_read_page, "
+                    "intake_page_image, intake_transcribe, intake_propose, intake_fail_draft) and POST /v1/pending "
+                    "(open draft request ids, for the scheduled check). Every request except GET /healthz needs "
+                    "the bearer token from HEALTH_INTAKE_TOKEN_FILE; requests are rate limited per client address. "
+                    "It runs as health_intake_agent, which can only claim draft requests and write transcriptions "
+                    "and proposals for its claims: it cannot decide, accept, file or upload. One worker, no proxy "
+                    "headers, no access log.",
+        login="health_intake_agent", changes_data=True,
+        examples=("health-assist intake serve",),
+        arguments=no_arguments, run=_serve,
+    ),
     Command(
         group="intake", name="list",
         summary="List uploads waiting for a draft or a decision (read-only).",

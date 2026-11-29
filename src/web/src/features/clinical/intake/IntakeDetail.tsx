@@ -28,7 +28,7 @@ const EVENTS: Record<string, string> = {
   uploaded: 'uploaded', extracted: 'text read', extraction_failed: 'text not readable', extraction_retried: 'reading retried',
   draft_requested: 'draft requested', draft_cancelled: 'draft request withdrawn', draft_claimed: 'agent started drafting',
   draft_failed: 'draft failed', proposed: 'revision saved', decided: 'decision', filed_unverified: 'filed as unverified',
-  discarded: 'discarded', reopened: 'reopened',
+  discarded: 'discarded', reopened: 'reopened', transcribed: 'text read from the image / corrected',
 };
 
 export default function IntakeDetail({ params }: { params: Record<string, string> }) {
@@ -71,33 +71,60 @@ function Body({ data, reload }: { data: Detail; reload: () => void }) {
   return <>{header}
     {data.discarded && <Discarded data={data} reload={reload}/>}
     <div className="split intake-review">
-      <Sources data={data}/>
+      <Sources data={data} reload={reload}/>
       <section className="card pane" aria-labelledby="review-title"><Review data={data} openRequest={openRequest} reload={reload}/></section>
     </div>
     <History data={data}/>
   </>;
 }
 
-function Sources({ data }: { data: Detail }) {
-  const [tab, setTab] = useState<'original' | 'text'>('text');
-  const pages = useApi<IntakePages>(`/api/intake/documents/${data.document_id}/pages`);
+function Sources({ data, reload }: { data: Detail; reload: () => void }) {
+  const session = useSession();
+  const pages = useApi<IntakePages>(`/api/intake/documents/${data.document_id}/pages`, { v: data.transcription?.version ?? 0 });
+  const [chosen, setTab] = useState<'image' | 'ocr' | 'original' | null>(null);
+  const [editing, setEditing] = useState(false);
+  const hasTranscription = !!data.transcription;
+  const tab = chosen ?? (hasTranscription ? 'image' : 'ocr');
+  const tabs: [typeof tab, string][] = [['image', 'Read from image'], ['ocr', 'OCR text'], ['original', 'Original']];
   return <section className="card pane" aria-label="Document">
     <div className="tabs small" role="tablist">
-      <button type="button" role="tab" aria-selected={tab === 'text'} className={`tab${tab === 'text' ? ' active' : ''}`} onClick={() => setTab('text')}>Page text</button>
-      <button type="button" role="tab" aria-selected={tab === 'original'} className={`tab${tab === 'original' ? ' active' : ''}`} onClick={() => setTab('original')}>Original</button>
+      {tabs.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key}
+        className={`tab${tab === key ? ' active' : ''}`} onClick={() => { setTab(key); setEditing(false); }}>{label}</button>)}
     </div>
     {tab === 'original' ? <OriginalViewer src={apiUrl(`/api/intake/documents/${data.document_id}/original`)} mediaType={data.media_type} filename={data.filename}/>
-      : <Async state={pages} loadingLabel="Loading the text…">{text => <div className="page-text">
-        <p className="hint">Read on this server ({text.extraction_method.replace(/_/g, ' ')}). Recognized text can contain errors: compare with the original.</p>
+      : <Async state={pages} loadingLabel="Loading the text…">{text => tab === 'ocr' ? <div className="page-text">
+        <p className="hint">Machine-read on this server ({text.extraction_method.replace(/_/g, ' ')}); often wrong on forms. Compare with the original.</p>
         {text.pages.map((page, index) => <section key={index}><h3>Page {index + 1}</h3><pre className="source-text">{page}</pre></section>)}
+      </div> : editing ? <TranscriptionEditor data={data} text={text} onDone={() => { setEditing(false); reload(); }} onCancel={() => setEditing(false)}/>
+        : <div className="page-text">
+        {text.transcription ? <p className="hint">Version {text.transcription.version}: {text.transcription.source === 'model_image'
+          ? `read from the page image by ${text.transcription.model ?? 'the agent\'s model'}` : `written by ${text.transcription.actor}`}, {dateTime(text.transcription.created_at)}.
+          Check it against the original; correct it if something is misread.</p>
+          : <p className="muted">Nothing read from the image yet. Ask the agent to draft (it reads the page images first), or write the text yourself.</p>}
+        {session.canWrite && !data.accepted && !data.discarded && <p><button type="button" className="button small" onClick={() => setEditing(true)}>
+          {text.transcription ? 'Correct the text' : 'Write the text'}</button></p>}
+        {text.transcription?.pages.map((page, index) => <section key={index}><h3>Page {index + 1}</h3><pre className="source-text">{page}</pre></section>)}
       </div>}</Async>}
   </section>;
+}
+
+function TranscriptionEditor({ data, text, onDone, onCancel }: { data: Detail; text: IntakePages; onDone: () => void; onCancel: () => void }) {
+  const [pages, setPages] = useState<string[]>(() => text.transcription?.pages ?? text.pages);
+  return <Submit label="Save as a new version" path={`/api/intake/documents/${data.document_id}/transcriptions`}
+    body={() => ({ expected_source: data.source_sha256, expected_version: text.transcription?.version ?? null, pages })} onDone={onDone}>
+    <p className="hint">Write each page exactly as printed or written, compared with the original. {text.transcription ? '' : 'It starts from the OCR text.'}
+      A draft quoting an earlier version cannot be accepted afterwards; write or request a new revision.</p>
+    {pages.map((page, index) => <label key={index}>Page {index + 1}<textarea className="source-text" rows={Math.min(30, Math.max(6, page.split('\n').length + 1))}
+      maxLength={30000} value={page} onChange={event => setPages(current => current.map((item, i) => i === index ? event.target.value : item))}/></label>)}
+    <button type="button" className="button" onClick={onCancel}>Cancel</button>
+  </Submit>;
 }
 
 function Review({ data, openRequest, reload }: { data: Detail; openRequest: Detail['draft_requests'][number] | null; reload: () => void }) {
   const session = useSession();
   const [editing, setEditing] = useState(false);
-  const pages = useApi<IntakePages>(editing ? `/api/intake/documents/${data.document_id}/pages` : null);
+  const pages = useApi<IntakePages>(editing ? `/api/intake/documents/${data.document_id}/pages` : null,
+    { v: data.transcription?.version ?? 0 });
   const proposal = data.proposal;
   const accepted = !!data.accepted;
   const lastRequest = data.draft_requests?.[data.draft_requests.length - 1];
@@ -106,7 +133,8 @@ function Review({ data, openRequest, reload }: { data: Detail; openRequest: Deta
   if (editing) {
     return <><h2 id="review-title">{proposal ? `Correct revision ${proposal.revision}` : 'Write the draft'}</h2>
       <Async state={pages} loadingLabel="Loading the text…">{text => <ProposalForm documentId={data.document_id} source={data.source_sha256}
-        baseRevision={proposal?.revision ?? null} initial={proposal ? normalized(proposal.payload) : emptyProposal(data.filename)} pages={text.pages}
+        baseRevision={proposal?.revision ?? null} initial={proposal ? normalized(proposal.payload) : emptyProposal(data.filename)}
+        layers={{ ocr: text.pages, transcription: text.transcription?.pages ?? null }}
         onSaved={() => { setEditing(false); reload(); }} onCancel={() => setEditing(false)}/>}</Async></>;
   }
   return <>
@@ -127,6 +155,8 @@ function Review({ data, openRequest, reload }: { data: Detail; openRequest: Deta
         <Badge tone={proposal.hash_verified ? 'good' : 'bad'}>{proposal.hash_verified ? 'unchanged since saved' : 'integrity check failed'}</Badge>
         {latestDecision && <> <Badge tone={latestDecision.decision === 'accept' ? 'good' : latestDecision.decision === 'reject' ? 'bad' : 'warn'}>
           {latestDecision.decision === 'defer' ? 'deferred' : `${latestDecision.decision}ed`} by {latestDecision.reviewer}</Badge></>}</p>
+      {staleTranscription(data) && <Notice tone="warning">The text read from the image was corrected after this revision
+        (now version {data.transcription?.version}). This revision cannot be accepted: correct it yourself or ask the agent to revise.</Notice>}
       <ProposalView proposal={proposal.payload}/>
     </> : !openRequest && <p className="muted">No draft yet. Ask the agent to draft one, write it yourself, or file the text without structured facts.</p>}
 
@@ -152,7 +182,7 @@ function Actions({ data, openRequest, rejected, onEdit, reload }: {
   const close = () => setDialog(null);
   const done = () => { setDialog(null); reload(); };
   return <div className="intake-actions">
-    {proposal && !rejected && proposal.hash_verified && <button type="button" className="button primary" onClick={() => setDialog('accept')}>Accept and file…</button>}
+    {proposal && !rejected && proposal.hash_verified && !staleTranscription(data) && <button type="button" className="button primary" onClick={() => setDialog('accept')}>Accept and file…</button>}
     {proposal && !proposal.hash_verified && <p className="hint">This revision does not match its stored hash and cannot be accepted; write a new revision.</p>}
     {proposal && <button type="button" className="button" onClick={() => setDialog('reject')}>Reject…</button>}
     {proposal && <button type="button" className="button" onClick={() => setDialog('defer')}>Defer…</button>}
@@ -186,8 +216,9 @@ function DraftRequestForm({ data, revise, onDone }: { data: Detail; revise: bool
     <label>{revise ? 'What should change?' : 'Note for the agent (optional)'}<textarea rows={3} maxLength={1000} value={note} required={revise}
       onChange={event => setNote(event.target.value)} placeholder={revise ? 'e.g. the date on page 1 is the collection date' : 'e.g. only page 2 has results'}/></label>
     <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)}/>
-      Send the page text of this document to the agent's configured language model to draft the facts.</label>
-    <p className="hint">The agent picks the request up on its next run and reports in chat. It only drafts; nothing is filed until you accept.</p>
+      Send the page images and text of this document to the agent's configured language model to read and draft the facts.</label>
+    <p className="hint">The agent picks the request up on its next scheduled run (or at once with /intake_drafting in Telegram) and reports in chat.
+      It reads each page image, writes down what it says, and drafts the facts with quotes. It only drafts; nothing is filed until you accept.</p>
   </Submit>;
 }
 
@@ -240,6 +271,11 @@ function Action({ label, path, body, onDone, primary = false, small = false }: {
     <button type="button" className={`button${primary ? ' primary' : ''}${small ? ' small' : ''}`} disabled={busy} onClick={() => void run()}>{busy ? 'Working…' : label}</button>
     {error !== null && <ErrorBanner error={error}/>}
   </>;
+}
+
+function staleTranscription(data: Detail): boolean {
+  const quoted = data.proposal?.payload.transcription_version;
+  return typeof quoted === 'number' && quoted !== data.transcription?.version;
 }
 
 function Discarded({ data, reload }: { data: Detail; reload: () => void }) {

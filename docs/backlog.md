@@ -7,7 +7,7 @@ Open work, one line per item. Nothing here is implemented. Current behaviour is 
 
 | Item | Notes |
 |---|---|
-| Intake rework | In progress ([spec/intake.md](spec/intake.md)): write path, extraction job, proposal model, web API and Intake page done; intake service, Hermes skill and plugin, Telegram confirm-in-web open |
+| Intake rework | In progress ([spec/intake.md](spec/intake.md)): write path, extraction job, proposal model, web API and Intake page, discard, transcription from page images, intake service and the intake-drafting skill done; Telegram uploads, chat links and confirm-in-web (stage 3b) open |
 | Import of new device exports | Designed fresh against the current schema; applies the wellbeing defaults, re-import as upsert by source and time range, summary report; uses the midnight split of [reference/wellbeing.md](reference/wellbeing.md) §3.3 |
 | Assay mapping write path | Propose, decide, apply and revoke mappings; today mappings arrive only through bundles ([reference/clinical.md](reference/clinical.md) §5) |
 | Intake lab results as observations | Decide whether accepted intake lab results become numeric observations directly, not only through assay mappings |

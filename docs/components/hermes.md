@@ -29,7 +29,10 @@ the dashboard login live only in the Hermes home volume (`<project>_hermes_home`
 | `agent/skills/clinician-visit-preparation/` | `hermes`, read-only at `/opt/data/skills/clinician-visit-preparation` | Reviewed skill and `briefing-template.md` for appointment preparation |
 | `agent/register_medical_mcp.py` | `hermes-register` (one-off) | Adds the `medical` MCP server to the Hermes configuration |
 | `agent/check_skills.py` | run inside `hermes`, mounted at `/opt/health-assist/check_skills.py` | Live check of the skill mounts |
-| `agent/skills/document-intake/`, `agent/plugins/medical-intake/`, `agent/register_intake.py` | nothing | Inactive chat-intake material (section 5) |
+| `agent/skills/intake-drafting/` | `hermes`, read-only at `/opt/data/skills/intake-drafting` | Reviewed skill: draft intake proposals from page images (section 2.5) |
+| `agent/register_intake.py` | `hermes-register` (after `register_medical_mcp.py`) | Adds the `intake` MCP server (`http://intake:8001/mcp`, seven drafting tools); token only in the home's `.env` as `MEDICAL_INTAKE_TOKEN`; removes the legacy `medical_intake` entry |
+| `agent/scripts/intake_pending.py` | `hermes`, read-only at `/opt/data/scripts/intake_pending.py` | Monitor script of the scheduled run: prints the open draft request ids |
+| `agent/skills/document-intake/`, `agent/plugins/medical-intake/` | nothing | Legacy Telegram intake material, inactive until stage 3b (section 5) |
 
 ### 2.2 Skills
 
@@ -41,6 +44,24 @@ the dashboard login live only in the Hermes home volume (`<project>_hermes_home`
 Hermes may prefix the tool names with `mcp_medical_`. The skill directories are read-only
 mounts; the policy tells the agent not to edit them. A skill change is a repository edit with
 tests and review. Patient facts never go into a shared skill.
+
+### 2.5 Intake drafting
+
+The `intake-drafting` skill works through draft requests a person made in the web app
+(Clinical › Intake), with the `intake` MCP tools ([intake-service.md](intake-service.md)): claim,
+look at each page image (whole, and the top and bottom halves for small print) and the OCR
+text, store a transcription exactly as printed (`[unreadable]` where unsure), then propose with
+verbatim quotes from it and open questions as clarifications. It never decides or files. It
+replies `[SILENT]` when nothing was pending, so a scheduled run delivers nothing then.
+
+| Trigger | How |
+|---|---|
+| On demand | `/intake_drafting` in the Telegram chat (Hermes registers every skill as a command) |
+| Scheduled | `hermes cron create "every 10m" … --skill intake-drafting --monitor-script intake_pending.py --deliver telegram:<chat id>`, created once by the operator ([../deployment-local.md](../deployment-local.md) §8); the monitor script runs first each tick and the agent runs only when the open request ids change |
+
+Hermes v0.22.2 passes MCP image content to a vision-capable main model as an image part
+(resized to 1568 px on the long side, at most 4 per tool result); without vision it offers
+`vision_analyze` with an auxiliary vision model, if configured.
 
 ### 2.3 MCP registration (`register_medical_mcp.py`)
 
@@ -141,18 +162,19 @@ contract, that `check_skills.py` and the Compose mounts name the same skills, th
 registration's tool list equals the `@server.tool` names in `agent_api/mcp_server.py` and its URL
 is `http://agent-api:8000/mcp`, that registration preserves configuration, keeps the token out
 of `config.yaml`, accepts the JSON token and leaves the configuration unchanged on a bad token,
-that Compose neither mounts nor registers the intake material, and that `agent/` holds no
+that the intake registration's tools equal the intake service's and the skill names every tool
+and rule, that Compose does not mount the legacy Telegram intake material, and that `agent/` holds no
 operator-specific content (chat links, foreign URLs, long numbers, API keys).
 
 ## 5. Limits and known gaps
 
 - The policy is text guidance. The hard limits are in the agent API: read-only tools, one
   token, one subject.
-- Chat intake is inactive. `agent/skills/document-intake/`, `agent/plugins/medical-intake/` and
-  `agent/register_intake.py` target a draft-only intake service (`intake-api:8001`) that Health
-  Assist does not run. They are not mounted or registered, and a test fails if Compose does
-  either. Intake of new documents is reworked web-first ([../backlog.md](../backlog.md),
-  "Intake rework"); that rework replaces this material.
-- The agent cannot write: corrections, imports, assay approvals, reminders and messages are
-  offered as drafts only.
+- Telegram uploads are inactive. `agent/skills/document-intake/` and
+  `agent/plugins/medical-intake/` target the retired `intake-api:8001`; they are not mounted, and
+  a test fails if Compose mounts them. Stage 3b ([../spec/intake.md](../spec/intake.md) §7)
+  points the plugin at the intake service.
+- The agent's only write is intake drafting (transcriptions and proposals for claimed
+  requests); corrections, imports, assay approvals, reminders and messages are offered as drafts
+  only.
 - The Hermes home (provider keys, chat history, memory) is outside the bundle and backups.

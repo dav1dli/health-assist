@@ -15,7 +15,7 @@
 #      (self-signed TLS for HEALTH_PUBLIC_HOST/HEALTH_ADMIN_HOST, local admin password from
 #      --admin-password-file or a prompt); the bundle password becomes the backup password
 #      when none exists. Existing secret files are never overwritten;
-#   6. optionally grants Google accounts (--grant), then starts web, agent-api, worker,
+#   6. optionally grants Google accounts (--grant), then starts web, agent-api, intake, worker,
 #      proxy (and oauth2-proxy when COMPOSE_PROFILES has google) and prints next steps.
 #
 # Usage (from the repository root):
@@ -126,7 +126,7 @@ fi
 
 # ---- 2. Database ------------------------------------------------------------------------------
 step "database passwords"
-DB_SECRETS=postgres_superuser_password,postgres_migrator_password,postgres_agent_password,postgres_web_read_password,postgres_web_write_password,postgres_stats_writer_password
+DB_SECRETS=postgres_superuser_password,postgres_migrator_password,postgres_agent_password,postgres_web_read_password,postgres_web_write_password,postgres_stats_writer_password,postgres_intake_agent_password
 tools secrets init --only "$DB_SECRETS" >/dev/null || die "could not create the database passwords"
 echo "ok"
 
@@ -213,7 +213,7 @@ fi
 
 if [ "$START" = 1 ]; then
     step "start services"
-    SERVICES=(postgres web agent-api worker proxy)
+    SERVICES=(postgres web agent-api intake worker proxy)
     case ",$PROFILES," in *,google,*) SERVICES+=(oauth2-proxy) ;; esac
     compose up -d --wait "${SERVICES[@]}"
     compose ps

@@ -239,7 +239,7 @@ export type IntakeItem = {
   latest_decision: string | null; status: IntakeStatus; failure_code: string | null; draft_request_id: string | null;
   draft_status: string | null; draft_failure_code: string | null; review_intent_count: number; clarification_count: number;
 };
-export type Evidence = { page: number; source_text: string; uncertainties?: string[] };
+export type Evidence = { page: number; source_text: string; uncertainties?: string[]; quote_source?: 'transcription' | null };
 export type LabLine = Evidence & {
   test_name: string; collection_date?: string | null; result_text: string; unit?: string | null; reference_text?: string | null;
   specimen?: string | null; method?: string | null; laboratory?: string | null; accession?: string | null;
@@ -257,7 +257,7 @@ export type Pharmacy = Evidence & {
 export type Proposal = {
   document_type: 'laboratory' | 'prescription' | 'pharmacy_receipt' | 'other'; document_date?: string | null; title: string; summary: string;
   patient_name?: (Evidence & { name: string; normalization: string }) | null; medications: MedicationLine[]; pharmacy?: Pharmacy | null;
-  laboratories: LabLine[]; clarifications: string[]; extraction_model?: string;
+  laboratories: LabLine[]; clarifications: string[]; extraction_model?: string; transcription_version?: number | null;
 };
 export type DraftRequest = {
   id: string; base_revision: number | null; note: string | null; requested_by: string; channel: string; status: string; attempts: number;
@@ -273,6 +273,8 @@ export type IntakeDetail = {
   decisions: { id: number; revision: number; decision: string; reviewer: string; reason: string; clarifications_acknowledged: boolean; decided_at: string }[];
   review_intents: { revision: number; choice: string; created_at: string }[];
   draft_requests: DraftRequest[]; filed_document?: { id: number; kind: string } | null; events: IntakeEvent[];
+  transcription?: TranscriptionMeta | null;
 };
-export type IntakePages = { source_sha256: string; extraction_method: string; pages: string[] };
+export type TranscriptionMeta = { version: number; source: 'model_image' | 'person'; model: string | null; actor: string; created_at: string };
+export type IntakePages = { source_sha256: string; extraction_method: string; pages: string[]; transcription: (TranscriptionMeta & { pages: string[] }) | null };
 export type UploadResult = { document_id: string; sha256: string; status: string; duplicate: boolean; media_type: string; filename: string };

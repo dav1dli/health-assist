@@ -15,6 +15,10 @@ export function emptyProposal(filename: string): Proposal {
            medications: [], laboratories: [], pharmacy: null, clarifications: [] };
 }
 
+/** The text layers a quote can come from: the OCR, and the transcription read from the image. */
+export type Layers = { ocr: string[]; transcription: string[] | null };
+type Layer = 'ocr' | 'transcription';
+
 /** The page (1-based) containing `text`, or 0. */
 function pageOf(pages: string[], text: string): number {
   if (!text) return 0;
@@ -22,10 +26,15 @@ function pageOf(pages: string[], text: string): number {
   return index + 1;
 }
 
-function selectionIn(pages: string[]): { text: string; page: number } | null {
-  const text = (window.getSelection()?.toString() ?? '').trim();
-  const page = pageOf(pages, text);
-  return text && page ? { text, page } : null;
+/** Where `text` is found: the preferred layer first, then the other. */
+function locate(layers: Layers, text: string, preferred: Layer): { layer: Layer; page: number } | null {
+  const order: Layer[] = preferred === 'transcription' ? ['transcription', 'ocr'] : ['ocr', 'transcription'];
+  for (const layer of order) {
+    const pages = layer === 'ocr' ? layers.ocr : layers.transcription;
+    const page = pages ? pageOf(pages, text) : 0;
+    if (page) return { layer, page };
+  }
+  return null;
 }
 
 const blank = (value: string | null | undefined) => (value === undefined || value === null || value.trim() === '' ? null : value.trim());
@@ -36,24 +45,41 @@ function clean<T extends Record<string, unknown>>(line: T, required: string[]): 
   for (const [key, value] of Object.entries(line)) {
     out[key] = typeof value === 'string' && !required.includes(key) ? blank(value) : value;
   }
+  if (out.quote_source !== 'transcription') delete out.quote_source;
   return out as T;
 }
 
-function QuoteField({ value, page, pages, onChange }: {
-  value: string; page: number; pages: string[]; onChange: (text: string, page: number) => void;
-}) {
-  const found = !!value && (pages[page - 1] ?? '').includes(value);
-  const elsewhere = !found && pageOf(pages, value);
+type Quoted = { source_text: string; page: number; quote_source?: 'transcription' | null };
+
+function QuoteField({ line, layers, onChange }: { line: Quoted; layers: Layers; onChange: (change: Quoted) => void }) {
+  const layer: Layer = line.quote_source === 'transcription' && layers.transcription ? 'transcription' : 'ocr';
+  const pages = layer === 'ocr' ? layers.ocr : layers.transcription ?? [];
+  const value = line.source_text;
+  const found = !!value && (pages[line.page - 1] ?? '').includes(value);
+  const elsewhere = !found && value ? locate(layers, value, layer) : null;
+  const set = (text: string, page: number, to: Layer) =>
+    onChange({ source_text: text, page, quote_source: to === 'transcription' ? 'transcription' : null });
+  const name = (to: Layer) => (to === 'transcription' ? 'the text read from the image' : 'the OCR text');
   return <div className="quote-field">
-    <label>Quote from page <select value={page} onChange={event => onChange(value, Number(event.target.value))}>
-      {pages.map((_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}</select>
-      <textarea required rows={2} maxLength={3000} value={value} onChange={event => onChange(event.target.value, page)}/></label>
+    <div className="quote-head">
+      <label>Quote from {layers.transcription
+        ? <select value={layer} onChange={event => set(value, line.page, event.target.value as Layer)}>
+            <option value="transcription">text read from the image</option><option value="ocr">OCR text</option></select>
+        : 'the OCR text'}</label>
+      <label>page <select value={line.page} onChange={event => set(value, Number(event.target.value), layer)}>
+        {layers.ocr.map((_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}</select></label>
+    </div>
+    <textarea required rows={2} maxLength={3000} aria-label="Quote" value={value} onChange={event => set(event.target.value, line.page, layer)}/>
     <div className="quote-tools">
-      <button type="button" className="link-button" onClick={() => { const picked = selectionIn(pages); if (picked) onChange(picked.text, picked.page); }}>
-        Use selected text</button>
-      {value && (found ? <Badge tone="good">found on page {page}</Badge>
-        : elsewhere ? <button type="button" className="link-button" onClick={() => onChange(value, elsewhere)}>found on page {elsewhere} – use it</button>
-        : <Badge tone="bad">not on the page (must match exactly)</Badge>)}
+      <button type="button" className="link-button" onClick={() => {
+        const text = (window.getSelection()?.toString() ?? '').trim();
+        const place = text ? locate(layers, text, layer) : null;
+        if (place) set(text, place.page, place.layer);
+      }}>Use selected text</button>
+      {value && (found ? <Badge tone="good">found on page {line.page}</Badge>
+        : elsewhere ? <button type="button" className="link-button" onClick={() => set(value, elsewhere.page, elsewhere.layer)}>
+            found on page {elsewhere.page} of {name(elsewhere.layer)} – use it</button>
+        : <Badge tone="bad">not in {name(layer)} (must match exactly)</Badge>)}
     </div>
   </div>;
 }
@@ -69,15 +95,16 @@ function Text({ label, value, onChange, required = false, max = 300, type = 'tex
   return <label>{label}<input type={type} required={required} maxLength={max} value={value ?? ''} onChange={event => onChange(event.target.value)}/></label>;
 }
 
-export function ProposalForm({ documentId, source, baseRevision, initial, pages, onSaved, onCancel }: {
-  documentId: string; source: string; baseRevision: number | null; initial: Proposal; pages: string[];
+export function ProposalForm({ documentId, source, baseRevision, initial, layers, onSaved, onCancel }: {
+  documentId: string; source: string; baseRevision: number | null; initial: Proposal; layers: Layers;
   onSaved: () => void; onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<Proposal>(() => structuredClone(initial));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const set = (change: Partial<Proposal>) => setDraft(current => ({ ...current, ...change }));
-  const firstPage = { page: 1, source_text: '' };
+  // New lines quote the transcription when there is one (the OCR is often wrong on forms).
+  const firstPage: Quoted = { page: 1, source_text: '', quote_source: layers.transcription ? 'transcription' : null };
 
   const labs = draft.laboratories;
   const setLab = (index: number, change: Partial<LabLine>) => set({ laboratories: labs.map((line, i) => i === index ? { ...line, ...change } : line) });
@@ -102,6 +129,7 @@ export function ProposalForm({ documentId, source, baseRevision, initial, pages,
       pharmacy: pharmacy ? { ...clean(pharmacy, ['source_text']), items: pharmacy.items.map(line => clean(line, ['product_name', 'source_text'])) } : null,
     };
     delete proposal.extraction_model;
+    delete proposal.transcription_version;  // the server records the current version
     try {
       await api.post(`/api/intake/documents/${documentId}/proposals`, { expected_source: source, expected_revision: baseRevision, proposal });
       onSaved();
@@ -114,7 +142,8 @@ export function ProposalForm({ documentId, source, baseRevision, initial, pages,
 
   return <form className="proposal-form" onSubmit={submit}>
     <p className="hint">Copy values exactly as written. Leave anything unknown empty; do not interpret or convert.
-      Select text in the page pane and press "Use selected text" to fill a quote.</p>
+      Each line quotes the text read from the image or the OCR text exactly: select it in the page pane and press
+      "Use selected text". Correct the text read from the image first if it is wrong.</p>
     <div className="form-grid">
       <label>Kind<select value={draft.document_type} onChange={event => set({ document_type: event.target.value as Proposal['document_type'] })}>
         {TYPES.map(type => <option key={type} value={type}>{type.replace(/_/g, ' ')}</option>)}</select></label>
@@ -132,7 +161,7 @@ export function ProposalForm({ documentId, source, baseRevision, initial, pages,
         <Text label="Reference" max={500} value={line.reference_text} onChange={value => setLab(index, { reference_text: value })}/>
         <Text label="Collected" type="date" value={line.collection_date} onChange={value => setLab(index, { collection_date: value })}/>
       </div>
-      <QuoteField value={line.source_text} page={line.page} pages={pages} onChange={(text, page) => setLab(index, { source_text: text, page })}/>
+      <QuoteField line={line} layers={layers} onChange={change => setLab(index, change)}/>
     </Row>)}
     <button type="button" className="button small" onClick={() => set({ laboratories: [...labs, { ...firstPage, test_name: '', result_text: '' }] })}>
       <Plus size={14} aria-hidden/> Add a result</button>
@@ -153,7 +182,7 @@ export function ProposalForm({ documentId, source, baseRevision, initial, pages,
           onChange={event => setMed(index, { indication_source: event.target.value as MedicationLine['indication_source'] })}>
           <option value="explicit_document">written in the document</option><option value="patient_reported">reported by the patient</option></select></label>
       </div>
-      <QuoteField value={line.source_text} page={line.page} pages={pages} onChange={(text, page) => setMed(index, { source_text: text, page })}/>
+      <QuoteField line={line} layers={layers} onChange={change => setMed(index, change)}/>
     </Row>)}
     <button type="button" className="button small" onClick={() => set({ medications: [...meds, { ...firstPage, drug_name: '' }] })}>
       <Plus size={14} aria-hidden/> Add a medication</button>
@@ -170,7 +199,7 @@ export function ProposalForm({ documentId, source, baseRevision, initial, pages,
           <option value="">not printed (EUR is assumed and marked)</option><option value="EUR">EUR</option><option value="CHF">CHF</option>
           <option value="GBP">GBP</option><option value="USD">USD</option><option value="ambiguous">symbol printed but ambiguous</option></select></label>
       </div>
-      <QuoteField value={pharmacy.source_text} page={pharmacy.page} pages={pages} onChange={(text, page) => setPharmacy({ source_text: text, page })}/>
+      <QuoteField line={pharmacy} layers={layers} onChange={change => setPharmacy(change)}/>
       {pharmacy.items.map((line, index) => <Row key={index} title={`Item ${index + 1}`} onRemove={() => setPharmacy({ items: pharmacy.items.filter((_, i) => i !== index) })}>
         <div className="form-grid">
           <Text label="Product" required value={line.product_name} onChange={value => setItem(index, { product_name: value })}/>
@@ -178,7 +207,7 @@ export function ProposalForm({ documentId, source, baseRevision, initial, pages,
           <Text label="Unit price" max={20} value={line.unit_price} onChange={value => setItem(index, { unit_price: value.replace(',', '.') })}/>
           <Text label="Line total" max={20} value={line.line_total} onChange={value => setItem(index, { line_total: value.replace(',', '.') })}/>
         </div>
-        <QuoteField value={line.source_text} page={line.page} pages={pages} onChange={(text, page) => setItem(index, { source_text: text, page })}/>
+        <QuoteField line={line} layers={layers} onChange={change => setItem(index, change)}/>
       </Row>)}
       <button type="button" className="button small" onClick={() => setPharmacy({ items: [...pharmacy.items, { ...firstPage, product_name: '' }] })}>
         <Plus size={14} aria-hidden/> Add an item</button>

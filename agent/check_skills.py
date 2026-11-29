@@ -13,7 +13,7 @@ import subprocess
 import uuid
 
 
-SKILLS = ('medical-evidence', 'clinician-visit-preparation')
+SKILLS = ('medical-evidence', 'clinician-visit-preparation', 'intake-drafting')
 
 
 def check():

@@ -62,6 +62,7 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`documents show`](#documents-show) | Show a document's metadata and one page of its text. | health_web_read | no |
 | [`documents deletion-plan`](#documents-deletion-plan) | Show whether a filed document can be deleted, and what it affects. | health_web_read | no |
 | [`documents delete`](#documents-delete) | Remove a filed intake document from the active library (audited, no undo). | health_web_read, health_web_write | yes |
+| [`intake serve`](#intake-serve) | Run the intake service for Hermes (token-authenticated MCP; drafting only). | health_intake_agent | yes |
 | [`intake list`](#intake-list) | List uploads waiting for a draft or a decision (read-only). | health_web_read | no |
 | [`intake show`](#intake-show) | Show one upload with its latest proposal and decisions (read-only). | health_web_read | no |
 | [`bundle export`](#bundle-export) | Write an encrypted backup bundle of a baseline database. | health_migrator | no |
@@ -954,6 +955,25 @@ Examples:
 
 ```sh
 health-assist documents delete 42 --filename report.pdf --reason 'uploaded twice' --yes
+```
+
+### `intake serve`
+
+Run the intake service for Hermes (token-authenticated MCP; drafting only).
+
+Listens on HEALTH_INTAKE_BIND_HOST:HEALTH_INTAKE_BIND_PORT and serves the MCP endpoint /mcp with the drafting tools (intake_pending_drafts, intake_claim_draft, intake_read_page, intake_page_image, intake_transcribe, intake_propose, intake_fail_draft) and POST /v1/pending (open draft request ids, for the scheduled check). Every request except GET /healthz needs the bearer token from HEALTH_INTAKE_TOKEN_FILE; requests are rate limited per client address. It runs as health_intake_agent, which can only claim draft requests and write transcriptions and proposals for its claims: it cannot decide, accept, file or upload. One worker, no proxy headers, no access log.
+
+- Login: health_intake_agent
+- Changes data: yes
+
+```text
+health-assist intake serve
+```
+
+Examples:
+
+```sh
+health-assist intake serve
 ```
 
 ### `intake list`

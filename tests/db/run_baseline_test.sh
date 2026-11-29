@@ -8,7 +8,8 @@
 # tests/db/schema_005_checks.sql; then applies 006_sleep_coverage.sql and runs
 # tests/db/schema_006_checks.sql; then applies 007_intake_write.sql and runs
 # tests/db/schema_007_checks.sql; then applies 008_intake_discard.sql and runs
-# tests/db/schema_008_checks.sql. Prints PASS or FAIL.
+# tests/db/schema_008_checks.sql; then applies 009_intake_transcriptions.sql and runs
+# tests/db/schema_009_checks.sql. Prints PASS or FAIL.
 # HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
 set -euo pipefail
@@ -28,7 +29,7 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
 # Dummy passwords (never used to log in; the test connects over the local socket).
-for name in migrator agent web_read web_write stats_writer; do
+for name in migrator agent web_read web_write stats_writer intake_agent; do
     printf 'dummy-%s-password-0123456789\n' "$name" > "$SECRETS/postgres_${name}_password"
 done
 
@@ -104,5 +105,9 @@ echo "== 008_intake_discard.sql (as health_migrator, one transaction)"
 psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/008_intake_discard.sql" || fail "008_intake_discard.sql"
 echo "== schema_008_checks.sql"
 psql_as postgres < "$ROOT/tests/db/schema_008_checks.sql" || fail "008 checks"
+echo "== 009_intake_transcriptions.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/009_intake_transcriptions.sql" || fail "009_intake_transcriptions.sql"
+echo "== schema_009_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_009_checks.sql" || fail "009 checks"
 
 echo "PASS"

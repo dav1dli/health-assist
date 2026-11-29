@@ -6,7 +6,7 @@
 # (private/secrets), one per need, created by `src/scripts/bootstrap.sh` / `secrets init`.
 #
 # Services and profiles:
-#   postgres, web, agent-api, worker, proxy   always
+#   postgres, web, agent-api, intake, worker, proxy   always
 #   oauth2-proxy                              profile google  (with HEALTH_GOOGLE_SIGNIN=on)
 #   hermes                                    profile agent
 #   hermes-register                           profile agent-setup (one-off: MCP registration)
@@ -65,6 +65,7 @@ services:
       - postgres_web_read_password
       - postgres_web_write_password
       - postgres_stats_writer_password
+      - postgres_intake_agent_password
     read_only: true
     tmpfs:
       - /run/health-postgres-secrets:mode=0700
@@ -133,6 +134,30 @@ services:
       - medical_api_token
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8000/healthz', headers={'Host': '127.0.0.1:8000'}), timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks: [database, agent]
+
+  # Drafting for the agent: claims intake draft requests, serves page text and images, stores
+  # transcriptions and proposals (health_intake_agent). Cannot decide, accept or file.
+  intake:
+    <<: *app
+    command: ["intake", "serve"]
+    environment:
+      <<: *db-env
+      HEALTH_INTAKE_BIND_HOST: 0.0.0.0
+      HEALTH_INTAKE_BIND_PORT: "8001"
+      HEALTH_INTAKE_ALLOWED_HOSTS: intake:8001,intake,127.0.0.1:8001
+      HEALTH_INTAKE_TOKEN_FILE: /run/secrets/medical_intake_token
+    secrets:
+      - postgres_intake_agent_password
+      - medical_intake_token
+    # Page images are rendered in a child process (pdftoppm, Pillow).
+    mem_limit: 768m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8001/healthz', headers={'Host': '127.0.0.1:8001'}), timeout=3).close()"]
       interval: 10s
       timeout: 5s
       retries: 6
@@ -255,9 +280,12 @@ services:
       - ../agent/instructions/AGENTS.md:/workspace/AGENTS.md:ro
       - ../agent/skills/medical-evidence:/opt/data/skills/medical-evidence:ro
       - ../agent/skills/clinician-visit-preparation:/opt/data/skills/clinician-visit-preparation:ro
+      - ../agent/skills/intake-drafting:/opt/data/skills/intake-drafting:ro
+      - ../agent/scripts/intake_pending.py:/opt/data/scripts/intake_pending.py:ro
       - ../agent/check_skills.py:/opt/health-assist/check_skills.py:ro
     secrets:
       - medical_api_token
+      - medical_intake_token
     # The official image initialises its home and drops privileges itself; only
     # no-new-privileges and resource limits are added here (agent/README.md).
     security_opt: ["no-new-privileges:true"]
@@ -270,6 +298,8 @@ services:
     depends_on:
       agent-api:
         condition: service_healthy
+      intake:
+        condition: service_healthy
     networks: [agent, model_egress]
 
   hermes-register:
@@ -278,8 +308,12 @@ services:
     build:
       context: ..
       dockerfile: containers/Dockerfile
-    entrypoint: ["python", "/opt/health-assist/agent/register_medical_mcp.py"]
-    command: ["--home", "/opt/data", "--token-file", "/run/secrets/medical_api_token"]
+    # Registers both MCP servers: medical (agent API, read-only) and intake (drafting).
+    entrypoint: ["sh", "-ec"]
+    command:
+      - >-
+        python /opt/health-assist/agent/register_medical_mcp.py --home /opt/data --token-file /run/secrets/medical_api_token &&
+        cd /opt/health-assist/agent && python register_intake.py --home /opt/data --token-file /run/secrets/medical_intake_token
     # Root only to write the Hermes home with its owner's uid; no network at all.
     user: "0:0"
     network_mode: none
@@ -288,6 +322,7 @@ services:
       - ../agent:/opt/health-assist/agent:ro
     secrets:
       - medical_api_token
+      - medical_intake_token
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
@@ -354,12 +389,16 @@ secrets:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_web_write_password
   postgres_stats_writer_password:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_stats_writer_password
+  postgres_intake_agent_password:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_intake_agent_password
   health_proxy_token:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/health_proxy_token
   health_local_proxy_token:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/health_local_proxy_token
   medical_api_token:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/medical_api_token
+  medical_intake_token:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/medical_intake_token
   local_admin_htpasswd:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/local_admin.htpasswd
   tls_crt:

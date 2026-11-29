@@ -8,9 +8,11 @@ with, so a stored payload re-validates and re-hashes to its stored ``sha256``:
 Rules the model enforces (evidence, not diagnosis):
 
 * every medication, pharmacy sale and item, laboratory line and patient name quotes its
-  ``source_text`` from one extracted page (``validate_evidence`` checks the quote against
-  the page text); laboratory context (specimen, method, laboratory, accession) must appear
-  literally on that page;
+  ``source_text`` verbatim from one page of the OCR text or, with ``quote_source:
+  "transcription"``, of the page transcription read from the image (version
+  ``transcription_version``); laboratory context (specimen, method, laboratory, accession)
+  must appear literally on that page (``validate_evidence``). Both fields are omitted from
+  the JSON form when absent, so retained proposals keep their hashes;
 * unknown values stay null; an indication needs an explicit source attribution;
 * a pharmacy sale without a printed currency gets the documented ``EUR`` default, recorded
   as an uncertainty and a clarification; an ambiguous symbol stays unknown (``normalize``).
@@ -41,10 +43,16 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+def _omit_none(value) -> bool:
+    return value is None
+
+
 class Evidence(StrictModel):
     page: int = Field(ge=1, le=MAX_PAGES, strict=True)
     source_text: str = Field(min_length=1, max_length=3000)
     uncertainties: list[str] = Field(default_factory=list, max_length=20)
+    # Absent: the quote is from the OCR text; "transcription": from the page transcription.
+    quote_source: Literal["transcription"] | None = Field(default=None, exclude_if=_omit_none)
 
 
 class PatientNameCandidate(Evidence):
@@ -110,10 +118,6 @@ class PharmacyCandidate(Evidence):
         return self
 
 
-def _omit_none(value) -> bool:
-    return value is None
-
-
 class LabCandidate(Evidence):
     test_name: str = Field(min_length=1, max_length=300)
     collection_date: date | None = None
@@ -143,6 +147,8 @@ class IntakeProposal(StrictModel):
     laboratories: list[LabCandidate] = Field(default_factory=list, max_length=150)
     clarifications: list[str] = Field(default_factory=list, max_length=20)
     extraction_model: str = Field(default="agent-configured-model", max_length=200)
+    # The transcription version the "transcription" quotes come from (absent: none used).
+    transcription_version: int | None = Field(default=None, ge=1, strict=True, exclude_if=_omit_none)
 
 
 class ProposalInvalid(ValueError):
@@ -195,38 +201,70 @@ def normalize(proposal: IntakeProposal) -> IntakeProposal:
     return proposal
 
 
-def validate_evidence(proposal: IntakeProposal, pages: list[str]) -> None:
-    """Every quote appears verbatim on its page; lab context appears literally there too."""
+def validate_evidence(proposal: IntakeProposal, pages: list[str], transcription: list[str] | None = None) -> None:
+    """Every quote appears verbatim on its page of the OCR text or, when marked, of the
+    transcription; lab context appears literally on the same page."""
     evidence: list[Evidence] = [*proposal.medications, *proposal.laboratories]
     if proposal.patient_name:
         evidence.append(proposal.patient_name)
     if proposal.pharmacy:
         evidence.extend([proposal.pharmacy, *proposal.pharmacy.items])
+
+    def page_text(candidate: Evidence) -> str:
+        if candidate.quote_source == "transcription":
+            if transcription is None or proposal.transcription_version is None:
+                raise ProposalInvalid("a quote from the transcription needs the current transcription_version")
+            layer, name = transcription, "transcription"
+        else:
+            layer, name = pages, "OCR text"
+        if candidate.page > len(layer):
+            raise ProposalInvalid(f"a quote does not appear verbatim on page {candidate.page} ({name})")
+        return layer[candidate.page - 1]
+
     for candidate in evidence:
-        if candidate.page > len(pages) or candidate.source_text not in pages[candidate.page - 1]:
-            raise ProposalInvalid(f"a quote does not appear verbatim on page {candidate.page}")
+        if candidate.source_text not in page_text(candidate):
+            where = "transcription" if candidate.quote_source == "transcription" else "OCR text"
+            raise ProposalInvalid(f"a quote does not appear verbatim on page {candidate.page} ({where})")
     for candidate in proposal.laboratories:
+        text = page_text(candidate)
         for name in ("specimen", "method", "laboratory", "accession"):
             value = getattr(candidate, name)
-            if value is not None and (not value.strip() or value not in pages[candidate.page - 1]):
+            if value is not None and (not value.strip() or value not in text):
                 raise ProposalInvalid(f"laboratory {name} must appear literally on page {candidate.page}")
 
 
-def prepare(raw: dict, pages: list[str], extraction_model: str | None = None) -> tuple[dict, str]:
+def prepare(raw: dict, pages: list[str], extraction_model: str | None = None,
+            transcription: tuple[int, list[str]] | None = None) -> tuple[dict, str]:
     """Validate, normalize and check a submitted proposal against the page text.
     Returns ``(payload, sha256)``. ``extraction_model`` overrides the submitted label
-    (the web form records ``human_form``)."""
+    (the web form records ``human_form``). ``transcription`` is the current
+    ``(version, pages)``; a proposal quoting it without naming a version gets this one."""
     if not isinstance(raw, dict):
         raise ProposalInvalid("a proposal is a JSON object")
     if extraction_model is not None:
         raw = {**raw, "extraction_model": extraction_model}
+    if transcription is not None and raw.get("transcription_version") is None and _quotes_transcription(raw):
+        raw = {**raw, "transcription_version": transcription[0]}
     try:
         proposal = IntakeProposal.model_validate(raw)
     except ValueError as exc:
         raise ProposalInvalid(_first_error(exc)) from None
     normalize(proposal)
-    validate_evidence(proposal, pages)
+    if proposal.transcription_version is not None and (transcription is None
+                                                       or proposal.transcription_version != transcription[0]):
+        raise ProposalInvalid("transcription_version is not the current transcription")
+    validate_evidence(proposal, pages, transcription[1] if transcription else None)
     return payload(proposal), proposal_hash(proposal)
+
+
+def _quotes_transcription(raw: dict) -> bool:
+    lines = [*(raw.get("medications") or []), *(raw.get("laboratories") or [])]
+    for key in ("patient_name", "pharmacy"):
+        if isinstance(raw.get(key), dict):
+            lines.append(raw[key])
+    if isinstance(raw.get("pharmacy"), dict):
+        lines.extend(raw["pharmacy"].get("items") or [])
+    return any(isinstance(line, dict) and line.get("quote_source") == "transcription" for line in lines)
 
 
 def _first_error(exc: ValueError) -> str:

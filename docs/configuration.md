@@ -22,6 +22,7 @@ Defaults suit the container deployment (`/run/secrets/...`). Lists are comma-sep
 | `HEALTH_DB_WEB_READ_PASSWORD_FILE` | `/run/secrets/postgres_web_read_password` | File holding the password of `health_web_read` (web reads and principal lookup (read-only); CLI `list` commands). |
 | `HEALTH_DB_WEB_WRITE_PASSWORD_FILE` | `/run/secrets/postgres_web_write_password` | File holding the password of `health_web_write` (web writes through SQL functions; CLI subject and access changes). |
 | `HEALTH_DB_STATS_WRITER_PASSWORD_FILE` | `/run/secrets/postgres_stats_writer_password` | File holding the password of `health_stats_writer` (stats refresh and the job worker). |
+| `HEALTH_DB_INTAKE_AGENT_PASSWORD_FILE` | `/run/secrets/postgres_intake_agent_password` | File holding the password of `health_intake_agent` (intake service for the agent: claims draft requests, writes transcriptions and proposals). |
 | `HEALTH_SCHEMA_DIR` | (empty) | Directory with the numbered schema files `NNN_*.sql`. Empty: `src/db/schema` of the source tree this package runs from. |
 | `HEALTH_PROXY_TOKEN_FILE` | `/run/secrets/health_proxy_token` | File holding the token the main (Google) listener of the proxy sends in `X-Health-Proxy-Token`. Required unless `HEALTH_DEV_IDENTITY` is set. |
 | `HEALTH_LOCAL_PROXY_TOKEN_FILE` | `/run/secrets/health_local_proxy_token` | File holding the token the local-admin listener sends. `X-Health-Auth-Method: local` is accepted only with this token (it marks the listener). Missing file: local sign-in disabled. |
@@ -43,6 +44,11 @@ Defaults suit the container deployment (`/run/secrets/...`). Lists are comma-sep
 | `HEALTH_AGENT_ALLOWED_HOSTS` | `medical-api:8000,medical-api,localhost:8000,127.0.0.1:8000` | Comma-separated `Host` values the agent API's MCP endpoint accepts (DNS-rebinding protection). |
 | `HEALTH_AGENT_RATE_LIMIT` | `120` | Agent API requests per client address per minute (429 beyond). |
 | `HEALTH_AGENT_URL` | `http://medical-api:8000` | Base URL `agent smoke` calls. |
+| `HEALTH_INTAKE_TOKEN_FILE` | `/run/secrets/medical_intake_token` | File holding the bearer token of the intake service (URL-safe, 43-256 characters), shared with Hermes. |
+| `HEALTH_INTAKE_BIND_HOST` | `127.0.0.1` | Address `intake serve` binds to (a container sets 0.0.0.0 on its internal network). |
+| `HEALTH_INTAKE_BIND_PORT` | `8001` | Port `intake serve` listens on. |
+| `HEALTH_INTAKE_ALLOWED_HOSTS` | `intake:8001,intake,localhost:8001,127.0.0.1:8001` | Comma-separated `Host` values the intake service's MCP endpoint accepts (DNS-rebinding protection). |
+| `HEALTH_INTAKE_RATE_LIMIT` | `240` | Intake service requests per client address per minute (429 beyond). |
 | `HEALTH_WORKER_POLL_SECONDS` | `5` | Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker holds the lock, and after a lost database connection. |
 | `HEALTH_SECRETS_DIR` | `/run/secrets` | Directory of the deployment secret files: `secrets init` creates the missing ones there and `backup create` copies the carried ones (TLS, local-admin htpasswd, agent token, Google sign-in) into the bundle. The tools container mounts `private/secrets` here. |
 | `HEALTH_BACKUP_DIR` | `/backups` | Directory `backup create` writes encrypted backup bundles to (the tools container mounts `private/backups` here). Retention only ever deletes `health-assist-backup-*.bundle` files in it. |

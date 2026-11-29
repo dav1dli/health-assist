@@ -37,7 +37,8 @@ def test_init_generates_every_required_secret(tmp_path):
             assert path.is_file() and path.stat().st_mode & 0o777 == 0o600, spec.name
     assert directory.stat().st_mode & 0o777 == 0o700
     tokens = [(directory / name).read_text().strip() for name in deploy_secrets.DB_PASSWORDS
-              + ("health_proxy_token", "health_local_proxy_token", "medical_api_token", "backup_password")]
+              + ("health_proxy_token", "health_local_proxy_token", "medical_api_token", "medical_intake_token",
+                 "backup_password")]
     assert len(set(tokens)) == len(tokens) and all(len(token) == 43 for token in tokens)
     assert len((directory / "oauth2_cookie_secret").read_bytes()) == 32
     user, digest = (directory / "local_admin.htpasswd").read_text().strip().split(":", 1)

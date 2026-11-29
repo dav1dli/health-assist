@@ -40,9 +40,10 @@ TABLE_REMOVING_MIGRATIONS = {
 # includes the added tables; a bundle without them loads with the tables left empty; a
 # bundle with rows in them needs a target at that migration or later (bundle/load.py).
 # 007_intake_write adds intake.uploads, intake.draft_requests and intake.events and widens
-# the ops.jobs kind check ('intake_extract').
+# the ops.jobs kind check ('intake_extract'). 009_intake_transcriptions adds intake.transcriptions.
 TABLE_ADDING_MIGRATIONS = {
     "007_intake_write": ("intake.uploads", "intake.draft_requests", "intake.events"),
+    "009_intake_transcriptions": ("intake.transcriptions",),
 }
 # Every schema file a SCHEMA bundle can be exported from or loaded into.
 BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)

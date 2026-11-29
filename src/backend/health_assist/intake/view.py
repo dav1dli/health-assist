@@ -208,6 +208,9 @@ def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> 
         "SELECT d.id, d.kind FROM health.source_files f JOIN health.documents d ON d.source_file_id = f.id "
         "WHERE f.subject_key = %s AND f.sha256 = %s AND f.path LIKE 'intake/%%'", (subject_key, row["sha256"])).fetchone()
     discarded = conn.execute("SELECT intake.is_discarded(%s) AS d", (upload_id,)).fetchone()["d"]
+    transcription = conn.execute(
+        "SELECT version, source, model, actor, created_at FROM intake.transcriptions WHERE document_id = %s "
+        "ORDER BY version DESC LIMIT 1", (upload_id,)).fetchone()
     if proposal is not None:
         proposal["hash_verified"] = model.stored_hash_matches(proposal["payload"], proposal["sha256"])
     return {
@@ -216,15 +219,22 @@ def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> 
         "extraction_method": row["extraction_method"], "received_at": row["received_at"],
         "original_verified": True, "accepted": accepted, "proposal": proposal, "decisions": decisions,
         "review_intents": intents, "draft_requests": [{**r, "id": str(r["id"])} for r in requests],
-        "filed_document": filed, "discarded": discarded, "events": _events(conn, upload_id),
+        "filed_document": filed, "discarded": discarded, "transcription": transcription,
+        "events": _events(conn, upload_id),
     }
 
 
 def pages(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> dict:
-    """``{source_sha256, extraction_method, pages: [str]}``: extracted page text (untrusted content)."""
+    """``{source_sha256, extraction_method, pages, transcription}``: the OCR page text and the
+    current transcription (``{version, source, model, actor, created_at, pages}`` or None),
+    both untrusted content."""
     conn.execute("SET LOCAL statement_timeout = '5s'")
     row = _active_upload(conn, subject_key, upload_id, "d.sha256, d.extraction_method, d.pages")
-    return {"source_sha256": row["sha256"], "extraction_method": row["extraction_method"], "pages": row["pages"]}
+    transcription = conn.execute(
+        "SELECT version, source, model, actor, created_at, pages FROM intake.transcriptions WHERE document_id = %s "
+        "ORDER BY version DESC LIMIT 1", (upload_id,)).fetchone()
+    return {"source_sha256": row["sha256"], "extraction_method": row["extraction_method"], "pages": row["pages"],
+            "transcription": transcription}
 
 
 def original(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> dict:

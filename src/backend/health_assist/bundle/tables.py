@@ -17,6 +17,7 @@ CARRIED_TABLES = (
     "intake.documents",
     "intake.proposals",
     "intake.draft_requests",
+    "intake.transcriptions",
     "intake.events",
     "intake.decisions",
     "intake.review_cards",
@@ -63,6 +64,7 @@ ADDED_TABLES = {
     "intake.uploads": "007_intake_write",
     "intake.draft_requests": "007_intake_write",
     "intake.events": "007_intake_write",
+    "intake.transcriptions": "009_intake_transcriptions",
 }
 
 # Subjects are upserted (the baseline seeds 'default'), not required to be empty.

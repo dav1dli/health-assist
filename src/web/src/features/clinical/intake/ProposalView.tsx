@@ -8,8 +8,12 @@ import { formatDay } from '../../../lib/time.ts';
 const dash = (value: string | null | undefined) => (value === null || value === undefined || value === '' ? '—' : value);
 const day = (value: string | null | undefined) => (value ? formatDay(value) : '—');
 
+export function quoteLayer(line: Evidence): string {
+  return line.quote_source === 'transcription' ? 'read from image' : 'OCR';
+}
+
 function Quote({ line }: { line: Evidence }) {
-  return <td className="quote"><span className="muted">p. {line.page}</span> <q>{line.source_text}</q>
+  return <td className="quote"><span className="muted">p. {line.page} · {quoteLayer(line)}</span> <q>{line.source_text}</q>
     {(line.uncertainties ?? []).map((text, index) => <div key={index}><Badge tone="warn">{text}</Badge></div>)}</td>;
 }
 
@@ -71,7 +75,7 @@ export function ProposalView({ proposal: stored }: { proposal: Proposal }) {
         <div><dt>Pharmacy</dt><dd>{dash(pharmacy.pharmacy_name)}</dd></div>
         <div><dt>Total</dt><dd>{pharmacy.total_price ? `${pharmacy.total_price} ${pharmacy.currency ?? '(currency unknown)'}` : '—'}
           {pharmacy.currency_source === 'default_eur' && <> <Badge tone="warn">EUR assumed</Badge></>}</dd></div>
-        <div><dt>Source</dt><dd><span className="muted">p. {pharmacy.page}</span> <q>{pharmacy.source_text}</q></dd></div>
+        <div><dt>Source</dt><dd><span className="muted">p. {pharmacy.page} · {quoteLayer(pharmacy)}</span> <q>{pharmacy.source_text}</q></dd></div>
       </dl>
       {pharmacy.items.length > 0 && <div className="table-scroll"><table className="data-table compact">
         <thead><tr><th>Product</th><th>Quantity</th><th>Unit price</th><th>Line total</th><th>Source</th></tr></thead>

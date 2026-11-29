@@ -1,0 +1,35 @@
+"""Scheduled check for the intake-drafting cron job (mounted read-only into the Hermes home
+as scripts/intake_pending.py). Prints the ids of open intake draft requests, one per line,
+so Hermes runs the agent only when they change. Standard library only; reads the intake
+service token from the mounted secret and prints nothing secret or private. Exit 1 when the
+intake service cannot be asked (Hermes reports a failing monitor)."""
+
+import json
+import re
+import sys
+import urllib.request
+
+URL = 'http://intake:8001/v1/pending'
+TOKEN_FILE = '/run/secrets/medical_intake_token'
+
+
+def main() -> int:
+    try:
+        with open(TOKEN_FILE, encoding='utf-8') as handle:
+            token = handle.read(300).strip()
+        if not re.fullmatch(r'[A-Za-z0-9_-]{43,256}', token):
+            raise ValueError('invalid token file')
+        request = urllib.request.Request(URL, data=b'{}', method='POST', headers={
+            'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Host': 'intake:8001'})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            items = json.load(response)['data']['items']
+    except Exception as exc:  # noqa: BLE001 - report the kind only
+        print(f'intake service check failed ({type(exc).__name__})', file=sys.stderr)
+        return 1
+    for item in sorted(item['id'] for item in items):
+        print(item)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

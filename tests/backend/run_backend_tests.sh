@@ -40,7 +40,7 @@ chmod 0700 "$TMP/secrets"
 
 # Throwaway credentials, random per run (never used outside these containers).
 random_secret() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-for name in migrator agent web_read web_write stats_writer superuser; do
+for name in migrator agent web_read web_write stats_writer intake_agent superuser; do
     random_secret > "$TMP/secrets/postgres_${name}_password"
 done
 chmod 0600 "$TMP/secrets"/*
@@ -67,7 +67,7 @@ for _ in $(seq 1 60); do
 done
 docker exec "$DB" pg_isready -q -h 127.0.0.1 -U postgres || fail "database did not start"
 docker exec "$DB" mkdir -p /run/health-postgres-secrets
-for name in migrator agent web_read web_write stats_writer; do
+for name in migrator agent web_read web_write stats_writer intake_agent; do
     docker cp "$TMP/secrets/postgres_${name}_password" "$DB:/run/health-postgres-secrets/" >/dev/null
 done
 docker exec "$DB" sh -c 'chown -R postgres:postgres /run/health-postgres-secrets && chmod 0500 /run/health-postgres-secrets && chmod 0400 /run/health-postgres-secrets/*'

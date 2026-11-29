@@ -97,6 +97,7 @@ never physically deleted; reads exclude documents that have a receipt.
 | `uploads` | A received original until extraction: `sha256` (computed by the database), `filename` (no path), `media_type`, `bytes`, `original` (NULL once extracted), `channel` (`web`, `telegram`, `cli`), `uploaded_by`, `status` (`received`, `extracting`, `extracted`, `failed`), `attempts`, `failure_code` | PK uuid (= the `documents` id after extraction); UQ (`subject_key`, `sha256`) |
 | `draft_requests` | Request for the agent to draft (`base_revision` NULL) or revise a proposal: `note` (≤ 1000), `requested_by`, `channel`, `consent_at`, `status` (`requested`, `claimed`, `proposed`, `failed`, `cancelled`, `superseded`), `claimed_by`, `lease_until` (20 min), `attempts` (≤ 3), `result_revision`, `failure_code` | PK uuid; FK upload, base and result revision; one open request per upload (partial UQ) |
 | `events` | Audit of intake actions: `event`, `revision`, `actor`, `detail` (codes and counts, ≤ 4 KiB) | `document_id` names an upload (no FK) |
+| `transcriptions` | Page texts next to the OCR, versioned: `pages` (one per OCR page), `source` (`model_image`: read from the page image by the agent's model, with `model` and `request_id`; `person`: written or corrected in the web), `actor` | PK (`document_id`, `version`); FK upload, request |
 
 Functions (`SECURITY DEFINER`, lock `clinical_filing`; a stale hash raises `40001`, a
 refused action `22023`, a second open draft request `23505`):
@@ -107,10 +108,12 @@ refused action `22023`, a second open draft request `23505`):
 | `intake.retry_extraction(id, subject, actor)` | `health_web_write` | A failed upload back to `received` |
 | `intake.claim_extraction(actor)`, `record_extraction(id, pages, method, actor)`, `fail_extraction(id, code, actor)` | `health_stats_writer` | Worker side; recording moves the bytes into `intake.documents` |
 | `intake.request_draft(id, document, subject, expected_source, base_revision, note, channel, actor)`, `cancel_draft(id, subject, actor)` | `health_web_write` | Draft request (idempotent by id); a base must be the latest revision |
-| `intake.claim_draft(id, actor)`, `fail_draft(id, code, actor)` | not granted yet (intake service) | Agent side: claim with a lease; close without a proposal |
+| `intake.claim_draft(id, actor)`, `fail_draft(id, code, actor)` | `health_intake_agent` (009) | Agent side: claim with a lease; close without a proposal |
 | `intake.add_proposal(document, subject, expected_source, expected_revision, payload, sha256, request_id, actor)` | `health_web_write` | Next revision; with `request_id` completes the claimant's request, without supersedes an open request; repeating the latest payload is a no-op |
 | `intake.decide(document, subject, expected_source, expected_revision, expected_proposal, decision, reason, acknowledge_clarifications, actor)` | `health_web_write` | `accept`, `reject` or `defer` the latest revision; accept files it (clinical.md §9) |
 | `intake.file_unverified(document, subject, expected_source, actor)` | `health_web_write` | Files the page text as `unverified_document` (idempotent) |
+| `intake.correct_transcription(document, subject, expected_source, expected_version, pages, actor)` | `health_web_write` | A person's transcription version (009); `latest_transcription(document)` |
+| `intake.agent_transcribe(request, pages, model, actor)`, `agent_propose(request, expected_revision, payload, sha256, actor)` | `health_intake_agent` | Bound to the agent's claimed, unexpired request (009). `add_proposal` refuses a payload naming a `transcription_version` that is not current; `decide` refuses to accept such a proposal and files the current transcription with the document text |
 | `intake.discard_upload(document, subject, expected_source, reason, actor)`, `reopen_upload(document, subject, actor)` | `health_web_write` | Take an upload that is neither accepted nor filed out of the process and back (008); `is_discarded(document)` (also `health_web_read`) reads the state from the latest `discarded`/`reopened` event |
 
 ### 3.4 `assay`
@@ -268,6 +271,7 @@ read-only sessions for `agent` and `web_read` on the client side.
 | `health_web_read` | all seven | SELECT on all `health`, `intake` (including `uploads`, `draft_requests`, `events`), `assay` and `profile` tables; the same `wellbeing` tables as the agent; `ops.jobs`, `job_events`, `job_results`, `lock_ids`, `backups`; `access.principals` |
 | `health_web_write` | `health`, `intake`, `profile`, `access`, `ops`, `wellbeing` | EXECUTE on `health.delete_filed_document`, `create_subject`, `update_subject`, `set_default_subject`; `profile.add_entry`, `add_activity_goals`; `access.create_principal`, `update_principal`; `ops.request_job`, `cancel_job`; `wellbeing.add_body_measurement`; the web-side `intake` functions (§3.3). SELECT on `health.subjects`, `schema_migrations`, `documents`, `source_files`, `accepted_intakes`, `document_deletions`; `intake.documents`, `proposals`; all `profile` tables; `ops.jobs`, `job_events`, `job_results`; `access.principals`, `principal_events`. No direct DML. |
 | `health_stats_writer` | `health`, `profile`, `wellbeing`, `ops`, `intake` | SELECT on all `health`, `profile` and `wellbeing` tables; INSERT, UPDATE, DELETE on the derived `wellbeing` tables (§3.6); SELECT on `ops.lock_ids`, `ops.jobs`; on `intake.documents` only `id`, `subject_key`, `sha256`; EXECUTE on `ops.lock_id`, `recover_interrupted_jobs`, `start_next_job`, `record_job_result`, `finish_job`, `wellbeing.valid_flags`, `intake.claim_extraction`, `record_extraction`, `fail_extraction` |
+| `health_intake_agent` | `intake`, `health` | SELECT on `intake.documents`, `proposals`, `draft_requests`, `transcriptions`; on `health.accepted_intakes` and `document_deletions` only `document_id`; EXECUTE on `intake.claim_draft`, `fail_draft`, `agent_transcribe`, `agent_propose`, `is_discarded`, `latest_transcription`. No `health` content, `access`, `ops` or `wellbeing`; cannot decide or file. |
 
 No default privileges exist for other logins. A table added by a migration stays invisible
 to them until the migration grants it.
@@ -457,6 +461,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `005_backups.sql` | `ops.backups` and lock `backup` |
 | `006_sleep_coverage.sql` | Night timing and stage coverage on `sleep_days`; flags `low_coverage` and `inputs_discarded` |
 | `007_intake_write.sql` | `intake.uploads`, `draft_requests`, `events`; the intake write functions (§3.3); job kind `intake_extract` |
+| `009_intake_transcriptions.sql` | `intake.transcriptions`; transcription and agent functions; grants of `health_intake_agent`; `add_proposal` and `decide` learn transcription versions |
 | `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
 
 ## 11. Limits and Known Gaps

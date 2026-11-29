@@ -197,6 +197,8 @@ c1 port web 8600 > /dev/null 2>&1 && fail "the web backend is published"
 ok "web backend not published"
 c1 port agent-api 8000 > /dev/null 2>&1 && fail "the agent API is published"
 ok "agent API not published"
+c1 port intake 8001 > /dev/null 2>&1 && fail "the intake service is published"
+ok "intake service not published"
 head -c 2097152 /dev/zero | { printf '%%PDF-1.4\n'; cat; } > "$TMP/upload.pdf"
 expect "a 2 MiB intake upload passes the proxy" 201 "$("${CURL[@]}" -o /dev/null -w '%{http_code}' \
     -u "admin:$ADMIN_PASSWORD" -H 'Content-Type: application/octet-stream' --data-binary "@$TMP/upload.pdf" \
@@ -283,6 +285,17 @@ except urllib.error.HTTPError as error:
     print(error.code)' 2>/dev/null)
 expect "agent API without a token" 401 "$code"
 tools1 agent smoke > "$TMP/smoke.txt" || { tail -20 "$TMP/smoke.txt"; fail "agent smoke"; }
+codes=$(c1 run --rm -T --no-deps --entrypoint python tools -c '
+import urllib.error, urllib.request
+token = open("/secrets/medical_intake_token").read().strip()
+for headers in ({}, {"Authorization": "Bearer " + token}):
+    request = urllib.request.Request("http://intake:8001/v1/pending", data=b"{}", method="POST",
+                                     headers={"Content-Type": "application/json", "Host": "intake:8001", **headers})
+    try:
+        print(urllib.request.urlopen(request, timeout=10).status, end=" ")
+    except urllib.error.HTTPError as error:
+        print(error.code, end=" ")' 2>/dev/null)
+expect "intake service: 401 without, 200 with its token" "401 200 " "$codes"
 expect_contains "agent smoke" '"status": "passed"' "$(tail -n 1 "$TMP/smoke.txt")"
 job=$(tools1 jobs request database_check --reason 'deployment test' | awk 'NR == 2 { print $1 }')
 [ -n "$job" ] || fail "jobs request"
@@ -298,7 +311,7 @@ for i in 1 2 3; do
     sleep 1
 done
 # Carried secrets: TLS pair, htpasswd, agent token and the three Google sign-in files.
-expect_contains "backup carries the document and secrets" "1 files, 7 secrets" "$(cat "$TMP/backup-3.txt")"
+expect_contains "backup carries the document and secrets" "1 files, 8 secrets" "$(cat "$TMP/backup-3.txt")"
 expect "retention keeps 2" 2 "$(ls "$TMP/p1/private/backups" | grep -c '^health-assist-backup-.*\.bundle$')"
 NEWEST=$(ls "$TMP/p1/private/backups"/health-assist-backup-*.bundle | tail -n 1)
 expect_contains "newest backup is the last one written" "$(basename "$NEWEST")" "$(cat "$TMP/backup-3.txt")"
@@ -321,10 +334,10 @@ S2=$TMP/p2/private/secrets
 ADMIN_R=https://localhost:$ADMIN2
 body=$("${CURL[@]}" -u "admin:$ADMIN_PASSWORD" "$ADMIN_R/api/status")
 expect "restored host status (local admin password from the bundle)" ok "$(echo "$body" | json 'd["database"]')"
-for name in local_admin.htpasswd medical_api_token tls.crt tls.key backup_password; do
+for name in local_admin.htpasswd medical_api_token medical_intake_token tls.crt tls.key backup_password; do
     cmp -s "$S1/$name" "$S2/$name" || fail "$name was not carried over"
 done
-ok "htpasswd, agent token, TLS pair and backup password carried over"
+ok "htpasswd, agent and intake tokens, TLS pair and backup password carried over"
 cmp -s "$S1/postgres_migrator_password" "$S2/postgres_migrator_password" && fail "database password reused"
 ok "fresh database passwords"
 [ ! -e "$S2"/from-bundle-* ] || fail "bundle secrets left staged"

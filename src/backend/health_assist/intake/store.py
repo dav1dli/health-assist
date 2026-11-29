@@ -145,6 +145,22 @@ def _pages(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> 
     return row["pages"]
 
 
+def current_transcription(conn: psycopg.Connection, upload_id: uuid.UUID) -> tuple[int, list[str]] | None:
+    row = conn.execute("SELECT version, pages FROM intake.transcriptions WHERE document_id = %s "
+                       "ORDER BY version DESC LIMIT 1", (upload_id,)).fetchone()
+    return (row["version"], row["pages"]) if row else None
+
+
+def correct_transcription(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, expected_source: str,
+                          expected_version: int | None, pages: list[str], actor: str) -> dict:
+    """A person writes or corrects the page transcription (new version, source ``person``)."""
+    if not isinstance(pages, list) or not all(isinstance(page, str) for page in pages):
+        raise Refused("a transcription is one text per page")
+    row = _call(conn, "SELECT intake.correct_transcription(%s, %s, %s, %s, %s, %s) AS version",
+                (upload_id, subject_key, expected_source, expected_version, Jsonb(pages), actor))[0]
+    return {"document_id": str(upload_id), "version": row["version"]}
+
+
 def propose(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, expected_source: str,
             expected_revision: int | None, proposal: dict, actor: str, request_id: uuid.UUID | None = None) -> dict:
     """Validate a proposal against the page text and store it as the next revision.
@@ -154,7 +170,8 @@ def propose(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, ex
     agent's draft for its claimed request. ``{revision, sha256, duplicate}``."""
     pages = _pages(conn, subject_key, upload_id)
     try:
-        payload, sha256 = model.prepare(proposal, pages, model.FORM_MODEL if request_id is None else None)
+        payload, sha256 = model.prepare(proposal, pages, model.FORM_MODEL if request_id is None else None,
+                                        current_transcription(conn, upload_id))
     except model.ProposalInvalid as exc:
         raise InvalidProposal(str(exc)) from None
     row = _call(conn, "SELECT * FROM intake.add_proposal(%s, %s, %s, %s, %s, %s, %s, %s)",

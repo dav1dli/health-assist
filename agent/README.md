@@ -10,7 +10,10 @@ operator identifiers, no provider endpoints or keys.
 | `skills/medical-evidence/`, `skills/clinician-visit-preparation/` | Reviewed skills, mounted read-only |
 | `register_medical_mcp.py` | One-off registration of the `medical` MCP server (`hermes-register`) |
 | `check_skills.py` | Live check of the skill mounts inside `hermes` |
-| `skills/document-intake/`, `plugins/medical-intake/`, `register_intake.py` | Inactive chat intake; not mounted or registered |
+| `skills/intake-drafting/` | Reviewed skill: draft intake proposals from page images, mounted read-only |
+| `register_intake.py` | Registration of the `intake` MCP server (`hermes-register` runs it after `register_medical_mcp.py`) |
+| `scripts/intake_pending.py` | Monitor script of the scheduled intake-drafting run, mounted read-only into the Hermes home |
+| `skills/document-intake/`, `plugins/medical-intake/` | Legacy Telegram intake, inactive until stage 3b; not mounted |
 
 Documentation: [docs/components/hermes.md](../docs/components/hermes.md) (setup, Compose
 services, tests) and [docs/components/agent-api.md](../docs/components/agent-api.md) (the tools).

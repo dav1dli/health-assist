@@ -372,10 +372,11 @@ accepted proposal is filed. Design: [../spec/intake.md](../spec/intake.md). Pack
 |---|---|
 | Upload | PDF, JPEG, PNG or UTF-8 Markdown (`.md`), at most 10 MiB, recognized by content; the file name loses any path. The database computes the SHA-256; the same bytes for the same subject return the existing upload. Queues `intake_extract`. |
 | Extraction | The worker stores the page text (at most 30 pages) and the method, or a failure code ([../components/worker-and-jobs.md](../components/worker-and-jobs.md) §2.7). A failed upload can be retried. |
-| Draft request | Asks the agent to draft, or to revise the latest revision with a note; records the requester's consent to send the page text to the configured model. One open request per upload. The agent claims it for 20 minutes, at most three times. |
-| Proposal | Validated by the proposal model (`intake/model.py`): every line quotes its page verbatim, laboratory context appears literally, unknowns stay null, an indication needs a source attribution, a missing currency becomes `EUR` with a clarification. Hashed canonically (the same hash as the retained proposals). A person's revision is labelled `human_form` and supersedes an open request. |
+| Draft request | Asks the agent to draft, or to revise the latest revision with a note; records the requester's consent to send the page images and text to the configured model. One open request per upload. The agent claims it through the intake service for 20 minutes, at most three times ([../components/intake-service.md](../components/intake-service.md)). |
+| Transcription | The agent reads each page image and stores what it says, exactly as printed or written, next to the OCR (`model_image`, versioned); a person can correct it in the web (`person`, a new version). The OCR stays unchanged. |
+| Proposal | Validated by the proposal model (`intake/model.py`): every line quotes its page verbatim — from the OCR text, or with `quote_source: "transcription"` from the current transcription (the proposal records `transcription_version`; a proposal quoting an outdated version is refused, and one already stored cannot be accepted), laboratory context appears literally, unknowns stay null, an indication needs a source attribution, a missing currency becomes `EUR` with a clarification. Hashed canonically (the same hash as the retained proposals). A person's revision is labelled `human_form` and supersedes an open request. |
 | Decision | `accept`, `reject` or `defer` on the latest revision, bound to the upload hash, revision and proposal hash the reviewer saw. The stored proposal is re-hashed first. Accepting a proposal with clarifications must acknowledge them. Accepted uploads are immutable. |
-| Filing (accept) | Source file `intake/<sha256>.<ext>` (clinical, `reviewed_medical`, `kind` = document type), a `health.documents` text with the proposal and the page text, `health.accepted_intakes`, medication orders, pharmacy sale and items, laboratory lines as written. Intake lab results are not observations (§10). |
+| Filing (accept) | Source file `intake/<sha256>.<ext>` (clinical, `reviewed_medical`, `kind` = document type), a `health.documents` text with the proposal, the current transcription (labelled with its source and version) and the OCR text, `health.accepted_intakes`, medication orders, pharmacy sale and items, laboratory lines as written. Intake lab results are not observations (§10). |
 | File as unverified | The page text as an `unverified_document` without structured facts, for search; idempotent. |
 | Discard, reopen | Takes an upload that is neither accepted nor filed out of the process, with a reason (not while its text is being read). Nothing is deleted: the state is the latest `discarded`/`reopened` event (an upload not read yet fails with the code `discarded`). It leaves the queue, an open draft request is withdrawn, and drafts, proposals, decisions and filing are refused until it is reopened, explicitly or by uploading the same bytes again. |
 
@@ -414,16 +415,16 @@ Queue states (latest proposal revision of each active upload):
 
 Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`,
 409 `stale_view`, 409 `intake_refused`, 409 `draft_request_open`, 400 `invalid_upload`,
-`invalid_proposal`, `invalid_filter`. The agent side of draft requests and the Telegram
-entry point are not wired yet ([../spec/intake.md](../spec/intake.md) §7): a draft request
-waits until the intake service exists. Former decision paths (`/api/review/...`,
+`invalid_proposal`, `invalid_filter`. Agent: the intake service and the `intake-drafting`
+skill ([../components/intake-service.md](../components/intake-service.md)). The Telegram
+entry point is not wired yet ([../spec/intake.md](../spec/intake.md) §7, stage 3b). Former decision paths (`/api/review/...`,
 `/api/admin/intake/...`) match no route and answer 404.
 
 ## 10. Limits and known gaps
 
 | Limit | Detail |
 |---|---|
-| No clinical importer | Clinical observations arrive only by bundle; new documents arrive through intake (§9). The agent does not pick up draft requests yet (no intake service). The `import_clinical` job kind fails with `not_implemented` |
+| No clinical importer | Clinical observations arrive only by bundle; new documents arrive through intake (§9). The `import_clinical` job kind fails with `not_implemented` |
 | No assay mapping writes | Mappings cannot be proposed, decided, applied or revoked; the `assay_review` lock is registered but unused |
 | Transcription and original are not linked | A bundle-loaded transcription document and the original PDF are separate source files with no link in the schema. The transcription's detail shows no linked observations (they cite the PDF's records), and its "original" is the transcription Markdown file, not the PDF |
 | Intake lab results are not observations | They appear only through reviewed assay mappings, never in coverage, history or summary of observations |

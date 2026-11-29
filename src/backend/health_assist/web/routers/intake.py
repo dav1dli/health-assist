@@ -22,6 +22,7 @@ Writes (role ``user``; the actor is the caller's identity):
 | POST | /api/intake/documents/{id}/decisions | `{expected_source, expected_revision, expected_proposal, decision, reason, acknowledge_clarifications}` |
 | POST | /api/intake/documents/{id}/file-unverified | `{expected_source}` |
 | POST | /api/intake/documents/{id}/discard | `{expected_source, reason}` |
+| POST | /api/intake/documents/{id}/transcriptions | `{expected_source, expected_version, pages}` (at most 1 MiB; 201) |
 | POST | /api/intake/documents/{id}/reopen | `{}` |
 
 Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`,
@@ -177,6 +178,12 @@ class FileIn(Strict):
     expected_source: SHA256
 
 
+class TranscriptionIn(Strict):
+    expected_source: SHA256
+    expected_version: int | None = Field(None, ge=1)
+    pages: list[Annotated[str, Field(max_length=30000)]] = Field(min_length=1, max_length=30)
+
+
 class DiscardIn(Strict):
     expected_source: SHA256
     reason: str = Field(min_length=1, max_length=500)
@@ -263,3 +270,13 @@ def reopen(body_in: Empty, request: Request, upload_id: uuid.UUID = Path(...),
            subject: str | None = Depends(resolve_subject), caller: Caller = Depends(current_caller)):
     """Bring a discarded upload back into the process."""
     return _run(request, "web_write", lambda conn: store.reopen(conn, _need(subject), upload_id, caller.identity.key))
+
+
+@write_router.post("/documents/{upload_id}/transcriptions", status_code=201)
+def correct_transcription(body_in: TranscriptionIn, request: Request, upload_id: uuid.UUID = Path(...),
+                          subject: str | None = Depends(resolve_subject), caller: Caller = Depends(current_caller)):
+    """A person writes or corrects the page transcription (a new version; one text per page).
+    ``expected_version`` is the version the edit started from (null: none)."""
+    return _run(request, "web_write", lambda conn: store.correct_transcription(
+        conn, _need(subject), upload_id, body_in.expected_source, body_in.expected_version, body_in.pages,
+        caller.identity.key))

@@ -61,7 +61,7 @@ GRANT SELECT ON app_schemas TO PUBLIC;
 DO $$
 DECLARE r RECORD; v_role TEXT; n BIGINT;
 BEGIN
-    FOREACH v_role IN ARRAY ARRAY['health_migrator', 'health_agent', 'health_web_read', 'health_web_write', 'health_stats_writer'] LOOP
+    FOREACH v_role IN ARRAY ARRAY['health_migrator', 'health_agent', 'health_web_read', 'health_web_write', 'health_stats_writer', 'health_intake_agent'] LOOP
         FOR r IN SELECT c.oid, n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                   WHERE n.nspname IN (SELECT name FROM app_schemas) AND c.relkind IN ('r', 'v') LOOP
             IF has_table_privilege(v_role, r.oid, 'SELECT') THEN
@@ -283,8 +283,8 @@ SELECT pg_temp.assert(NOT EXISTS (
     SELECT 1 FROM pg_roles WHERE rolname LIKE 'health\_%' AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls)),
     'no health login is privileged');
 SELECT pg_temp.assert((SELECT count(*) FROM pg_roles WHERE rolname IN
-    ('health_migrator', 'health_agent', 'health_web_read', 'health_web_write', 'health_stats_writer') AND rolcanlogin) = 5,
-    'five logins exist');
+    ('health_migrator', 'health_agent', 'health_web_read', 'health_web_write', 'health_stats_writer', 'health_intake_agent') AND rolcanlogin) = 6,
+    'six logins exist');
 SELECT pg_temp.assert(NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN
     ('health_importer', 'health_reader', 'health_intake', 'health_reviewer', 'health_reviewer_ui')),
     'legacy logins are not created');

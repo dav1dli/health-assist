@@ -92,7 +92,7 @@ apply_schema() {  # apply_schema <container> <database> [last version prefix, e.
 }
 
 start_baseline() {  # start_baseline <container>
-    start_db "$1" health migrator agent web_read web_write stats_writer
+    start_db "$1" health migrator agent web_read web_write stats_writer intake_agent
     psql_in "$1" health < "$ROOT/src/db/roles.sql" || fail "roles.sql on $1"
     apply_schema "$1" health
 }

@@ -11,7 +11,8 @@ always means a shell in the repository root. How the parts fit together: [design
 | `postgres` | postgres:17 | Database, volume `<project>_pgdata` | internal `database` network only |
 | `web` | health-assist | Web backend and the built UI (`health-assist web serve`) | `proxy` only |
 | `agent-api` | health-assist | Read-only REST/MCP API for Hermes (`health-assist agent serve`) | `database` and internal `agent` networks |
-| `worker` | health-assist | Job worker (`health-assist jobs worker`) | — |
+| `intake` | health-assist | Intake service for Hermes: drafting only (`health-assist intake serve`) | `database` and internal `agent` networks |
+| `worker` | health-assist | Job worker (`health-assist jobs worker`); also extracts intake page text | — |
 | `proxy` | nginx | TLS front door: main listener (Google sign-in) and local-admin listener (Basic Auth) | published ports |
 | `oauth2-proxy` | oauth2-proxy | Google sign-in (profile `google`) | `proxy`; reaches Google through `ingress` |
 | `hermes` | hermes-agent | Telegram chat agent (profile `agent`), volume `<project>_hermes_home` | `agent` + `model_egress` |
@@ -73,9 +74,10 @@ docker compose run --rm tools secrets status
 
 | File | Generated | Used by |
 |---|---|---|
-| `postgres_superuser_password`, `postgres_{migrator,agent,web_read,web_write,stats_writer}_password` | yes | postgres; each service only its own login; tools |
+| `postgres_superuser_password`, `postgres_{migrator,agent,web_read,web_write,stats_writer,intake_agent}_password` | yes | postgres; each service only its own login; tools |
 | `health_proxy_token`, `health_local_proxy_token` | yes | proxy, web (one per listener) |
 | `medical_api_token` | yes, or from a bundle | agent-api, hermes, tools (`agent smoke`) |
+| `medical_intake_token` | yes, or from a bundle | intake, hermes |
 | `local_admin.htpasswd` | from your password, or from a bundle | proxy |
 | `tls.crt`, `tls.key` | self-signed, or from a bundle | proxy. To use your own certificate, put the PEM files here before bootstrapping (or replace them and `docker compose restart proxy`). |
 | `backup_password` | yes, or the bundle password | tools (`backup create`). **Keep a copy off the host.** |
@@ -178,12 +180,31 @@ database credentials. Material, policy and tests: [components/hermes.md](compone
 # host: one-time setup (interactive; provider keys and Telegram bot token are entered here
 # and stored only in the hermes_home volume, never in .env or Git)
 docker compose run --rm --no-deps hermes setup
-docker compose run --rm hermes-register          # registers the medical MCP server (agent-api)
+docker compose run --rm hermes-register          # registers the medical (agent-api) and intake MCP servers
 # host: in .env set COMPOSE_PROFILES=agent (or google,agent), then
 docker compose up -d hermes
 docker compose exec hermes hermes mcp test medical
+docker compose exec hermes hermes mcp test intake
 docker compose exec -u 10000 hermes python3 /opt/health-assist/check_skills.py
 ```
+
+Intake drafting (Clinical › Intake › "Ask the agent to draft"): the `intake-drafting` skill reads
+the page images, writes a transcription and drafts the facts. It runs on demand with
+`/intake_drafting` in the Telegram chat, and on a schedule that you create once with your own
+chat id (Hermes keeps it in its home; the agent runs only when the open requests change and
+stays silent otherwise):
+
+```sh
+# host: <chat id> is your Telegram chat with the bot (never commit it)
+docker compose exec hermes hermes cron create "every 10m" "Work through pending intake draft requests." \
+    --name intake-drafting --skill intake-drafting --monitor-script intake_pending.py \
+    --deliver telegram:<chat id>
+docker compose exec hermes hermes cron list
+```
+
+Reading page images needs a vision-capable main model (Hermes passes the image to it), or an
+auxiliary vision model configured in Hermes (`auxiliary.vision`); otherwise the agent only sees
+the OCR text.
 
 Use a Telegram private chat with an allowlist of your user ids. The dashboard is published on
 `HERMES_DASHBOARD_BIND:HERMES_DASHBOARD_PORT` (default `127.0.0.1:19119`) and needs its own
@@ -238,7 +259,19 @@ docker compose run --rm tools db status
 ```
 
 Take a backup before migrating. `docker compose up -d` leaves unchanged services running; a
-changed image recreates `web`, `agent-api` and `worker` (seconds of downtime).
+changed image recreates `web`, `agent-api`, `intake` and `worker` (seconds of downtime).
+
+An update that adds a database login or a secret (for example the `intake` service with
+`health_intake_agent` and `medical_intake_token`) needs the bootstrap once instead of the plain
+`db migrate`: it creates the missing secrets, recreates PostgreSQL with the new password file,
+applies `roles.sql` and migrates; existing data, secrets and volumes are kept.
+
+```sh
+# host: after git pull and a backup
+bash src/scripts/bootstrap.sh
+# with Hermes: register the new MCP server (gateway stopped)
+docker compose stop hermes && docker compose run --rm hermes-register && docker compose up -d hermes
+```
 
 ```sh
 # host: stop and start, data kept

@@ -29,13 +29,14 @@ agent query them through a bounded, read-only interface.
 | Web backend | `src/backend/health_assist/web/` | `web` (`health-assist web serve`) | [components/web-backend.md](components/web-backend.md) |
 | Web UI | `src/web/` (React, built into the image) | served by `web` | [components/web-ui.md](components/web-ui.md) |
 | Agent API | `src/backend/health_assist/agent_api/` | `agent-api` (`health-assist agent serve`) | [components/agent-api.md](components/agent-api.md) |
+| Intake service | `src/backend/health_assist/intake_service/` | `intake` (`health-assist intake serve`) | [components/intake-service.md](components/intake-service.md) |
 | Job worker | `src/backend/health_assist/jobs.py` | `worker` (`health-assist jobs worker`) | [components/worker-and-jobs.md](components/worker-and-jobs.md) |
 | Proxy and sign-in | `containers/nginx/`, oauth2-proxy | `proxy`, `oauth2-proxy` (profile `google`) | [components/proxy-and-sign-in.md](components/proxy-and-sign-in.md) |
 | CLI, bundles, backups | `src/backend/health_assist/{cli,bundle}/`, `backup.py` | `tools` (profile `tools`, one-off runs) | [components/bundles-and-backups.md](components/bundles-and-backups.md), [cli.md](cli.md) |
 | Hermes agent | `agent/` (policy, skills, registration) | `hermes` (profile `agent`), `hermes-register` (profile `agent-setup`) | [components/hermes.md](components/hermes.md) |
 | Bootstrap | `src/scripts/bootstrap.sh` | host script | [deployment-local.md](deployment-local.md) |
 
-`web`, `agent-api`, `worker`, `tools` and `hermes-register` use the same image
+`web`, `agent-api`, `intake`, `worker`, `tools` and `hermes-register` use the same image
 (`containers/Dockerfile`): the Python package `health_assist` plus the built web UI. Every
 backend setting is an environment variable, listed in [configuration.md](configuration.md).
 
@@ -55,9 +56,9 @@ backend setting is an environment variable, listed in [configuration.md](configu
  worker ─────────────────► PostgreSQL ◄─────────────── tools (operator CLI, one-off)
                                ▲
                                │ database network
-                         agent-api (REST + MCP)
-                               ▲
-                               │ agent network (internal): bearer token
+               agent-api (REST + MCP, read-only)   intake (MCP, drafting only)
+                               ▲                          ▲
+                               │ agent network (internal): bearer tokens
  Telegram ◄──model_egress── hermes ──model_egress──► LLM provider
 ```
 
@@ -71,6 +72,8 @@ backend setting is an environment variable, listed in [configuration.md](configu
 | web | PostgreSQL (`5432`) | PostgreSQL | password (SCRAM) | `health_web_read` (reads, principal lookup), `health_web_write` (writes) |
 | hermes | agent-api (`8000`) | HTTP: REST and MCP (`/mcp`) | bearer token (`medical_api_token`) | — |
 | agent-api | PostgreSQL | PostgreSQL | password | `health_agent` (read-only) |
+| hermes | intake (`8001`) | HTTP: MCP (`/mcp`), REST `/v1/pending` | bearer token (`medical_intake_token`) | — |
+| intake | PostgreSQL | PostgreSQL | password | `health_intake_agent` (drafting only) |
 | worker | PostgreSQL | PostgreSQL | password | `health_stats_writer` |
 | tools (CLI) | PostgreSQL | PostgreSQL | password | per command: `health_migrator`, `health_web_read`, `health_web_write`, `health_stats_writer` |
 | tools (`agent smoke`) | agent-api | HTTP | bearer token | — |
@@ -81,9 +84,9 @@ Networks:
 
 | Network | Members | Internet |
 |---|---|---|
-| `database` (internal) | postgres, web, agent-api, worker, tools | none |
+| `database` (internal) | postgres, web, agent-api, intake, worker, tools | none |
 | `proxy` (internal) | proxy, web, oauth2-proxy | none |
-| `agent` (internal) | hermes, agent-api | none |
+| `agent` (internal) | hermes, agent-api, intake | none |
 | `ingress` | proxy, oauth2-proxy | published proxy ports; oauth2-proxy reaches Google |
 | `model_egress` | hermes | outbound to the LLM provider and Telegram |
 | `db_admin` (overlay only) | postgres | port published on the host loopback |
@@ -97,7 +100,7 @@ and only on the host loopback. The web backend and the agent API are never publi
 | Schema | Holds | Kind |
 |---|---|---|
 | `health` | subjects, import runs, source files, source records, observations and their sources, quality issues, documents, document deletions, schema migrations | primary |
-| `intake` | uploads, extracted documents, draft requests, proposals, decisions, review records and an intake audit; written only through `intake.*` functions | primary |
+| `intake` | uploads, extracted documents, transcriptions, draft requests, proposals, decisions, review records and an intake audit; written only through `intake.*` functions | primary |
 | `assay` | reviewed assay mapping versions, decisions, applications and revocations | primary |
 | `wellbeing` | activity sources, days, hours, workouts, workout heart rate (primary); per-metric daily stats and samples for sleep, weight, blood pressure, heart rate, SpO₂ (derived) | primary and derived |
 | `profile` | per-subject profile entries, activity goals | primary |
@@ -162,6 +165,7 @@ Routes per role: [reference/web-app.md](reference/web-app.md).
 | `health_web_write` | web writes through SQL functions; CLI subject and access changes | 30 s |
 | `health_agent` | agent API | read-only, 15 s |
 | `health_stats_writer` | job worker and stats refresh | 120 s |
+| `health_intake_agent` | intake service: claims draft requests, writes transcriptions and proposals for its claims; cannot decide or file | 30 s |
 | `postgres` (superuser) | the `postgres` container; bootstrap applying `roles.sql` | not used by any app service |
 
 `src/db/roles.sql` creates the logins with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
@@ -224,7 +228,7 @@ again. It:
    alone);
 5. creates the remaining secrets;
 6. optionally grants Google accounts (`--grant EMAIL:ROLE[:SUBJECT]`) and starts `web`,
-   `agent-api`, `worker` and `proxy` (and `oauth2-proxy` with the `google` profile).
+   `agent-api`, `intake`, `worker` and `proxy` (and `oauth2-proxy` with the `google` profile).
 
 ### 6.2 Update and migrate
 
@@ -288,8 +292,9 @@ not part of a bundle. Details: [components/bundles-and-backups.md](components/bu
 
 - One host, one PostgreSQL database, one active worker. No high availability.
 - Device data enters through bundles; there is no import of new device exports yet.
-  Clinical documents enter through bundles or the web intake (Clinical › Intake); the agent
-  does not draft and Telegram does not upload yet ([spec/intake.md](spec/intake.md)).
+  Clinical documents enter through bundles or the web intake (Clinical › Intake), drafted by a
+  person or by the agent through the intake service; Telegram uploads are not wired yet
+  ([spec/intake.md](spec/intake.md)).
 - Per-subject scoping is enforced in the backend, not by PostgreSQL row-level security.
 
 Open work: [backlog.md](backlog.md).
@@ -303,6 +308,7 @@ Open work: [backlog.md](backlog.md).
 | [components/web-backend.md](components/web-backend.md) | Web API service |
 | [components/web-ui.md](components/web-ui.md) | React web app |
 | [components/agent-api.md](components/agent-api.md) | Read-only REST and MCP API for the agent |
+| [components/intake-service.md](components/intake-service.md) | Intake drafting service for the agent |
 | [components/worker-and-jobs.md](components/worker-and-jobs.md) | Job queue and worker |
 | [components/proxy-and-sign-in.md](components/proxy-and-sign-in.md) | Nginx, oauth2-proxy, local admin |
 | [components/bundles-and-backups.md](components/bundles-and-backups.md) | Bundles, backups, secrets commands |

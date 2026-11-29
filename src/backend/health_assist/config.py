@@ -129,7 +129,7 @@ def _dev_identity(value: str, name: str) -> tuple[str, str] | None:
 
 # ---- The settings table ---------------------------------------------------------------------
 
-DB_LOGINS = ("migrator", "agent", "web_read", "web_write", "stats_writer")
+DB_LOGINS = ("migrator", "agent", "web_read", "web_write", "stats_writer", "intake_agent")
 
 _LOGIN_PURPOSE = {
     "migrator": "migrations, bundle load/export, `db status`",
@@ -137,6 +137,7 @@ _LOGIN_PURPOSE = {
     "web_read": "web reads and principal lookup (read-only); CLI `list` commands",
     "web_write": "web writes through SQL functions; CLI subject and access changes",
     "stats_writer": "stats refresh and the job worker",
+    "intake_agent": "intake service for the agent: claims draft requests, writes transcriptions and proposals",
 }
 
 SETTINGS: tuple[Setting, ...] = (
@@ -209,6 +210,18 @@ SETTINGS: tuple[Setting, ...] = (
             "Agent API requests per client address per minute (429 beyond).", "agent_rate_limit", _positive),
     Setting("HEALTH_AGENT_URL", "http://medical-api:8000",
             "Base URL `agent smoke` calls.", "agent_url", _url),
+    Setting("HEALTH_INTAKE_TOKEN_FILE", "/run/secrets/medical_intake_token",
+            "File holding the bearer token of the intake service (URL-safe, 43-256 characters), shared with Hermes.",
+            "intake_token_file", _optional_path, secret_file=True),
+    Setting("HEALTH_INTAKE_BIND_HOST", "127.0.0.1",
+            "Address `intake serve` binds to (a container sets 0.0.0.0 on its internal network).",
+            "intake_bind_host", _text),
+    Setting("HEALTH_INTAKE_BIND_PORT", "8001", "Port `intake serve` listens on.", "intake_bind_port", _port),
+    Setting("HEALTH_INTAKE_ALLOWED_HOSTS", "intake:8001,intake,localhost:8001,127.0.0.1:8001",
+            "Comma-separated `Host` values the intake service's MCP endpoint accepts (DNS-rebinding protection).",
+            "intake_allowed_hosts", _list),
+    Setting("HEALTH_INTAKE_RATE_LIMIT", "240",
+            "Intake service requests per client address per minute (429 beyond).", "intake_rate_limit", _positive),
     Setting("HEALTH_WORKER_POLL_SECONDS", "5",
             "Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker "
             "holds the lock, and after a lost database connection.", "worker_poll_seconds", _positive),
@@ -251,6 +264,7 @@ class Settings:
     web_read_password_file: Path | None
     web_write_password_file: Path | None
     stats_writer_password_file: Path | None
+    intake_agent_password_file: Path | None
     schema_dir: Path | None
     proxy_token_file: Path | None
     local_proxy_token_file: Path | None
@@ -272,6 +286,11 @@ class Settings:
     agent_allowed_hosts: tuple[str, ...]
     agent_rate_limit: int
     agent_url: str
+    intake_token_file: Path | None
+    intake_bind_host: str
+    intake_bind_port: int
+    intake_allowed_hosts: tuple[str, ...]
+    intake_rate_limit: int
     worker_poll_seconds: int
     secrets_dir: Path | None
     backup_dir: Path | None

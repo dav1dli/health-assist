@@ -86,11 +86,14 @@ def read_agent_token(settings: Settings) -> str:
 class Boundary:
     """ASGI middleware enforcing the request rules listed in the module docstring."""
 
-    def __init__(self, app, token: str, limiter: RateLimiter, max_body_bytes: int = MAX_BODY_BYTES):
+    def __init__(self, app, token: str, limiter: RateLimiter, max_body_bytes: int = MAX_BODY_BYTES,
+                 post_paths: frozenset[str] = POST_PATHS, argument_check=unknown_arguments):
         self.app = app
         self.expected = ("Bearer " + token).encode()
         self.limiter = limiter
         self.max_body_bytes = max_body_bytes
+        self.post_paths = post_paths
+        self.argument_check = argument_check  # the intake service reuses this boundary
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -120,7 +123,7 @@ class Boundary:
                 return await reject(403, "browser_origins_not_enabled")
         if scope.get("query_string"):
             return await reject(400, "query_parameters_not_supported")
-        if scope["path"] in POST_PATHS and scope["method"] != "POST":
+        if scope["path"] in self.post_paths and scope["method"] != "POST":
             return await reject(405, "method_not_allowed", {"Allow": "POST"})
         body = bytearray()
         while True:
@@ -133,7 +136,7 @@ class Boundary:
             if not message.get("more_body", False):
                 break
         if scope["path"] == "/mcp" and scope["method"] == "POST":
-            unknown = unknown_arguments(bytes(body))
+            unknown = self.argument_check(bytes(body))
             if unknown is not None:
                 response = JSONResponse({"jsonrpc": "2.0", "id": unknown[0],
                                          "error": {"code": -32602, "message": "Unknown tool argument"}})

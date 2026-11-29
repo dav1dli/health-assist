@@ -11,7 +11,7 @@ set -eu
 target=/run/health-postgres-secrets
 install -d -m 0700 -o postgres -g postgres "$target"
 umask 077
-for name in superuser migrator agent web_read web_write stats_writer; do
+for name in superuser migrator agent web_read web_write stats_writer intake_agent; do
     source_file="/run/secrets/postgres_${name}_password"
     if [ ! -r "$source_file" ]; then
         echo "postgres entrypoint: secret postgres_${name}_password is missing or unreadable" >&2
