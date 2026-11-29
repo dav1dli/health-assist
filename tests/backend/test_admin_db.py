@@ -358,7 +358,7 @@ def test_deletion_plan_and_delete(env, client):
                        "WHERE filed_document_id = %s", (doc,))
     assert receipt == [("google:admin@example.com", "uploaded twice by mistake", upload["sha256"])]
     error(client.get(f"{url}/deletion?subject=alex", headers=ADMIN), 404, "document_not_found")
-    error(client.get(f"/api/admin/intake/documents/{upload['upload_id']}?subject=alex", headers=ADMIN),
+    error(client.get(f"/api/intake/documents/{upload['upload_id']}?subject=alex", headers=ADMIN),
           410, "document_deleted")
 
 
@@ -485,36 +485,36 @@ def test_intake_queue_detail_and_original(env, client):
     draft = seed_upload(env, "good", filename="draft.pdf", filed=False, accepted=False, proposal=False)
     accepted = seed_upload(env, "good", filename="accepted.pdf")
 
-    items = ok(client.get("/api/admin/intake/queue?subject=good", headers=ADMIN))["items"]
+    items = ok(client.get("/api/intake/queue?subject=good", headers=ADMIN))["items"]
     by_name = {i["filename"]: i["status"] for i in items}
     # Accepted (incl. earlier filed uploads of this subject), rejected and deleted uploads are not queued.
     assert by_name == {"pending-lab.pdf": "pending", "deferred.pdf": "needs_review", "draft.pdf": "awaiting_draft"}
-    kinds = ok(client.get("/api/admin/intake/queue?subject=good&kind=prescription", headers=ADMIN))["items"]
+    kinds = ok(client.get("/api/intake/queue?subject=good&kind=prescription", headers=ADMIN))["items"]
     assert [i["filename"] for i in kinds] == ["deferred.pdf"]
-    found = ok(client.get("/api/admin/intake/queue?subject=good&query=PENDING", headers=ADMIN))["items"]
+    found = ok(client.get("/api/intake/queue?subject=good&query=PENDING", headers=ADMIN))["items"]
     assert [i["filename"] for i in found] == ["pending-lab.pdf"]
-    dated = ok(client.get("/api/admin/intake/queue?subject=good&start=2024-05-01&end=2024-05-31",
+    dated = ok(client.get("/api/intake/queue?subject=good&start=2024-05-01&end=2024-05-31",
                           headers=ADMIN))["items"]
     assert "pending-lab.pdf" in [i["filename"] for i in dated] and "deferred.pdf" not in [i["filename"] for i in dated]
-    error(client.get("/api/admin/intake/queue?subject=good&start=2024-06-01&end=2024-05-01", headers=ADMIN),
+    error(client.get("/api/intake/queue?subject=good&start=2024-06-01&end=2024-05-01", headers=ADMIN),
           400, "invalid_filter")
 
-    detail = ok(client.get(f"/api/admin/intake/documents/{deferred['upload_id']}?subject=good", headers=ADMIN))
+    detail = ok(client.get(f"/api/intake/documents/{deferred['upload_id']}?subject=good", headers=ADMIN))
     assert detail["original_verified"] is True and detail["page_count"] == 1
-    assert detail["proposal"]["revision"] == 1 and detail["proposal"]["hash_verified"] is False
+    assert detail["proposal"]["revision"] == 1 and detail["proposal"]["hash_verified"] is False  # not a valid proposal
     assert [d["decision"] for d in detail["decisions"]] == ["defer"] and detail["accepted"] is None
-    assert ok(client.get(f"/api/admin/intake/documents/{accepted['upload_id']}?subject=good",
+    assert ok(client.get(f"/api/intake/documents/{accepted['upload_id']}?subject=good",
                          headers=ADMIN))["accepted"]["revision"] == 1
-    error(client.get(f"/api/admin/intake/documents/{pending['upload_id']}", headers=ADMIN), 404, "document_not_found")
+    error(client.get(f"/api/intake/documents/{pending['upload_id']}", headers=ADMIN), 404, "document_not_found")
 
-    original = client.get(f"/api/admin/intake/documents/{pending['upload_id']}/original?subject=good", headers=ADMIN)
+    original = client.get(f"/api/intake/documents/{pending['upload_id']}/original?subject=good", headers=ADMIN)
     assert original.status_code == 200 and original.content == pending["original"]
     assert original.headers["content-type"] == "application/pdf"
     assert original.headers["content-disposition"] == "inline; filename*=UTF-8''pending-lab.pdf"
 
     sql(env, "UPDATE intake.documents SET original = %s WHERE id = %s", (b"tampered bytes", draft["upload_id"]))
     for suffix in ("", "/original"):
-        error(client.get(f"/api/admin/intake/documents/{draft['upload_id']}{suffix}?subject=good", headers=ADMIN),
+        error(client.get(f"/api/intake/documents/{draft['upload_id']}{suffix}?subject=good", headers=ADMIN),
               409, "integrity_failed")
     shown = cli(env, "intake", "show", str(draft["upload_id"]), "--subject", "good")
     assert shown.returncode == 1 and "integrity" in shown.stderr

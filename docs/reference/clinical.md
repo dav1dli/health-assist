@@ -273,7 +273,7 @@ choose one with `?subject=` (see [web-app.md](web-app.md)).
 | `GET /api/overview` | reader | `subject` | includes the clinical `overview` |
 | `GET /api/admin/documents/{id}/deletion` | admin | `subject` | deletion plan (section 6) |
 | `POST /api/admin/documents/{id}/delete` | admin | `{source_sha256, revision, proposal_sha256, accepted, filename, reason, confirmed: true}` | deletion result |
-| `GET /api/admin/intake/...` | admin | section 9 | intake view |
+| `/api/intake/...` | reader (writes: user) | section 9 | intake |
 
 Document list rules: newest display date first, where the display date is the latest
 source-record collection date, else the accepted proposal's `document_date`, else the
@@ -407,21 +407,21 @@ Queue states (latest proposal revision of each active upload):
 
 | Entry point | Role / login |
 |---|---|
-| `GET /api/admin/intake/queue` | admin |
-| `GET /api/admin/intake/documents/{upload_id}` | admin |
-| `GET /api/admin/intake/documents/{upload_id}/original` | admin |
+| Web: Clinical › Intake, `/api/intake/*` ([web-app.md](web-app.md) §4.10) | reader views; user uploads, requests drafts, writes revisions, decides, files |
 | `health-assist intake list`, `intake show UPLOAD_ID [--json]` | `health_web_read` |
 
-Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`, 400
-`invalid_filter`. The web and Telegram entry points for uploads, draft requests and
-decisions are not wired yet ([../spec/intake.md](../spec/intake.md) §7); former decision
-paths match no route and answer 404.
+Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`,
+409 `stale_view`, 409 `intake_refused`, 409 `draft_request_open`, 400 `invalid_upload`,
+`invalid_proposal`, `invalid_filter`. The agent side of draft requests and the Telegram
+entry point are not wired yet ([../spec/intake.md](../spec/intake.md) §7): a draft request
+waits until the intake service exists. Former decision paths (`/api/review/...`,
+`/api/admin/intake/...`) match no route and answer 404.
 
 ## 10. Limits and known gaps
 
 | Limit | Detail |
 |---|---|
-| No clinical importer | Clinical observations arrive only by bundle; new documents arrive through intake (§9), whose web and chat entry points are not wired yet. The `import_clinical` job kind fails with `not_implemented` |
+| No clinical importer | Clinical observations arrive only by bundle; new documents arrive through intake (§9). The agent does not pick up draft requests yet (no intake service). The `import_clinical` job kind fails with `not_implemented` |
 | No assay mapping writes | Mappings cannot be proposed, decided, applied or revoked; the `assay_review` lock is registered but unused |
 | Transcription and original are not linked | A bundle-loaded transcription document and the original PDF are separate source files with no link in the schema. The transcription's detail shows no linked observations (they cite the PDF's records), and its "original" is the transcription Markdown file, not the PDF |
 | Intake lab results are not observations | They appear only through reviewed assay mappings, never in coverage, history or summary of observations |

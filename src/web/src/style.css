@@ -234,6 +234,30 @@ td .badge, p .badge { margin-left: 4px; }
 .meta-grid .span-2 { grid-column: 1 / -1; }
 .split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 14px; align-items: start; }
 .pane { min-height: 200px; }
+/* Intake */
+.upload-card { margin-bottom: 14px; }
+.dropzone { display: grid; justify-items: center; gap: 4px; padding: 18px; border: 2px dashed var(--line); border-radius: 8px; text-align: center; color: var(--muted); }
+.dropzone.over { border-color: var(--pine-light); background: var(--mint); }
+.dropzone p { margin: 0; }
+.upload-results { margin: 10px 0 0; padding-left: 18px; }
+.intake-review { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.page-text { max-height: 75vh; overflow: auto; }
+.page-text h3 { margin: 12px 0 4px; font-size: 13px; color: var(--muted); }
+.page-text .source-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; padding: 10px; background: var(--canvas); border-radius: 6px; font-size: 12.5px; }
+.proposal h3, .proposal-form h3 { margin: 16px 0 6px; font-size: 14px; }
+.draft-summary { font-size: 13px; }
+td.quote { font-size: 12px; max-width: 260px; overflow-wrap: anywhere; }
+.intake-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.proposal-form { display: grid; gap: 10px; }
+.proposal-form > label { display: grid; gap: 5px; }
+.form-row { position: relative; display: grid; gap: 8px; margin: 0; padding: 12px 40px 12px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.form-row > legend { padding: 0 4px; font-size: 12px; color: var(--muted); }
+.form-row > .icon-button { position: absolute; top: 8px; right: 6px; }
+.quote-field label { display: grid; gap: 5px; }
+.quote-field select { width: auto; justify-self: start; }
+.quote-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; font-size: 12px; }
+.dialog-form { display: grid; gap: 10px; }
+.dialog-form > label:not(.check) { display: grid; gap: 5px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
 .tabs.small { margin: -6px 0 12px; }
 .tab { padding: 9px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); text-decoration: none; font-size: 13px; font-weight: 500; }
@@ -365,7 +389,7 @@ td .badge, p .badge { margin-left: 4px; }
 
 /* ---- Responsive ----------------------------------------------------------------------------- */
 @media (max-width: 1100px) {
-  .split { grid-template-columns: minmax(0, 1fr); }
+  .split, .intake-review { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 900px) {
   .app-shell { grid-template-columns: minmax(0, 1fr); }

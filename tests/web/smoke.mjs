@@ -17,8 +17,8 @@ if (SHOTS) mkdirSync('screenshots', { recursive: true });
 const day = offset => { const date = new Date(); date.setUTCDate(date.getUTCDate() + offset); return date.toISOString().slice(0, 10); };
 const YESTERDAY = day(-1);
 const LAST_WEEK = day(-6);
-const APP_MENU = ['overview', 'labs', 'documents', 'clinical-stats', 'activity', 'sleep', 'body', 'profile'];
-const ADMIN_MENU = [...APP_MENU, 'intake', 'data', 'operations', 'access'];
+const APP_MENU = ['overview', 'labs', 'documents', 'intake', 'clinical-stats', 'activity', 'sleep', 'body', 'profile'];
+const ADMIN_MENU = [...APP_MENU, 'data', 'operations', 'access'];
 
 const APP_ROUTES = [
   ['overview', '/'],
@@ -30,6 +30,7 @@ const APP_ROUTES = [
   ['document-markdown', 'DOC:lab-a.md'],
   ['document-upload', 'DOC:synthetic-upload.pdf', { wait: 'canvas' }],
   ['document-first', 'DOC:*'],
+  ['intake', '/clinical/intake'],
   ['clinical-stats', '/clinical/stats'],
   ['activity-week', '/wellbeing/activity'],
   ['activity-steps-day', `/wellbeing/activity?metric=steps&window=day&anchor=${YESTERDAY}`],
@@ -61,8 +62,8 @@ const CHART_ROUTES = [
 ];
 
 const ADMIN_ROUTES = [
-  ['admin-intake', '/admin/intake'],
-  ['admin-intake-detail', 'INTAKE', { wait: 'canvas' }],
+  ['admin-intake-old-address', '/admin/intake'],
+  ['admin-intake-detail', 'INTAKE'],
   ['admin-data', '/admin/data'],
   ['admin-operations', '/admin/operations'],
   ['admin-job', 'JOB'],
@@ -151,10 +152,10 @@ async function checkCharts(page, where) {
 }
 
 async function ids(page) {
-  const intake = await page.evaluate(() => fetch('/api/admin/intake/queue').then(response => response.json()));
+  const intake = await page.evaluate(() => fetch('/api/intake/queue').then(response => response.json()));
   const jobs = await page.evaluate(() => fetch('/api/admin/jobs').then(response => response.json()));
   const done = jobs.items.find(job => job.state === 'succeeded') ?? jobs.items[0];
-  return { INTAKE: `/admin/intake/${intake.items[0].document_id}`, JOB: `/admin/operations/jobs/${done.id}` };
+  return { INTAKE: `/clinical/intake/${intake.items[0].document_id}`, JOB: `/admin/operations/jobs/${done.id}` };
 }
 
 async function role(browser, { name, port, menu, admin, mobile, shots = true, charts = false }) {
@@ -172,7 +173,7 @@ async function role(browser, { name, port, menu, admin, mobile, shots = true, ch
   for (const [key, rawPath, options = {}] of routes) {
     if (rawPath.startsWith('DOC:') && !lookup[rawPath]) continue;  // not a document of this role's subject
     const path = lookup[rawPath] ?? rawPath;
-    const forbidden = !admin && path.startsWith('/admin');
+    const forbidden = !admin && path.startsWith('/admin') && !path.startsWith('/admin/intake');  // former intake address
     const opts = { ...options, menu, ...(forbidden ? { text: 'Not available for your role' } : {}) };
     await visit(session, name, key, path, opts, shots ? [''] : []);
     if (phone) await visit(phone, name, key, path, { ...opts, menu: undefined }, ['--phone']);
@@ -203,12 +204,26 @@ async function interactions(browser) {
   const status = await reader.page.evaluate(() => fetch('/api/wellbeing/body/measurements', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ measurement: 'body_weight', day: new Date().toISOString().slice(0, 10), value: '70' }) }).then(response => response.status));
   if (status !== 403) fail('reader write', `expected 403, got ${status}`); else console.log('  ✓ reader write refused (403)');
+  await visit(reader, 'reader', 'intake-readonly', '/clinical/intake');
+  if (await reader.page.getByRole('heading', { name: 'Upload documents' }).count()) fail('reader intake', 'upload box visible');
+  const upload = await reader.page.evaluate(() => fetch('/api/intake/uploads?filename=x.md', { method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' }, body: 'synthetic' }).then(response => response.status));
+  if (upload !== 403) fail('reader upload', `expected 403, got ${upload}`); else console.log('  ✓ reader upload refused (403)');
   const admin = await reader.page.evaluate(() => fetch('/api/admin/jobs').then(response => response.status));
   if (admin !== 403) fail('reader admin API', `expected 403, got ${admin}`); else console.log('  ✓ reader admin API refused (403)');
   await reader.context.close();
 
-  // User: a manual measurement, then a profile conflict (someone else saves first).
+  // User: an intake upload through the file picker lands in the queue.
   const user = await open(browser, 8603);
+  await visit(user, 'user', 'intake-upload', '/clinical/intake');
+  await user.page.locator('input[type=file]').setInputFiles({ name: 'smoke-upload.md', mimeType: 'text/markdown',
+    buffer: Buffer.from('# Synthetic smoke upload\nMarker 4.2 mmol/L\n') });
+  await user.page.getByText('uploaded', { exact: true }).waitFor({ timeout: 10000 }).catch(() => {});
+  if (!(await user.page.getByRole('link', { name: 'smoke-upload.md' }).count())) fail('user intake upload', 'no upload result');
+  else console.log('  ✓ user intake upload');
+  if (SHOTS) await user.page.screenshot({ path: 'screenshots/user--intake-uploaded.png', fullPage: true });
+
+  // User: a manual measurement, then a profile conflict (someone else saves first).
   await visit(user, 'user', 'body-composition-form', '/wellbeing/body/composition');
   await user.page.getByText('Add a measurement').click();
   await user.page.getByLabel('Value (%)').fill('20.5');

@@ -1,0 +1,248 @@
+// Clinical › Intake › one upload: the original and its extracted page text on the left; on
+// the right the latest draft with its source quotes and every action of the process — ask the
+// agent to draft or revise, write or correct it yourself, accept / reject / defer the exact
+// revision shown, or file the text as unverified. Refreshes itself while work is running.
+
+import { useEffect, useState, type FormEvent } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { api, apiUrl, useApi } from '../../../api/client.ts';
+import type { IntakeDetail as Detail, IntakePages } from '../../../api/types.ts';
+import { useSession } from '../../../app/context.ts';
+import { Link } from '../../../app/router.tsx';
+import { Dialog } from '../../../components/Dialog.tsx';
+import { Async, Badge, ErrorBanner, Notice, PageHeader } from '../../../components/States.tsx';
+import { OriginalViewer } from '../../../components/Viewers.tsx';
+import { dateTime, plural, shortHash } from '../../../lib/format.ts';
+import { ProposalForm, emptyProposal } from './ProposalForm.tsx';
+import { ProposalView, authorLabel, normalized } from './ProposalView.tsx';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const FAILURES: Record<string, string> = {
+  unsupported_file: 'The file type is not supported.', encrypted_pdf: 'The PDF is password-protected.',
+  too_many_pages: 'The document has more than 30 pages.', unreadable: 'No readable text was found (try a sharper scan or photo).',
+  too_much_text: 'A page holds too much text.', extraction_error: 'Reading the text failed.',
+  needs_clearer_original: 'The agent needs a clearer original.', not_a_medical_document: 'The agent found no medical content.',
+  too_many_attempts: 'The agent did not finish after three attempts.', upload_changed: 'The upload changed meanwhile.',
+};
+const EVENTS: Record<string, string> = {
+  uploaded: 'uploaded', extracted: 'text read', extraction_failed: 'text not readable', extraction_retried: 'reading retried',
+  draft_requested: 'draft requested', draft_cancelled: 'draft request withdrawn', draft_claimed: 'agent started drafting',
+  draft_failed: 'draft failed', proposed: 'revision saved', decided: 'decision', filed_unverified: 'filed as unverified',
+};
+
+export default function IntakeDetail({ params }: { params: Record<string, string> }) {
+  const valid = UUID.test(params.id);
+  const detail = useApi<Detail>(valid ? `/api/intake/documents/${params.id}` : null);
+  return <div className="page">
+    <Link to="/clinical/intake" className="back-link"><ArrowLeft size={15} aria-hidden/> Intake</Link>
+    {!valid ? <ErrorBanner error={new Error('This is not an upload address.')}/> :
+      <Async state={detail} loadingLabel="Loading the upload…">{data => <Body data={data} reload={detail.reload}/>}</Async>}
+  </div>;
+}
+
+function useAutoReload(active: boolean, reload: () => void) {
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(reload, 4000);
+    return () => clearInterval(timer);
+  }, [active, reload]);
+}
+
+function Body({ data, reload }: { data: Detail; reload: () => void }) {
+  const session = useSession();
+  const openRequest = data.draft_requests?.find(item => item.status === 'requested' || item.status === 'claimed') ?? null;
+  useAutoReload(data.status === 'extracting' || !!openRequest, reload);
+  const header = <PageHeader eyebrow="Intake upload" title={data.filename} subtitle={<>{data.media_type} · {data.bytes.toLocaleString('en-GB')} bytes
+    {data.page_count ? ` · ${plural(data.page_count, 'page')}` : ''} · received {dateTime(data.received_at)}</>}/>;
+
+  if (data.status) {  // not extracted (yet)
+    return <>{header}
+      {data.status === 'extracting' ? <Notice>Reading the text of this document… This page updates by itself.</Notice> : <>
+        <ErrorBanner error={new Error(FAILURES[data.failure_code ?? ''] ?? 'Reading the text failed.')} title="The text could not be read."/>
+        {session.canWrite && <Action label="Try again" path={`/api/intake/documents/${data.document_id}/retry-extraction`} body={{}} onDone={reload}/>}
+      </>}
+      <History data={data}/>
+    </>;
+  }
+  return <>{header}
+    <div className="split intake-review">
+      <Sources data={data}/>
+      <section className="card pane" aria-labelledby="review-title"><Review data={data} openRequest={openRequest} reload={reload}/></section>
+    </div>
+    <History data={data}/>
+  </>;
+}
+
+function Sources({ data }: { data: Detail }) {
+  const [tab, setTab] = useState<'original' | 'text'>('text');
+  const pages = useApi<IntakePages>(`/api/intake/documents/${data.document_id}/pages`);
+  return <section className="card pane" aria-label="Document">
+    <div className="tabs small" role="tablist">
+      <button type="button" role="tab" aria-selected={tab === 'text'} className={`tab${tab === 'text' ? ' active' : ''}`} onClick={() => setTab('text')}>Page text</button>
+      <button type="button" role="tab" aria-selected={tab === 'original'} className={`tab${tab === 'original' ? ' active' : ''}`} onClick={() => setTab('original')}>Original</button>
+    </div>
+    {tab === 'original' ? <OriginalViewer src={apiUrl(`/api/intake/documents/${data.document_id}/original`)} mediaType={data.media_type} filename={data.filename}/>
+      : <Async state={pages} loadingLabel="Loading the text…">{text => <div className="page-text">
+        <p className="hint">Read on this server ({text.extraction_method.replace(/_/g, ' ')}). Recognized text can contain errors: compare with the original.</p>
+        {text.pages.map((page, index) => <section key={index}><h3>Page {index + 1}</h3><pre className="source-text">{page}</pre></section>)}
+      </div>}</Async>}
+  </section>;
+}
+
+function Review({ data, openRequest, reload }: { data: Detail; openRequest: Detail['draft_requests'][number] | null; reload: () => void }) {
+  const session = useSession();
+  const [editing, setEditing] = useState(false);
+  const pages = useApi<IntakePages>(editing ? `/api/intake/documents/${data.document_id}/pages` : null);
+  const proposal = data.proposal;
+  const accepted = !!data.accepted;
+  const lastRequest = data.draft_requests?.[data.draft_requests.length - 1];
+  const latestDecision = proposal ? data.decisions.filter(item => item.revision === proposal.revision).at(-1) : undefined;
+
+  if (editing) {
+    return <><h2 id="review-title">{proposal ? `Correct revision ${proposal.revision}` : 'Write the draft'}</h2>
+      <Async state={pages} loadingLabel="Loading the text…">{text => <ProposalForm documentId={data.document_id} source={data.source_sha256}
+        baseRevision={proposal?.revision ?? null} initial={proposal ? normalized(proposal.payload) : emptyProposal(data.filename)} pages={text.pages}
+        onSaved={() => { setEditing(false); reload(); }} onCancel={() => setEditing(false)}/>}</Async></>;
+  }
+  return <>
+    <h2 id="review-title">{proposal ? `Draft, revision ${proposal.revision}` : 'Draft'}</h2>
+    {accepted && <Notice tone="success">Accepted (revision {data.accepted!.revision}) and filed.
+      {data.filed_document && <> <Link to={`/clinical/documents/${data.filed_document.id}`}>Open the filed document</Link>.</>}</Notice>}
+    {!accepted && data.filed_document && <Notice>Filed as an unverified document. <Link to={`/clinical/documents/${data.filed_document.id}`}>Open it</Link>.
+      You can still draft, review and accept it; acceptance replaces the unverified text.</Notice>}
+    {openRequest && <Notice>{openRequest.status === 'claimed' ? 'The agent is drafting' : 'Waiting for the agent to draft'}
+      {openRequest.base_revision ? ` a revision of revision ${openRequest.base_revision}` : ''}{openRequest.note ? <> — your note: <q>{openRequest.note}</q></> : ''}.
+      This page updates by itself.
+      {session.canWrite && <> <Action label="Withdraw request" small path={`/api/intake/draft-requests/${openRequest.id}/cancel`} body={{}} onDone={reload}/></>}</Notice>}
+    {!openRequest && lastRequest?.status === 'failed' && (!proposal || lastRequest.base_revision === proposal.revision) &&
+      <ErrorBanner error={new Error(FAILURES[lastRequest.failure_code ?? ''] ?? 'The draft failed.')} title="The agent could not draft this document."/>}
+
+    {proposal ? <>
+      <p className="hint">{authorLabel(proposal.payload.extraction_model)} · {dateTime(proposal.created_at)} · {shortHash(proposal.sha256)}{' '}
+        <Badge tone={proposal.hash_verified ? 'good' : 'bad'}>{proposal.hash_verified ? 'unchanged since saved' : 'integrity check failed'}</Badge>
+        {latestDecision && <> <Badge tone={latestDecision.decision === 'accept' ? 'good' : latestDecision.decision === 'reject' ? 'bad' : 'warn'}>
+          {latestDecision.decision === 'defer' ? 'deferred' : `${latestDecision.decision}ed`} by {latestDecision.reviewer}</Badge></>}</p>
+      <ProposalView proposal={proposal.payload}/>
+    </> : !openRequest && <p className="muted">No draft yet. Ask the agent to draft one, write it yourself, or file the text without structured facts.</p>}
+
+    {session.canWrite && !accepted && <Actions data={data} openRequest={!!openRequest} onEdit={() => setEditing(true)} reload={reload}
+      rejected={latestDecision?.decision === 'reject' || latestDecision?.decision === 'correct'}/>}
+
+    {data.decisions.length > 0 && <><h3>Decisions</h3>
+      <table className="data-table compact"><thead><tr><th>Decision</th><th>Revision</th><th>By</th><th>When</th><th>Reason</th></tr></thead>
+        <tbody>{data.decisions.map(item => <tr key={item.id}><td><Badge tone={item.decision === 'accept' ? 'good' : item.decision === 'reject' ? 'bad' : 'warn'}>{item.decision}</Badge></td>
+          <td>{item.revision}</td><td>{item.reviewer}</td><td>{dateTime(item.decided_at)}</td><td className="wrap">{item.reason}</td></tr>)}</tbody></table></>}
+    {data.review_intents.length > 0 && <><h3>Choices recorded in chat</h3><ul>{data.review_intents.map((item, index) =>
+      <li key={index}>{item.choice} for revision {item.revision} · {dateTime(item.created_at)}</li>)}</ul></>}
+  </>;
+}
+
+type Dialogs = null | 'draft' | 'revise' | 'accept' | 'reject' | 'defer' | 'file';
+
+function Actions({ data, openRequest, rejected, onEdit, reload }: {
+  data: Detail; openRequest: boolean; rejected: boolean; onEdit: () => void; reload: () => void;
+}) {
+  const [dialog, setDialog] = useState<Dialogs>(null);
+  const proposal = data.proposal;
+  const close = () => setDialog(null);
+  const done = () => { setDialog(null); reload(); };
+  return <div className="intake-actions">
+    {proposal && !rejected && proposal.hash_verified && <button type="button" className="button primary" onClick={() => setDialog('accept')}>Accept and file…</button>}
+    {proposal && !proposal.hash_verified && <p className="hint">This revision does not match its stored hash and cannot be accepted; write a new revision.</p>}
+    {proposal && <button type="button" className="button" onClick={() => setDialog('reject')}>Reject…</button>}
+    {proposal && <button type="button" className="button" onClick={() => setDialog('defer')}>Defer…</button>}
+    <button type="button" className="button" onClick={onEdit}>{proposal ? 'Correct it myself' : 'Write it myself'}</button>
+    {!openRequest && <button type="button" className="button" onClick={() => setDialog(proposal ? 'revise' : 'draft')}>
+      {proposal ? 'Ask the agent to revise…' : 'Ask the agent to draft…'}</button>}
+    {!data.filed_document && <button type="button" className="button" onClick={() => setDialog('file')}>File as unverified…</button>}
+
+    <Dialog title={dialog === 'revise' ? 'Ask the agent to revise' : 'Ask the agent to draft'} open={dialog === 'draft' || dialog === 'revise'} onClose={close}>
+      <DraftRequestForm data={data} revise={dialog === 'revise'} onDone={done}/></Dialog>
+    <Dialog title="Accept and file" open={dialog === 'accept'} onClose={close}><DecisionForm data={data} decision="accept" onDone={done}/></Dialog>
+    <Dialog title="Reject this revision" open={dialog === 'reject'} onClose={close}><DecisionForm data={data} decision="reject" onDone={done}/></Dialog>
+    <Dialog title="Defer" open={dialog === 'defer'} onClose={close}><DecisionForm data={data} decision="defer" onDone={done}/></Dialog>
+    <Dialog title="File as unverified" open={dialog === 'file'} onClose={close}>
+      <p>The page text is filed as a searchable document marked <strong>unverified</strong>. No lab values, medications or purchases are recorded.
+        OCR errors stay as they are.</p>
+      <Action label="File as unverified" primary path={`/api/intake/documents/${data.document_id}/file-unverified`}
+        body={{ expected_source: data.source_sha256 }} onDone={done}/>
+    </Dialog>
+  </div>;
+}
+
+function DraftRequestForm({ data, revise, onDone }: { data: Detail; revise: boolean; onDone: () => void }) {
+  const [note, setNote] = useState('');
+  const [consent, setConsent] = useState(false);
+  return <Submit label={revise ? 'Ask for a revision' : 'Ask for a draft'} disabled={!consent || (revise && !note.trim())}
+    path={`/api/intake/documents/${data.document_id}/draft-requests`}
+    body={() => ({ expected_source: data.source_sha256, base_revision: revise ? data.proposal?.revision ?? null : null, note: note.trim() || null, consent: true })}
+    onDone={onDone}>
+    <label>{revise ? 'What should change?' : 'Note for the agent (optional)'}<textarea rows={3} maxLength={1000} value={note} required={revise}
+      onChange={event => setNote(event.target.value)} placeholder={revise ? 'e.g. the date on page 1 is the collection date' : 'e.g. only page 2 has results'}/></label>
+    <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)}/>
+      Send the page text of this document to the agent's configured language model to draft the facts.</label>
+    <p className="hint">The agent picks the request up on its next run and reports in chat. It only drafts; nothing is filed until you accept.</p>
+  </Submit>;
+}
+
+function DecisionForm({ data, decision, onDone }: { data: Detail; decision: 'accept' | 'reject' | 'defer'; onDone: () => void }) {
+  const proposal = data.proposal!;
+  const questions = normalized(proposal.payload).clarifications;
+  const [reason, setReason] = useState(decision === 'accept' ? 'Checked against the original.' : '');
+  const [ack, setAck] = useState(false);
+  return <Submit label={{ accept: 'Accept and file', reject: 'Reject', defer: 'Defer' }[decision]} primary={decision === 'accept'}
+    disabled={!reason.trim() || (decision === 'accept' && questions.length > 0 && !ack)}
+    path={`/api/intake/documents/${data.document_id}/decisions`}
+    body={() => ({ expected_source: data.source_sha256, expected_revision: proposal.revision, expected_proposal: proposal.sha256, decision,
+                   reason: reason.trim(), acknowledge_clarifications: decision === 'accept' && questions.length > 0 && ack })}
+    onDone={onDone}>
+    <p>Revision {proposal.revision} ({shortHash(proposal.sha256)}) — exactly what is shown on the page.
+      {decision === 'accept' && ' It is filed as a human-reviewed transcription (not clinician validation): the document text and its lines as written. Lab results do not become measured values.'}
+      {decision === 'reject' && ' To file it later, write or request a new revision.'}</p>
+    {decision === 'accept' && questions.length > 0 && <label className="check"><input type="checkbox" checked={ack} onChange={event => setAck(event.target.checked)}/>
+      Accept with {plural(questions.length, 'open question')}; they stay recorded with the filing.</label>}
+    <label>Reason<textarea rows={2} maxLength={2000} required value={reason} onChange={event => setReason(event.target.value)}/></label>
+  </Submit>;
+}
+
+function Submit({ label, path, body, onDone, disabled = false, primary = true, children }: {
+  label: string; path: string; body: () => unknown; onDone: () => void; disabled?: boolean; primary?: boolean; children: React.ReactNode;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true); setError(null);
+    try { await api.post(path, body()); onDone(); } catch (caught) { setError(caught); } finally { setBusy(false); }
+  };
+  return <form className="dialog-form" onSubmit={submit}>{children}
+    {error !== null && <ErrorBanner error={error} title="Not saved."/>}
+    <div className="form-actions"><button type="submit" className={`button${primary ? ' primary' : ''}`} disabled={busy || disabled}>{busy ? 'Saving…' : label}</button></div>
+  </form>;
+}
+
+function Action({ label, path, body, onDone, primary = false, small = false }: {
+  label: string; path: string; body: unknown; onDone: () => void; primary?: boolean; small?: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const run = async () => {
+    setBusy(true); setError(null);
+    try { await api.post(path, body); onDone(); } catch (caught) { setError(caught); } finally { setBusy(false); }
+  };
+  return <>
+    <button type="button" className={`button${primary ? ' primary' : ''}${small ? ' small' : ''}`} disabled={busy} onClick={() => void run()}>{busy ? 'Working…' : label}</button>
+    {error !== null && <ErrorBanner error={error}/>}
+  </>;
+}
+
+function History({ data }: { data: Detail }) {
+  if (!data.events?.length) return null;
+  return <details className="card table-details"><summary>History ({data.events.length})</summary>
+    <table className="data-table compact"><thead><tr><th>When</th><th>What</th><th>Revision</th><th>By</th></tr></thead>
+      <tbody>{data.events.map((item, index) => <tr key={index}><td>{dateTime(item.created_at)}</td>
+        <td>{EVENTS[item.event] ?? item.event}{typeof item.detail.decision === 'string' ? `: ${item.detail.decision}` : ''}
+          {typeof item.detail.code === 'string' ? ` (${item.detail.code})` : ''}</td>
+        <td>{item.revision ?? '—'}</td><td>{item.actor}</td></tr>)}</tbody></table>
+  </details>;
+}

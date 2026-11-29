@@ -185,6 +185,17 @@ def test_every_registered_route_declares_a_requirement(settings):
         # Wellbeing: every read requires reader, the manual body measurement user (test_wellbeing_unit.py).
         **{key: {"reader"} for key in routes if key[1].startswith("/api/wellbeing/") and key[0] == "GET"},
         ("POST", "/api/wellbeing/body/measurements"): {"user"},
+        # Intake: reads require reader, writes user (test_intake_web.py).
+        ("GET", "/api/intake/queue"): {"reader"}, ("GET", "/api/intake/documents/{upload_id}"): {"reader"},
+        ("GET", "/api/intake/documents/{upload_id}/pages"): {"reader"},
+        ("GET", "/api/intake/documents/{upload_id}/original"): {"reader"},
+        ("POST", "/api/intake/uploads"): {"user"},
+        ("POST", "/api/intake/documents/{upload_id}/retry-extraction"): {"user"},
+        ("POST", "/api/intake/documents/{upload_id}/draft-requests"): {"user"},
+        ("POST", "/api/intake/draft-requests/{request_id}/cancel"): {"user"},
+        ("POST", "/api/intake/documents/{upload_id}/proposals"): {"user"},
+        ("POST", "/api/intake/documents/{upload_id}/decisions"): {"user"},
+        ("POST", "/api/intake/documents/{upload_id}/file-unverified"): {"user"},
         # Every /api/admin route requires admin (listed in test_admin_unit.py).
         **{key: {"admin"} for key in routes if key[1].startswith("/api/admin/")},
     }

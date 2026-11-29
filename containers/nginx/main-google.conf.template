@@ -52,6 +52,23 @@ server {
         proxy_pass $health_web;
     }
 
+    # Intake uploads: the only path with a body above 1 MiB (the backend allows 10 MiB here).
+    location = /api/intake/uploads {
+        client_max_body_size 11m;
+        auth_request /oauth2/auth;
+        auth_request_set $health_email $upstream_http_x_auth_request_email;
+        auth_request_set $health_session_cookie $upstream_http_set_cookie;
+        add_header Set-Cookie $health_session_cookie;
+        error_page 401 = @sign_in;
+
+        include /tmp/nginx/snippets/proxy-common.conf;
+        proxy_set_header X-Health-Auth-Method "google";
+        proxy_set_header X-Health-Subject $health_email;
+        proxy_set_header X-Health-Proxy-Token "${HEALTH_PROXY_TOKEN}";
+        set $health_web http://${WEB_UPSTREAM};
+        proxy_pass $health_web;
+    }
+
     location @sign_in {
         default_type application/json;
         if ($uri ~ ^/api/) {

@@ -65,12 +65,12 @@ role. The sidebar and the route guard both read it.
 | APP USAGE | – | Overview | `/overview` | reader |
 | APP USAGE | Clinical | Lab results | `/clinical/labs` | reader |
 | APP USAGE | Clinical | Documents | `/clinical/documents` | reader |
+| APP USAGE | Clinical | Intake | `/clinical/intake` | reader (upload and decisions: user) |
 | APP USAGE | Clinical | Clinical stats (marked "planned") | `/clinical/stats` | reader |
 | APP USAGE | Wellbeing | Activity | `/wellbeing/activity` | reader |
 | APP USAGE | Wellbeing | Sleep | `/wellbeing/sleep` | reader |
 | APP USAGE | Wellbeing | Body | `/wellbeing/body` | reader |
 | APP USAGE | – | Profile | `/profile` | reader |
-| ADMIN | – | Intake | `/admin/intake` | admin |
 | ADMIN | – | Data | `/admin/data` | admin |
 | ADMIN | – | Operations | `/admin/operations` | admin |
 | ADMIN | – | Access | `/admin/access` | admin |
@@ -85,12 +85,12 @@ Path routes (`ROUTES` in `menu.ts`); `:name` matches one segment. The backend se
 | `/`, `/overview` | Overview | Overview |
 | `/clinical/labs`, `/clinical/labs/:metric` | Lab results list, metric detail | Lab results |
 | `/clinical/documents`, `/clinical/documents/:id` | Document list, document detail | Documents |
+| `/clinical/intake`, `/clinical/intake/:id` (also the former `/admin/intake`, `/admin/intake/:id`) | Intake queue with upload, upload review | Intake |
 | `/clinical/stats` | Clinical stats placeholder | Clinical stats |
 | `/wellbeing/activity` | Activity | Activity |
 | `/wellbeing/sleep` | Sleep | Sleep |
 | `/wellbeing/body`, `/wellbeing/body/:tab` | Body; tab `weight` (default), `composition`, `blood-pressure`, `heart-rate`, `spo2` | Body |
 | `/profile` | Profile | Profile |
-| `/admin/intake`, `/admin/intake/:id` | Intake queue, upload detail | Intake |
 | `/admin/data` | Data | Data |
 | `/admin/operations`, `/admin/operations/jobs/:id` | Operations, job detail | Operations |
 | `/admin/access` | Access | Access |
@@ -129,6 +129,8 @@ Rules:
 | Lab result detail | Trend per unit of exact measured values only (`=` qualifier, origin `clinical`); table of reviewed values (qualifier, unit with "unverified" badge, reference text as printed, origin and quality badges, citation file); mapped "intake assay" results captioned separately; per-unit summary. Unverified units and quality hidden unless `unverified=1` | `…/labs/{metric}/history`, `…/labs/{metric}/summary` |
 | Documents | Filtered, paged list (query, kind, dates in the URL) | `GET /api/clinical/documents` |
 | Document detail | Original (PDF pages, image, Markdown in 30 000-character sections with a source-text toggle) or stored text paged by 8 000 characters; linked values; the accepted proposal's results | `…/documents/{id}`, `…/documents/{id}/original` |
+| Intake | Upload box (user; file picker or drag and drop, several files, each sent as raw bytes) and the queue with status, filters and paging; refreshes every 4 s while an upload is being read or drafted | `GET /api/intake/queue`, `POST /api/intake/uploads` |
+| Intake upload | Left: extracted page text per page, or the original. Right: the latest draft by kind (laboratory lines, medications, pharmacy sale and items), each line with its page and quote, open questions, the hash check and who wrote it; decisions, chat choices, history. Actions (user): accept and file (open questions must be acknowledged), reject, defer — always for the revision shown; correct or write it in the form (quotes checked against the page text as you type; "Use selected text" takes a selection from the page pane); ask the agent to draft or revise (consent checkbox, note); withdraw a request; file as unverified; retry a failed extraction. Refreshes while text is read or a draft is requested | `/api/intake/documents/{id}`, `…/pages`, `…/original`, the write routes of §4.10 |
 | Clinical stats | "Planned" placeholder linking to Lab results | none |
 | Activity | Move, exercise or steps per window against the goal; day detail with hours and workouts; workout heart-rate chart | `GET /api/wellbeing/activity/view`, `…/activity/workout-heart-rate` |
 | Sleep | Day: night timing and coverage, hypnogram of the backend's main session ("include naps" widens it), stage totals with the unrecorded gap, the 7 nights before. Week and Day: timing chart. Month and Year: previous-period comparison (observed-night means; missing nights are not zero) | `GET /api/wellbeing/sleep/view` |
@@ -159,8 +161,6 @@ Wellbeing screen rules:
 
 | Screen | What it shows | API |
 |---|---|---|
-| Intake | Read-only queue with filters (dates, query, kind) | `GET /api/admin/intake/queue` |
-| Intake detail | Upload metadata, original, proposal payload and decisions | `…/intake/documents/{id}`, `…/original` |
 | Data | Job requests for the selected subject (`refresh_wellbeing` with metric and optional range, `validate_clinical`); document deletion: plan, protected reason, exact filename typed (button disabled otherwise), reason and confirmation | `POST /api/admin/jobs`, `…/documents/{id}/deletion`, `…/delete` |
 | Operations | Status tiles (database, schema, migrations, worker, backups, app version); job request form (all requestable kinds; `database_check` sent without a subject); job history with cursor paging | `GET /api/admin/system-status`, `GET/POST /api/admin/jobs` |
 | Job detail | Job, audit events, result JSON; cancel for queued jobs (reason required) | `…/jobs/{id}`, `…/jobs/{id}/cancel` |
@@ -334,16 +334,30 @@ exclusive, 1–3661 days, ≤ 400 buckets.
   filing lock. There is no undelete; a receipt stays in `health.document_deletions`.
 - Reads use `health_web_read`; the delete uses both logins.
 
-### 4.10 Admin › Intake (`routers/admin_intake.py`)
+### 4.10 Intake (`routers/intake.py`)
+
+Subject-scoped; reads need `reader`, writes `user` (the actor is the caller's identity).
+Every write names the hashes the caller reviewed; rules and states:
+[clinical.md](clinical.md) §9.
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/api/admin/intake/queue` | admin, subject | `start`, `end`, `query` ≤ 200, `kind`, `limit` 1–100 (50), `offset` 0–100000 → `{items, limit, offset}` |
-| GET | `/api/admin/intake/documents/{id}` | admin, subject | Upload metadata (no page text), latest proposal with payload, decisions, review intents |
-| GET | `/api/admin/intake/documents/{id}/original` | admin, subject | Original bytes after the SHA-256 check, `inline`, stored media type |
+| GET | `/api/intake/queue` | reader | `start`, `end`, `query` ≤ 200, `kind`, `limit` 1–100 (50), `offset` 0–100000 → `{items, limit, offset}` |
+| GET | `/api/intake/documents/{id}` | reader | Upload metadata (no page text), latest proposal with payload and `hash_verified`, decisions, draft requests, filed document, events; for an upload not extracted yet its `status` and `failure_code` |
+| GET | `/api/intake/documents/{id}/pages` | reader | `{source_sha256, extraction_method, pages}` (untrusted content) |
+| GET | `/api/intake/documents/{id}/original` | reader | Original bytes after the SHA-256 check, `inline`, stored media type |
+| POST | `/api/intake/uploads?filename=` | user | The file as `application/octet-stream`, ≤ 10 MiB → 201 `{document_id, sha256, status, duplicate, media_type, filename}`; 200 with `duplicate: true` for the same bytes |
+| POST | `/api/intake/documents/{id}/retry-extraction` | user | `{}` |
+| POST | `/api/intake/documents/{id}/draft-requests` | user | `{expected_source, base_revision, note, consent: true}` → 201 the request |
+| POST | `/api/intake/draft-requests/{id}/cancel` | user | `{}` |
+| POST | `/api/intake/documents/{id}/proposals` | user | `{expected_source, expected_revision, proposal}` (≤ 512 KiB) → 201 `{revision, sha256, duplicate}`; labelled `human_form` |
+| POST | `/api/intake/documents/{id}/decisions` | user | `{expected_source, expected_revision, expected_proposal, decision: accept\|reject\|defer, reason, acknowledge_clarifications}` |
+| POST | `/api/intake/documents/{id}/file-unverified` | user | `{expected_source}` → `{filed_document_id, duplicate}` |
 
-Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`, 400
-`invalid_filter`. Proposal hashes are reported as stored with `hash_verified: false`.
+Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`, 409
+`stale_view` (reload and review again), 409 `intake_refused` (not allowed in this state),
+409 `draft_request_open`, 400 `invalid_upload`, 400 `invalid_proposal`, 400 `invalid_filter`,
+422 `invalid_request` (e.g. no consent). The former `/api/admin/intake/*` routes are gone.
 
 ### 4.11 Admin › Access (`routers/admin_access.py`)
 
@@ -374,8 +388,9 @@ Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`
 | 403 | `no_access`, `forbidden`, `subject_forbidden`, `origin_not_allowed` | §1, §6 |
 | 404 | `not_found`, `subject_not_found` | Unknown API path or method; unknown subject |
 | 409 | `schema_not_initialized` | Schema missing (§7) |
-| 413 | `request_too_large` | Body over `HEALTH_MAX_BODY_BYTES` |
+| 413 | `request_too_large` | Body over `HEALTH_MAX_BODY_BYTES` (intake upload: 10 MiB; intake proposal: 512 KiB) |
 | 415 | `json_required` | Write without `application/json` |
+| 415 | `octet_stream_required` | Intake upload without `application/octet-stream` |
 | 421 | `host_not_allowed` | `Host` not allowed |
 | 422 | `invalid_request` | Validation; the message names the fields, never their values |
 | 429 | `rate_limited` | Rate limit; `Retry-After: 60` |
@@ -480,8 +495,8 @@ One ASGI middleware (`web/middleware.py`) runs before any route, in this order:
 | 2 | An `Origin` header, when present, must appear once and be in the effective origins: `HEALTH_ALLOWED_ORIGINS`, or when empty `http://` and `https://` of each allowed host | 403 `origin_not_allowed` |
 | 3 | Identity on `/api/*` except `/api/healthz` (§5.2) | 401 |
 | 4 | Per-identity sliding window of 60 s: reads (GET, HEAD, OPTIONS) `HEALTH_READ_RATE_LIMIT` (600), writes (other methods) `HEALTH_WRITE_RATE_LIMIT` (30) | 429 `rate_limited`, `Retry-After: 60` |
-| 5 | API writes: POST, PUT, PATCH and any write with a body need `Content-Type: application/json` | 415 `json_required` |
-| 6 | API write body ≤ `HEALTH_MAX_BODY_BYTES` (8192), checked on `Content-Length` and while reading | 413 `request_too_large` |
+| 5 | API writes: POST, PUT, PATCH and any write with a body need `Content-Type: application/json`; `POST /api/intake/uploads` needs `application/octet-stream` (`BODY_RULES` in `middleware.py`) | 415 `json_required`, `octet_stream_required` |
+| 6 | API write body ≤ `HEALTH_MAX_BODY_BYTES` (8192), checked on `Content-Length` and while reading; intake upload ≤ 10 MiB, intake proposal ≤ 512 KiB | 413 `request_too_large` |
 | 7 | Exceptions escaping the app become the 500 envelope; their text is never sent | 500 `internal_error` |
 
 Response headers on every response, including static files and errors:
@@ -501,7 +516,8 @@ Rules:
 - Static caching: `assets/*` (hashed names) `public, max-age=31536000, immutable`; other
   files `no-cache`; `index.html` and the SPA fallback `no-store`. A missing `assets/*`
   file is 404, not `index.html`.
-- nginx limits request bodies to 1 MiB before the backend's own cap.
+- nginx limits request bodies to 1 MiB before the backend's own cap; only
+  `/api/intake/uploads` allows 11 MiB (a location of its own on both listeners).
 
 ## 7. Database unavailable and empty schema
 

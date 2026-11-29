@@ -9,7 +9,9 @@ In order, for every HTTP request:
 3. Per-identity rate limit: reads (GET/HEAD) and writes (all other methods) have
    separate windows (429 ``rate_limited``).
 4. Writes must send JSON (415 ``json_required``) no larger than the body cap
-   (413 ``request_too_large``).
+   (413 ``request_too_large``). Two paths differ: an intake upload sends the file as
+   ``application/octet-stream`` (415 ``octet_stream_required``) of at most 10 MiB, and an
+   intake proposal is JSON of at most 512 KiB (``BODY_RULES``).
 5. Security headers are added to every response, including static files and errors;
    ``Cache-Control: no-store`` unless the response chose its own caching.
 6. Any exception escaping the app becomes a 500 envelope; its text is never sent.
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 
 from ..config import Settings, is_loopback
 from .errors import envelope, error_for_exception
@@ -39,6 +42,13 @@ _SECURITY_HEADER_NAMES = frozenset(name for name, _ in SECURITY_HEADERS)
 
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 PUBLIC_API_PATHS = frozenset({"/api/healthz"})
+
+# Write paths with their own body rule: (path pattern, content type, largest body). Every
+# other write is JSON up to HEALTH_MAX_BODY_BYTES.
+BODY_RULES = (
+    (re.compile(r"^/api/intake/uploads$"), b"application/octet-stream", 10 * 1024 * 1024),
+    (re.compile(r"^/api/intake/documents/[^/]+/proposals$"), b"application/json", 512 * 1024),
+)
 
 _IDENTITY_MESSAGES = {
     "identity_missing": "Sign-in is required.",
@@ -147,9 +157,15 @@ class BoundaryMiddleware:
         headers = dict((k.lower(), v) for k, v in scope.get("headers", []))
         content_type = headers.get(b"content-type", b"").split(b";")[0].strip().lower()
         has_body = headers.get(b"content-length", b"0") not in (b"0", b"") or b"transfer-encoding" in headers
-        if (has_body or scope["method"] in ("POST", "PUT", "PATCH")) and content_type != b"application/json":
+        expected, limit = b"application/json", self.settings.max_body_bytes
+        for pattern, rule_type, rule_limit in BODY_RULES:
+            if scope["method"] == "POST" and pattern.match(scope["path"]):
+                expected, limit = rule_type, rule_limit
+                break
+        if (has_body or scope["method"] in ("POST", "PUT", "PATCH")) and content_type != expected:
+            if expected == b"application/octet-stream":
+                return (415, "octet_stream_required", "Send the file itself as application/octet-stream.")
             return (415, "json_required", "The request body must be JSON.")
-        limit = self.settings.max_body_bytes
         try:
             if int(headers.get(b"content-length", b"0") or 0) > limit:
                 return (413, "request_too_large", "The request body is too large.")

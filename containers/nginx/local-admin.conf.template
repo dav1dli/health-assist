@@ -12,6 +12,17 @@ server {
     auth_basic "Health Assist local admin";
     auth_basic_user_file /run/secrets/local_admin_htpasswd;
 
+    # Intake uploads: the only path with a body above 1 MiB (the backend allows 10 MiB here).
+    location = /api/intake/uploads {
+        client_max_body_size 11m;
+        include /tmp/nginx/snippets/proxy-common.conf;
+        proxy_set_header X-Health-Auth-Method "local";
+        proxy_set_header X-Health-Subject $remote_user;
+        proxy_set_header X-Health-Proxy-Token "${HEALTH_LOCAL_PROXY_TOKEN}";
+        set $health_web http://${WEB_UPSTREAM};
+        proxy_pass $health_web;
+    }
+
     location / {
         include /tmp/nginx/snippets/proxy-common.conf;
         proxy_set_header X-Health-Auth-Method "local";

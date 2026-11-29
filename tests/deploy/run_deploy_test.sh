@@ -197,6 +197,13 @@ c1 port web 8600 > /dev/null 2>&1 && fail "the web backend is published"
 ok "web backend not published"
 c1 port agent-api 8000 > /dev/null 2>&1 && fail "the agent API is published"
 ok "agent API not published"
+head -c 2097152 /dev/zero | { printf '%%PDF-1.4\n'; cat; } > "$TMP/upload.pdf"
+expect "a 2 MiB intake upload passes the proxy" 201 "$("${CURL[@]}" -o /dev/null -w '%{http_code}' \
+    -u "admin:$ADMIN_PASSWORD" -H 'Content-Type: application/octet-stream' --data-binary "@$TMP/upload.pdf" \
+    "$ADMIN/api/intake/uploads?filename=synthetic.pdf")"
+expect "other paths keep the 1 MiB proxy limit" 413 "$("${CURL[@]}" -o /dev/null -w '%{http_code}' \
+    -u "admin:$ADMIN_PASSWORD" -H 'Content-Type: application/json' --data-binary "@$TMP/upload.pdf" \
+    "$ADMIN/api/profile/entries")"
 
 set_env "$TMP/p1" HEALTH_ADMIN_ALLOW_CIDRS 192.0.2.1/32
 c1 up -d --wait proxy >/dev/null 2>&1 || fail "proxy with a narrow allowlist"

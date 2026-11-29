@@ -27,5 +27,8 @@ test('path routes with parameters', () => {
   assert.equal(matchRoute('/nope'), null);
   assert.equal(matchRoute('/clinical/labs/%E0%A4%A'), null);
   assert.equal(parentPath('/clinical/documents/12'), '/clinical/documents');
+  assert.equal(matchRoute('/clinical/intake/0b7c').page, 'intake-detail');
+  assert.equal(matchRoute('/admin/intake').item.id, 'intake');  // former address
+  assert.equal(parentPath('/clinical/intake/0b7c'), '/clinical/intake');
   assert.equal(parentPath('/wellbeing/body/weight'), '/wellbeing/body/weight');
 });

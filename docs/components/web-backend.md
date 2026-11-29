@@ -32,7 +32,7 @@ does not authenticate users (nginx and oauth2-proxy do, see
 | `web/limits.py` | Per-identity sliding-window rate limiter |
 | `web/errors.py` | The error envelope `{error, message}` and exception mapping (database unavailable → 503, schema missing → 409, other → 500) |
 | `web/static.py` | `SpaApp`: static files, SPA fallback, cache headers |
-| `web/routers/*.py` | `system`, `subjects`, `overview`, `profile`, `clinical`, `wellbeing`, `admin_ops`, `admin_data`, `admin_intake`, `admin_access` |
+| `web/routers/*.py` | `system`, `subjects`, `overview`, `profile`, `clinical`, `wellbeing`, `admin_ops`, `admin_data`, `intake`, `admin_access` |
 
 Routers call the domain modules (`clinical.py`, `profile.py`, `wellbeing/`,
 `operations.py`, `deletion.py`, `intake/`, `access.py`); they hold no SQL beyond subject

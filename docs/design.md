@@ -288,8 +288,8 @@ not part of a bundle. Details: [components/bundles-and-backups.md](components/bu
 
 - One host, one PostgreSQL database, one active worker. No high availability.
 - Device data enters through bundles; there is no import of new device exports yet.
-  Clinical documents enter through bundles or intake, whose write path and extraction job
-  exist but whose web and chat entry points are not wired yet ([spec/intake.md](spec/intake.md)).
+  Clinical documents enter through bundles or the web intake (Clinical › Intake); the agent
+  does not draft and Telegram does not upload yet ([spec/intake.md](spec/intake.md)).
 - Per-subject scoping is enforced in the backend, not by PostgreSQL row-level security.
 
 Open work: [backlog.md](backlog.md).

@@ -231,15 +231,48 @@ export type PrincipalEvent = {
   id: number; principal_id: number; auth_method: string; identity: string; event: string; role: Role; subject_key: string | null;
   enabled: boolean; actor: string; created_at: string;
 };
+export type IntakeStatus = 'extracting' | 'extraction_failed' | 'draft_requested' | 'drafting' | 'draft_failed'
+  | 'awaiting_draft' | 'pending' | 'needs_review' | 'rejected' | 'accepted';
 export type IntakeItem = {
   document_id: string; source_sha256: string; filename: string; media_type: string; received_at: string; revision: number | null;
   proposal_sha256: string | null; title: string | null; kind: string | null; display_date: string | null; accepted: boolean;
-  latest_decision: string | null; status: string; review_intent_count: number; clarification_count: number;
+  latest_decision: string | null; status: IntakeStatus; failure_code: string | null; draft_request_id: string | null;
+  draft_status: string | null; draft_failure_code: string | null; review_intent_count: number; clarification_count: number;
 };
+export type Evidence = { page: number; source_text: string; uncertainties?: string[] };
+export type LabLine = Evidence & {
+  test_name: string; collection_date?: string | null; result_text: string; unit?: string | null; reference_text?: string | null;
+  specimen?: string | null; method?: string | null; laboratory?: string | null; accession?: string | null;
+};
+export type MedicationLine = Evidence & {
+  drug_name: string; strength?: string | null; formulation?: string | null; dose?: string | null; route?: string | null;
+  schedule_text?: string | null; start_date?: string | null; end_date?: string | null; indication_text?: string | null;
+  indication_source?: 'explicit_document' | 'patient_reported' | 'not_documented';
+};
+export type PharmacyItem = Evidence & { product_name: string; quantity?: string | null; unit_price?: string | null; line_total?: string | null };
+export type Pharmacy = Evidence & {
+  sale_date?: string | null; pharmacy_name?: string | null; currency?: string | null;
+  currency_source?: 'explicit_document' | 'default_eur' | 'ambiguous_symbol' | null; total_price?: string | null; items: PharmacyItem[];
+};
+export type Proposal = {
+  document_type: 'laboratory' | 'prescription' | 'pharmacy_receipt' | 'other'; document_date?: string | null; title: string; summary: string;
+  patient_name?: (Evidence & { name: string; normalization: string }) | null; medications: MedicationLine[]; pharmacy?: Pharmacy | null;
+  laboratories: LabLine[]; clarifications: string[]; extraction_model?: string;
+};
+export type DraftRequest = {
+  id: string; base_revision: number | null; note: string | null; requested_by: string; channel: string; status: string; attempts: number;
+  result_revision: number | null; failure_code: string | null; created_at: string; finished_at: string | null;
+};
+export type IntakeEvent = { event: string; revision: number | null; actor: string; detail: Record<string, unknown>; created_at: string };
 export type IntakeDetail = {
   document_id: string; source_sha256: string; filename: string; media_type: string; bytes: number; page_count: number | null;
-  extraction_method: string | null; received_at: string; original_verified: boolean; accepted: unknown;
-  proposal: { revision: number; sha256: string; payload: Record<string, unknown>; created_at: string; hash_verified: boolean } | null;
-  decisions: { id: number; revision: number; decision: string; reviewer: string; reason: string; decided_at: string }[];
-  review_intents: Record<string, unknown>[];
+  extraction_method: string | null; received_at: string; original_verified: boolean | null;
+  status?: 'extracting' | 'extraction_failed'; failure_code?: string | null;
+  accepted: { revision: number; proposal_sha256: string; source_file_id: number } | null;
+  proposal: { revision: number; sha256: string; payload: Proposal; created_at: string; hash_verified: boolean } | null;
+  decisions: { id: number; revision: number; decision: string; reviewer: string; reason: string; clarifications_acknowledged: boolean; decided_at: string }[];
+  review_intents: { revision: number; choice: string; created_at: string }[];
+  draft_requests: DraftRequest[]; filed_document?: { id: number; kind: string } | null; events: IntakeEvent[];
 };
+export type IntakePages = { source_sha256: string; extraction_method: string; pages: string[] };
+export type UploadResult = { document_id: string; sha256: string; status: string; duplicate: boolean; media_type: string; filename: string };

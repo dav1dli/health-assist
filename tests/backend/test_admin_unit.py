@@ -36,8 +36,6 @@ EXPECTED_ADMIN_ROUTES = {
     ("PATCH", "/api/admin/access/principals/{principal_id}"), ("GET", "/api/admin/access/events"),
     ("POST", "/api/admin/subjects"), ("PATCH", "/api/admin/subjects/{subject_key}"),
     ("POST", "/api/admin/subjects/{subject_key}/default"),
-    ("GET", "/api/admin/intake/queue"), ("GET", "/api/admin/intake/documents/{upload_id}"),
-    ("GET", "/api/admin/intake/documents/{upload_id}/original"),
 }
 PATH_VALUES = {"job_id": str(uuid.uuid4()), "document_id": "1", "principal_id": "1", "subject_key": "alex",
                "upload_id": str(uuid.uuid4())}

@@ -118,6 +118,24 @@ export const api = {
   patch: <T>(path: string, body: unknown, params?: Params) => request<T>('PATCH', path, { body, params }),
 };
 
+/** POST a file as the raw request body (`application/octet-stream`); used by intake uploads. */
+export async function uploadFile<T>(path: string, file: Blob, params: Params = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(apiUrl(path, params), {
+      method: 'POST', cache: 'no-store', credentials: 'same-origin',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/octet-stream' }, body: file,
+    });
+  } catch {
+    throw new ApiError(0, 'network_error', 'The server could not be reached. Check the connection and try again.');
+  }
+  if (response.ok) return await response.json() as T;
+  const error = await envelope(response);
+  if (response.status === 503 && error.code === 'database_unavailable') emit({ kind: 'unavailable' });
+  if (response.status === 401) emit({ kind: 'unauthenticated', code: error.code, message: error.message });
+  throw error;
+}
+
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;
