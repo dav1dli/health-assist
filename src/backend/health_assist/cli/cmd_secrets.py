@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import getpass
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import deploy_secrets
@@ -78,6 +80,10 @@ def _init_arguments(parser):
 def _status(args, settings) -> int:
     directory = _directory(args, settings)
     rows = deploy_secrets.status_rows(directory)
+    hint = deploy_secrets.htpasswd_hint(directory / deploy_secrets.HTPASSWD)
+    if hint:
+        rows = [(name, f"{state} ({hint})" if name == deploy_secrets.HTPASSWD else state, purpose)
+                for name, state, purpose in rows]
     print(f"secrets in {directory}:")
     _print_rows(rows)
     missing = [name for name, state, _ in rows if state == "missing" and not name.startswith("oauth2_")]
@@ -86,6 +92,39 @@ def _status(args, settings) -> int:
 
 def _status_arguments(parser):
     parser.add_argument("--dir", metavar="DIR", help="secrets directory (default: HEALTH_SECRETS_DIR)")
+
+
+def _set_admin_password(args, settings) -> int:
+    directory = _directory(args, settings)
+    if args.password_stdin or args.password_file:
+        args.admin_password_stdin, args.admin_password_file = args.password_stdin, args.password_file
+        password = _read_admin_password(args)
+    else:
+        if not sys.stdin.isatty():
+            raise CliError("no terminal: use --password-stdin or --password-file "
+                           "(interactive use: docker compose run --rm tools secrets set-admin-password)")
+        password = getpass.getpass("New local admin password: ")
+        if getpass.getpass("Repeat it: ") != password:
+            raise CliError("the two entries differ; nothing changed")
+    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    try:
+        previous = deploy_secrets.set_admin_password(directory, args.admin_user, password, now)
+    except deploy_secrets.SecretsError as exc:
+        raise CliError(str(exc)) from None
+    print(f"local admin password set for user {args.admin_user!r} in {directory / deploy_secrets.HTPASSWD}")
+    if previous:
+        print(f"previous file kept as {previous.name}")
+    print("apply it with: docker compose restart proxy")
+    return 0
+
+
+def _set_admin_password_arguments(parser):
+    parser.add_argument("--dir", metavar="DIR", help="secrets directory (default: HEALTH_SECRETS_DIR)")
+    parser.add_argument("--admin-user", default="admin", metavar="NAME", help="user name (default: admin)")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--password-stdin", action="store_true",
+                        help="read the password from the first line of standard input (no confirmation)")
+    source.add_argument("--password-file", metavar="FILE", help="read the password from FILE (no confirmation)")
 
 
 COMMANDS = (
@@ -116,5 +155,19 @@ COMMANDS = (
         login="none", changes_data=False,
         examples=("health-assist secrets status",),
         arguments=_status_arguments, run=_status,
+    ),
+    Command(
+        group="secrets", name="set-admin-password",
+        summary="Set or change the local admin password (replaces local_admin.htpasswd, keeps the old file).",
+        description="Asks for the new password twice on a terminal (or reads it from --password-stdin / "
+                    "--password-file for scripts), hashes it with SHA-512 crypt, writes the new "
+                    "local_admin.htpasswd (0600) and keeps the previous file as "
+                    "local_admin.htpasswd.previous-<UTC time>. At least 12 characters. Never prints the password. "
+                    "The proxy reads the file at start: run `docker compose restart proxy` afterwards. Also use it "
+                    "to replace a carried legacy file that `secrets status` reports as slow bcrypt.",
+        login="none", changes_data=False,
+        examples=("health-assist secrets set-admin-password",
+                  "printf '%s\\n' \"$PASSWORD\" | health-assist secrets set-admin-password --password-stdin"),
+        arguments=_set_admin_password_arguments, run=_set_admin_password,
     ),
 )

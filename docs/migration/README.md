@@ -30,10 +30,10 @@ the legacy app is shut down.
 | 4 | Verify the bundle | Workstation | done |
 | 5 | Create a local baseline database and load the bundle | Workstation | done |
 | 6 | Rebuild the derived wellbeing stats (`health-assist stats refresh`, about 15 min for full history) | Workstation | done |
-| 7 | Run and check the new app locally | Workstation | after the port |
-| 8 | Set up the target host from a fresh bundle: `bash src/scripts/bootstrap.sh --bundle … --password-file …` ([deployment-local.md](../deployment-local.md) §5) | Target host | |
-| 9 | Cut over: stop the legacy app; keep its volume and last dump until the new setup is accepted | Legacy host | |
-| 10 | Delete this file | Repo | |
+| 7 | Run and check the new app locally | Workstation | done |
+| 8 | Set up the target host from a fresh bundle: `bash src/scripts/bootstrap.sh --bundle … --password-file …` ([deployment-local.md](../deployment-local.md) §5); move Hermes (below); replace a slow carried htpasswd (below) | Target host | done |
+| 9 | Cut over: stop the legacy app (`docker compose --profile '*' stop`); keep its volumes and last dump until the new setup is accepted | Legacy host | done (volumes kept) |
+| 10 | After the acceptance period: remove the legacy containers, volumes and checkout; delete this file, `legacy-mapping.md` and the legacy exporter | Both | |
 
 ### 1. Password file
 
@@ -167,3 +167,15 @@ Then, in the copy only:
 5. Check: `docker compose exec hermes hermes mcp test medical` (9 tools),
    `docker compose exec -u 10000 hermes python3 /opt/health-assist/check_skills.py`, the log
    shows "Connected to Telegram", and a Telegram question is answered from the record.
+
+## Slow carried htpasswd
+
+A legacy local-admin htpasswd may use bcrypt with a high cost. nginx checks the password on
+every request, so each page load waits seconds. `secrets status` reports it as
+"slow bcrypt". Replace it (asks twice; the old file is kept as `.previous-<time>`):
+
+```sh
+# target host, new checkout
+docker compose run --rm tools secrets set-admin-password
+docker compose restart proxy
+```

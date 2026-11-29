@@ -129,6 +129,15 @@ Without Google sign-in the main listener (`https://HEALTH_PUBLIC_HOST:8443/`) on
 way in. For UI development without any proxy, run the backend with `HEALTH_DEV_IDENTITY` on
 loopback ([configuration.md](configuration.md)).
 
+Change the local admin password at any time (asks twice; the previous file is kept as
+`local_admin.htpasswd.previous-<time>`):
+
+```sh
+# host
+docker compose run --rm tools secrets set-admin-password
+docker compose restart proxy
+```
+
 ## 7. Google sign-in
 
 1. In the Google Cloud console create an OAuth client of type "Web application" with the

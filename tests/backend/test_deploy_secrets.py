@@ -163,3 +163,46 @@ def cli_with_input(env, text, *args):
     environment["PYTHONPATH"] = str(ROOT / "src" / "backend")
     return subprocess.run([sys.executable, "-m", "health_assist", *args], input=text, capture_output=True, text=True,
                           env=environment, timeout=120)
+
+
+def test_set_admin_password_replaces_and_keeps_previous(tmp_path):
+    directory = tmp_path / "secrets"
+    assert deploy_secrets.set_admin_password(directory, "admin", "first-synthetic-pass", "T1") is None
+    first = (directory / "local_admin.htpasswd").read_text()
+    assert first.startswith("admin:$6$")
+    previous = deploy_secrets.set_admin_password(directory, "admin", "second-synthetic-pass", "T2")
+    assert previous == directory / "local_admin.htpasswd.previous-T2"
+    assert previous.read_text() == first
+    assert (directory / "local_admin.htpasswd").read_text() != first
+    assert oct((directory / "local_admin.htpasswd").stat().st_mode & 0o777) == "0o600"
+    assert not list(directory.glob(".local_admin.htpasswd.new-*"))
+
+
+def test_set_admin_password_rejects_short_password_and_keeps_file(tmp_path):
+    directory = tmp_path / "secrets"
+    deploy_secrets.set_admin_password(directory, "admin", "first-synthetic-pass", "T1")
+    before = (directory / "local_admin.htpasswd").read_text()
+    with pytest.raises(deploy_secrets.SecretsError):
+        deploy_secrets.set_admin_password(directory, "admin", "short", "T2")
+    assert (directory / "local_admin.htpasswd").read_text() == before
+    assert not list(directory.glob("*.previous-*")) and not list(directory.glob(".local_admin.htpasswd.new-*"))
+
+
+@pytest.mark.parametrize("digest, slow", [
+    ("$2y$12$" + "a" * 53, True), ("$2b$10$" + "a" * 53, True), ("$2y$05$" + "a" * 53, False), ("$6$salt$hash", False)])
+def test_htpasswd_hint_flags_expensive_bcrypt(tmp_path, digest, slow):
+    path = tmp_path / "local_admin.htpasswd"
+    path.write_text(f"admin:{digest}\n")
+    assert (deploy_secrets.htpasswd_hint(path) is not None) == slow
+
+
+def test_cli_set_admin_password_from_stdin(tmp_path, base_env):
+    directory = tmp_path / "secrets"
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("HEALTH_")}
+    environment.update({**base_env, "HEALTH_SECRETS_DIR": str(directory), "PYTHONPATH": str(ROOT / "src" / "backend")})
+    result = subprocess.run([sys.executable, "-m", "health_assist", "secrets", "set-admin-password", "--password-stdin"],
+                            input="synthetic-cli-password\n", capture_output=True, text=True, env=environment, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert "synthetic-cli-password" not in result.stdout + result.stderr
+    assert (directory / "local_admin.htpasswd").read_text().startswith("admin:$6$")
+    assert "docker compose restart proxy" in result.stdout

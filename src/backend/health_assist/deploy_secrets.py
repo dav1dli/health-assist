@@ -308,3 +308,49 @@ def init(directory: Path, *, hosts: list[str], admin_user: str, admin_password: 
 
 def status_rows(directory: Path) -> list[tuple[str, str, str]]:
     return [(spec.name, describe(directory / spec.name), spec.purpose) for spec in SPECS]
+
+
+HTPASSWD = "local_admin.htpasswd"
+SLOW_BCRYPT_COST = 10  # nginx verifies Basic Auth on every request; bcrypt at this cost adds ~50 ms+ each
+
+
+def htpasswd_hint(path: Path) -> str | None:
+    """A warning for a local-admin htpasswd whose hash makes every request slow, else None.
+
+    Legacy files often use bcrypt with a high cost. nginx checks the password on every request,
+    so a page load of ~20 requests then takes seconds. Fix: ``secrets set-admin-password``.
+    """
+    try:
+        lines = [line for line in path.read_text(encoding="utf-8").splitlines() if ":" in line]
+    except (OSError, UnicodeDecodeError):
+        return None
+    for line in lines:
+        digest = line.split(":", 1)[1]
+        match = re.match(r"^\$2[abxy]?\$(\d{2})\$", digest)
+        if match and int(match.group(1)) >= SLOW_BCRYPT_COST:
+            return f"slow bcrypt cost {int(match.group(1))}: every request waits; run secrets set-admin-password"
+    return None
+
+
+def set_admin_password(directory: Path, user: str, password: str, now: str) -> Path | None:
+    """Replace the local-admin htpasswd. The new file is written first (0600, O_EXCL), then the
+    previous file (if any) is kept as ``local_admin.htpasswd.previous-<now>``. Returns that path."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    line = htpasswd_line(user, password)
+    target = directory / HTPASSWD
+    staged = directory / f".{HTPASSWD}.new-{now}"
+    fd = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        previous = None
+        if target.exists():
+            previous = directory / f"{HTPASSWD}.previous-{now}"
+            os.link(target, previous)  # keep the old file under a new name, never overwrite one
+        os.replace(staged, target)
+        return previous
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise

@@ -72,6 +72,7 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`backup list`](#backup-list) | Show the recorded backups, newest first, and whether each file is still on disk. | health_web_read | no |
 | [`secrets init`](#secrets-init) | Create the missing deployment secret files; never overwrites one. | none | no |
 | [`secrets status`](#secrets-status) | List the deployment secret files: present or missing, and their mode. | none | no |
+| [`secrets set-admin-password`](#secrets-set-admin-password) | Set or change the local admin password (replaces local_admin.htpasswd, keeps the old file). | none | no |
 | [`web serve`](#web-serve) | Run the web backend (API and built UI) on HEALTH_BIND_HOST:HEALTH_BIND_PORT. | health_web_read, health_web_write | yes |
 | [`agent serve`](#agent-serve) | Run the agent API for Hermes (token-authenticated REST and MCP, read-only). | health_agent | no |
 | [`agent smoke`](#agent-smoke) | Call every agent API endpoint and MCP tool once and report status and shape only. | none | no |
@@ -1238,6 +1239,33 @@ Examples:
 
 ```sh
 health-assist secrets status
+```
+
+### `secrets set-admin-password`
+
+Set or change the local admin password (replaces local_admin.htpasswd, keeps the old file).
+
+Asks for the new password twice on a terminal (or reads it from --password-stdin / --password-file for scripts), hashes it with SHA-512 crypt, writes the new local_admin.htpasswd (0600) and keeps the previous file as local_admin.htpasswd.previous-<UTC time>. At least 12 characters. Never prints the password. The proxy reads the file at start: run `docker compose restart proxy` afterwards. Also use it to replace a carried legacy file that `secrets status` reports as slow bcrypt.
+
+- Login: none
+- Changes data: no
+
+```text
+health-assist secrets set-admin-password [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--dir DIR` | secrets directory (default: HEALTH_SECRETS_DIR) |
+| `--admin-user NAME` | user name (default: admin) (default: admin) |
+| `--password-stdin` | read the password from the first line of standard input (no confirmation) |
+| `--password-file FILE` | read the password from FILE (no confirmation) |
+
+Examples:
+
+```sh
+health-assist secrets set-admin-password
+printf '%s\n' "$PASSWORD" | health-assist secrets set-admin-password --password-stdin
 ```
 
 ### `web serve`
