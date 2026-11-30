@@ -6,6 +6,8 @@ process and its rules: [../reference/clinical.md](../reference/clinical.md) §9.
 
 ## 1. Responsibility
 
+- Serve the Telegram plugin: uploads, review cards and Accept/Reject choices of Telegram users
+  linked in `access.chat_links` (010); a choice decides nothing.
 - Serve the `intake-drafting` skill: list open draft requests, claim one (lease of 20 minutes,
   at most three attempts), give the OCR text and the page images of that upload, store the
   transcription read from the images and the proposal, or close the request with a code.
@@ -19,7 +21,10 @@ process and its rules: [../reference/clinical.md](../reference/clinical.md) §9.
 | Method + path | Purpose |
 |---|---|
 | `GET /healthz` | No token: `{"status": "alive"}` |
-| `POST /v1/pending` | `{}` → open request ids and their creation time (the scheduled check prints them) |
+| `POST /v1/pending` | `{}` → open request ids, their document ids and creation time (the scheduled check prints the request ids; the Telegram plugin waits for its upload) |
+| `POST /v1/chat/upload` | Telegram plugin: `{telegram_user_id, filename, content_base64, consent}` (≤ 15 MiB) → the stored upload; with `consent` a draft request follows once the text is read |
+| `POST /v1/chat/review-card` | `{telegram_user_id, document_id}` → the latest revision as a card (valid 30 minutes) |
+| `POST /v1/chat/review-intent` | `{telegram_user_id, card_id, choice: accept\|reject}` → recorded choice (decides nothing) |
 | `POST /mcp` | MCP streamable HTTP, server "Health Intake Drafting" |
 
 | MCP tool | Arguments | Result |
@@ -31,6 +36,8 @@ process and its rules: [../reference/clinical.md](../reference/clinical.md) §9.
 | `intake_transcribe` | `request_id`, `pages` (one text per page, ≤ 30 000 characters each), `model` | New transcription version (`model_image`) |
 | `intake_propose` | `request_id`, `proposal`, `expected_revision` | Validated against the OCR text and the current transcription (quote sources, intake/model.py) and stored as the next revision; completes the request |
 | `intake_fail_draft` | `request_id`, `code` (`unreadable`, `not_a_medical_document`, `needs_clearer_original`) | Closes the request |
+| `intake_recent_uploads` | `limit` 1-20 | Recent uploads with the latest draft's revision, title, kind and open questions (no text): finds the document a person talks about in the chat |
+| `intake_request_revision` | `document_id`, `note` | A revision request with the person's words, only for an upload whose drafting was already requested |
 
 Results use the agent API envelope (`{"data", "empty"}`); a refusal the agent can act on is
 `{"error", "message"}` (e.g. `intake_refused` "the draft request is not claimed by this
@@ -39,7 +46,7 @@ Messages never contain document content.
 
 Boundary (the agent API's, `agent_api/app.py` `Boundary`): rate limit per client address
 (`HEALTH_INTAKE_RATE_LIMIT`), bearer token compared in constant time, no `Origin`, no query
-string, POST only on `/v1`, body ≤ 600 KiB, unknown MCP arguments refused (-32602); MCP
+string, POST only on `/v1`, body ≤ 600 KiB (`/v1/chat/upload` ≤ 15 MiB), unknown MCP arguments refused (-32602); MCP
 DNS-rebinding protection with `HEALTH_INTAKE_ALLOWED_HOSTS`. No OpenAPI or docs endpoints.
 
 Page images and untrusted bytes: rendering (`pdftoppm`, Pillow) runs in a child process with the
@@ -76,6 +83,7 @@ Hermes side (registration, skill, schedule): [hermes.md](hermes.md) and
 |---|---|
 | `tests/backend/test_intake_service.py` | The agent path over HTTP and MCP (pending, claim, page text and image, transcribe, propose, refusals), then a person's correction blocking the outdated revision; the login cannot decide or read filed documents; the boundary |
 | `tests/db/schema_009_checks.sql` | Grants of `health_intake_agent`, claim and lease rules, transcription versions, stale-transcription refusal, filing with the transcription |
+| `tests/backend/test_intake_chat.py` | Telegram: link commands, upload with consent → draft request after extraction → draft → card → choice → confirmation in the web; unlinked users, bad base64, no drafting without consent, unlinking |
 | `tests/agent/test_agent_material.py` | Registration tools match the service, the skill names every tool and rule, the pending check script |
 
 ## 5. Limits

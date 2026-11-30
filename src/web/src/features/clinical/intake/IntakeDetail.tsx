@@ -150,6 +150,7 @@ function Review({ data, openRequest, reload }: { data: Detail; openRequest: Deta
     {!openRequest && lastRequest?.status === 'failed' && (!proposal || lastRequest.base_revision === proposal.revision) &&
       <ErrorBanner error={new Error(FAILURES[lastRequest.failure_code ?? ''] ?? 'The draft failed.')} title="The agent could not draft this document."/>}
 
+    {proposal && !accepted && <TelegramChoice data={data} reload={reload}/>}
     {proposal ? <>
       <p className="hint">{authorLabel(proposal.payload.extraction_model)} · {dateTime(proposal.created_at)} · {shortHash(proposal.sha256)}{' '}
         <Badge tone={proposal.hash_verified ? 'good' : 'bad'}>{proposal.hash_verified ? 'unchanged since saved' : 'integrity check failed'}</Badge>
@@ -167,8 +168,8 @@ function Review({ data, openRequest, reload }: { data: Detail; openRequest: Deta
       <table className="data-table compact"><thead><tr><th>Decision</th><th>Revision</th><th>By</th><th>When</th><th>Reason</th></tr></thead>
         <tbody>{data.decisions.map(item => <tr key={item.id}><td><Badge tone={item.decision === 'accept' ? 'good' : item.decision === 'reject' ? 'bad' : 'warn'}>{item.decision}</Badge></td>
           <td>{item.revision}</td><td>{item.reviewer}</td><td>{dateTime(item.decided_at)}</td><td className="wrap">{item.reason}</td></tr>)}</tbody></table></>}
-    {data.review_intents.length > 0 && <><h3>Choices recorded in chat</h3><ul>{data.review_intents.map((item, index) =>
-      <li key={index}>{item.choice} for revision {item.revision} · {dateTime(item.created_at)}</li>)}</ul></>}
+    {data.review_intents.length > 0 && <><h3>Choices made in Telegram</h3><ul>{data.review_intents.map((item, index) =>
+      <li key={index}>{item.choice} for revision {item.revision} by {item.acts_as ?? `Telegram user ${item.telegram_user_id}`} · {dateTime(item.created_at)}</li>)}</ul></>}
   </>;
 }
 
@@ -222,10 +223,33 @@ function DraftRequestForm({ data, revise, onDone }: { data: Detail; revise: bool
   </Submit>;
 }
 
-function DecisionForm({ data, decision, onDone }: { data: Detail; decision: 'accept' | 'reject' | 'defer'; onDone: () => void }) {
+/** A Telegram Accept/Reject for the revision shown, not yet decided: one click to confirm it here. */
+function TelegramChoice({ data, reload }: { data: Detail; reload: () => void }) {
+  const session = useSession();
+  const [open, setOpen] = useState(false);
+  const proposal = data.proposal!;
+  const decided = data.decisions.some(item => item.revision === proposal.revision);
+  const intent = [...data.review_intents].reverse()
+    .find(item => item.revision === proposal.revision && item.proposal_sha256 === proposal.sha256);
+  if (!intent || decided) return null;
+  const who = intent.acts_as ?? `Telegram user ${intent.telegram_user_id}`;
+  return <Notice tone="warning">Chosen in Telegram: <strong>{intent.choice}</strong> revision {proposal.revision} by {who},
+    {' '}{dateTime(intent.created_at)}. It is not filed until it is confirmed here.
+    {session.canWrite && <> <button type="button" className="button small primary" onClick={() => setOpen(true)}>
+      {intent.choice === 'accept' ? 'Confirm accept…' : 'Confirm reject…'}</button></>}
+    <Dialog title={intent.choice === 'accept' ? 'Confirm the Telegram accept' : 'Confirm the Telegram reject'} open={open} onClose={() => setOpen(false)}>
+      <DecisionForm data={data} decision={intent.choice} onDone={() => { setOpen(false); reload(); }}
+        initialReason={`Confirming the ${intent.choice} chosen in Telegram by ${who} on ${dateTime(intent.created_at)}.`}/>
+    </Dialog>
+  </Notice>;
+}
+
+function DecisionForm({ data, decision, onDone, initialReason }: {
+  data: Detail; decision: 'accept' | 'reject' | 'defer'; onDone: () => void; initialReason?: string;
+}) {
   const proposal = data.proposal!;
   const questions = normalized(proposal.payload).clarifications;
-  const [reason, setReason] = useState(decision === 'accept' ? 'Checked against the original.' : '');
+  const [reason, setReason] = useState(initialReason ?? (decision === 'accept' ? 'Checked against the original.' : ''));
   const [ack, setAck] = useState(false);
   return <Submit label={{ accept: 'Accept and file', reject: 'Reject', defer: 'Defer' }[decision]} primary={decision === 'accept'}
     disabled={!reason.trim() || (decision === 'accept' && questions.length > 0 && !ack)}

@@ -151,7 +151,7 @@ def test_every_schema_file_is_classified_for_bundles():
     assert set(removed) <= set(bundle_tables.CARRIED_TABLES)
     added = {table: version for version, names in TABLE_ADDING_MIGRATIONS.items() for table in names}
     assert added == bundle_tables.ADDED_TABLES
-    assert set(added) <= set(bundle_tables.CARRIED_TABLES)
+    assert set(added) <= set(bundle_tables.LOAD_ORDER)
     for version, names in TABLE_ADDING_MIGRATIONS.items():  # the migration really creates them
         text = next(f for f in migrate.discover(ROOT / "src" / "db" / "schema") if f.version == version).path.read_text()
         assert all(f"CREATE TABLE {name} (" in text for name in names)

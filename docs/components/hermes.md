@@ -32,7 +32,7 @@ the dashboard login live only in the Hermes home volume (`<project>_hermes_home`
 | `agent/skills/intake-drafting/` | `hermes`, read-only at `/opt/data/skills/intake-drafting` | Reviewed skill: draft intake proposals from page images (section 2.5) |
 | `agent/register_intake.py` | `hermes-register` (after `register_medical_mcp.py`) | Adds the `intake` MCP server (`http://intake:8001/mcp`, seven drafting tools); token only in the home's `.env` as `MEDICAL_INTAKE_TOKEN`; removes the legacy `medical_intake` entry |
 | `agent/scripts/intake_pending.py` | `hermes`, read-only at `/opt/data/scripts/intake_pending.py` | Monitor script of the scheduled run: prints the open draft request ids |
-| `agent/skills/document-intake/`, `agent/plugins/medical-intake/` | nothing | Legacy Telegram intake material, inactive until stage 3b (section 5) |
+| `agent/plugins/medical-intake/` | `hermes`, read-only at `/opt/data/plugins/medical-intake`; enabled by `register_intake.py` | Telegram intake: uploads with the caption `intake` / `intake draft`, `/intake_review` cards, Accept/Reject choices ([../intake-guide.md](../intake-guide.md) §3) |
 
 ### 2.2 Skills
 
@@ -170,10 +170,9 @@ operator-specific content (chat links, foreign URLs, long numbers, API keys).
 
 - The policy is text guidance. The hard limits are in the agent API: read-only tools, one
   token, one subject.
-- Telegram uploads are inactive. `agent/skills/document-intake/` and
-  `agent/plugins/medical-intake/` target the retired `intake-api:8001`; they are not mounted, and
-  a test fails if Compose mounts them. Stage 3b ([../spec/intake.md](../spec/intake.md) §7)
-  points the plugin at the intake service.
+- The Telegram plugin uses Hermes's plugin API (`register_telegram_handler`, handlers in group
+  -10, `inject_message` with `allow_gateway_injection`), which runs in-process; `plugins.isolation`
+  must stay `in_process` (the default). Accept/Reject in Telegram are choices confirmed in the web.
 - The agent's only write is intake drafting (transcriptions and proposals for claimed
   requests); corrections, imports, assay approvals, reminders and messages are offered as drafts
   only.

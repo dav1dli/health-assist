@@ -99,12 +99,14 @@ def test_agent_drafts_from_the_page_image(env, settings, web, intake):
     mcp = Mcp(intake)
     tools = {tool["name"] for tool in mcp.post("tools/list", {})["result"]["tools"]}
     assert tools == {"intake_pending_drafts", "intake_claim_draft", "intake_read_page", "intake_page_image",
-                     "intake_transcribe", "intake_propose", "intake_fail_draft"}
+                     "intake_transcribe", "intake_propose", "intake_fail_draft", "intake_recent_uploads",
+                     "intake_request_revision"}
     assert mcp.call("intake_claim_draft")["empty"] is True
 
     request = ok(web.post(f"/api/intake/documents/{doc}/draft-requests", headers=USER,
                           json={"expected_source": source, "note": "the total", "consent": True}), 201)
-    assert [i["id"] for i in ok(intake.post("/v1/pending", headers=AGENT, json={}))["data"]["items"]] == [request["id"]]
+    pending_ids = ok(intake.post("/v1/pending", headers=AGENT, json={}))["data"]["items"]
+    assert [(i["id"], i["document_id"]) for i in pending_ids] == [(request["id"], doc)]
     pending = mcp.call("intake_pending_drafts")["data"]["items"]
     assert pending[0]["note"] == "the total" and pending[0]["page_count"] == 1 and "pages" not in pending[0]
 

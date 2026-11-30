@@ -21,7 +21,8 @@ from ..agent_api.serialize import envelope_or_error, serialize
 from ..intake import IntakeError
 
 TOOL_NAMES = ("intake_pending_drafts", "intake_claim_draft", "intake_read_page", "intake_page_image",
-              "intake_transcribe", "intake_propose", "intake_fail_draft")
+              "intake_transcribe", "intake_propose", "intake_fail_draft", "intake_recent_uploads",
+              "intake_request_revision")
 MCP_ARGUMENTS = {
     "intake_pending_drafts": {"limit"},
     "intake_claim_draft": {"request_id"},
@@ -30,6 +31,8 @@ MCP_ARGUMENTS = {
     "intake_transcribe": {"request_id", "pages", "model"},
     "intake_propose": {"request_id", "expected_revision", "proposal"},
     "intake_fail_draft": {"request_id", "code"},
+    "intake_recent_uploads": {"limit"},
+    "intake_request_revision": {"document_id", "note"},
 }
 SERVER_NAME = "Health Intake Drafting"
 SERVER_VERSION = "1.0.0"
@@ -119,6 +122,17 @@ def create_mcp_app(service, allowed_hosts):
                                 ) -> dict[str, Any]:
         """Close the claimed request without a proposal, with a reason code the person sees."""
         return await tool_result(lambda: service.fail(uuid.UUID(request_id), code))
+
+    @server.tool(name="intake_recent_uploads", annotations=reading, structured_output=True)
+    async def intake_recent_uploads(limit: Annotated[StrictInt, Field(ge=1, le=20)] = 10) -> dict[str, Any]:
+        """Recent uploads, newest first: document id, file name, received time, page count, the latest draft's revision, title, kind and open questions, whether it is accepted, and the latest draft request status. Use it to find the document the person is talking about in the chat. No document text."""
+        return await tool_result(lambda: {"items": service.recent(limit)})
+
+    @server.tool(name="intake_request_revision", annotations=writing, structured_output=True)
+    async def intake_request_revision(document_id: RequestId,
+                                      note: Annotated[StrictStr, Field(min_length=1, max_length=1000)]) -> dict[str, Any]:
+        """Ask for a revision of the latest draft of an upload, with the person's corrections or answers as the note (their words, attributed to them). Only for an upload whose drafting the person already requested. Then claim the new request and revise (intake-drafting). Nothing is accepted."""
+        return await tool_result(lambda: service.request_revision(uuid.UUID(document_id), note))
 
     security = TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=list(allowed_hosts),
                                          allowed_origins=[])

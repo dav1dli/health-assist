@@ -282,6 +282,7 @@ services:
       - ../agent/skills/clinician-visit-preparation:/opt/data/skills/clinician-visit-preparation:ro
       - ../agent/skills/intake-drafting:/opt/data/skills/intake-drafting:ro
       - ../agent/scripts/intake_pending.py:/opt/data/scripts/intake_pending.py:ro
+      - ../agent/plugins/medical-intake:/opt/data/plugins/medical-intake:ro
       - ../agent/check_skills.py:/opt/health-assist/check_skills.py:ro
     secrets:
       - medical_api_token

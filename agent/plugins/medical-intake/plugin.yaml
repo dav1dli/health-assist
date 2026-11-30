@@ -1,4 +1,4 @@
 name: medical-intake
-version: 0.2.3
-description: Explicitly consented private Telegram medical uploads to the draft-only intake service.
+version: 1.0.0
+description: Telegram intake for Health Assist - linked users upload documents with a consent caption; Hermes drafts them; review cards record Accept/Reject choices that a person confirms in the web app.
 author: local

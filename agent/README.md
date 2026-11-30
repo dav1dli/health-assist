@@ -13,7 +13,7 @@ operator identifiers, no provider endpoints or keys.
 | `skills/intake-drafting/` | Reviewed skill: draft intake proposals from page images, mounted read-only |
 | `register_intake.py` | Registration of the `intake` MCP server (`hermes-register` runs it after `register_medical_mcp.py`) |
 | `scripts/intake_pending.py` | Monitor script of the scheduled intake-drafting run, mounted read-only into the Hermes home |
-| `skills/document-intake/`, `plugins/medical-intake/` | Legacy Telegram intake, inactive until stage 3b; not mounted |
+| `plugins/medical-intake/` | Telegram intake plugin (uploads, review cards, choices), mounted read-only and enabled by `register_intake.py` |
 
 Documentation: [docs/components/hermes.md](../docs/components/hermes.md) (setup, Compose
 services, tests) and [docs/components/agent-api.md](../docs/components/agent-api.md) (the tools).

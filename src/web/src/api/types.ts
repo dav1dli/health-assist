@@ -271,7 +271,7 @@ export type IntakeDetail = {
   accepted: { revision: number; proposal_sha256: string; source_file_id: number } | null;
   proposal: { revision: number; sha256: string; payload: Proposal; created_at: string; hash_verified: boolean } | null;
   decisions: { id: number; revision: number; decision: string; reviewer: string; reason: string; clarifications_acknowledged: boolean; decided_at: string }[];
-  review_intents: { revision: number; choice: string; created_at: string }[];
+  review_intents: { revision: number; proposal_sha256: string; choice: 'accept' | 'reject'; created_at: string; telegram_user_id: string; acts_as: string | null }[];
   draft_requests: DraftRequest[]; filed_document?: { id: number; kind: string } | null; events: IntakeEvent[];
   transcription?: TranscriptionMeta | null;
 };

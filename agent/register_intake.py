@@ -1,11 +1,16 @@
 """Register the Health Assist intake service as the `intake` MCP server in a Hermes home.
 
 Run with the gateway stopped (Compose: `docker compose run --rm hermes-register`, which runs
-this after register_medical_mcp.py). Adds `mcp_servers.intake` pointing at
-http://intake:8001/mcp with the seven drafting tools, and stores the token only in the
-home's private `.env` as MEDICAL_INTAKE_TOKEN (never in config.yaml). Existing settings are
-preserved; private backups of the previous files are written next to them. Nothing secret
-is printed. It removes the legacy `medical_intake` server entry (the retired intake-api).
+this after register_medical_mcp.py). It
+- adds `mcp_servers.intake` pointing at http://intake:8001/mcp with the nine drafting tools
+  and removes the legacy `medical_intake` entry (the retired intake-api);
+- enables the Telegram intake plugin (`plugins.enabled` += `medical-intake`, mounted read-only
+  at /opt/data/plugins/medical-intake) and lets it start an agent turn in the chat after an
+  upload (`plugins.entries.medical-intake.allow_gateway_injection: true`);
+- stores the token only in the home's private `.env` as MEDICAL_INTAKE_TOKEN (never in
+  config.yaml) and sets HEALTH_INTAKE_ENABLED=1 there.
+Existing settings are preserved; private backups of the previous files are written next to
+them. Nothing secret is printed.
 
 The scheduled run is created by the operator, who knows the Telegram chat id (never stored
 in this repository):
@@ -25,9 +30,11 @@ import yaml
 from register_medical_mcp import read_secret, write_private
 
 MCP_URL = 'http://intake:8001/mcp'
+PLUGIN = 'medical-intake'
 TOOLS = [
     'intake_pending_drafts', 'intake_claim_draft', 'intake_read_page', 'intake_page_image',
-    'intake_transcribe', 'intake_propose', 'intake_fail_draft',
+    'intake_transcribe', 'intake_propose', 'intake_fail_draft', 'intake_recent_uploads',
+    'intake_request_revision',
 ]
 
 
@@ -45,6 +52,21 @@ def register(home, token_file):
         raise ValueError('mcp_servers must be a mapping')
     token = read_secret(token_file, 'medical_intake_token')
     servers.pop('medical_intake', None)
+    plugins = config.setdefault('plugins', {})
+    if not isinstance(plugins, dict):
+        raise ValueError('plugins must be a mapping')
+    enabled = plugins.setdefault('enabled', [])
+    if not isinstance(enabled, list):
+        raise ValueError('plugins.enabled must be a list')
+    if PLUGIN not in enabled:
+        enabled.append(PLUGIN)
+    entries = plugins.setdefault('entries', {})
+    if not isinstance(entries, dict):
+        raise ValueError('plugins.entries must be a mapping')
+    entry = entries.setdefault(PLUGIN, {})
+    if not isinstance(entry, dict):
+        raise ValueError('plugins.entries.medical-intake must be a mapping')
+    entry['allow_gateway_injection'] = True
     servers['intake'] = {
         'url': MCP_URL,
         'headers': {'Authorization': 'Bearer ${MEDICAL_INTAKE_TOKEN}'},
@@ -55,7 +77,7 @@ def register(home, token_file):
     environment = environment_path.read_text() if environment_path.exists() else ''
     lines = [line for line in environment.splitlines()
              if not re.match(r'^\s*(?:export\s+)?(?:MEDICAL_INTAKE_TOKEN|HEALTH_INTAKE_ENABLED)\s*=', line)]
-    lines.append('MEDICAL_INTAKE_TOKEN=' + token)
+    lines.extend(['MEDICAL_INTAKE_TOKEN=' + token, 'HEALTH_INTAKE_ENABLED=1'])
     uid, gid = home.stat().st_uid, home.stat().st_gid
     timestamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     write_private(home / ('config.yaml.before-intake-' + timestamp), original, uid, gid)
@@ -63,7 +85,7 @@ def register(home, token_file):
         write_private(home / ('.env.before-intake-' + timestamp), environment, uid, gid)
     write_private(environment_path, '\n'.join(lines) + '\n', uid, gid)
     write_private(config_path, yaml.safe_dump(config, sort_keys=False), uid, gid)
-    return {'status': 'registered', 'server': 'intake', 'tools': TOOLS, 'backup_created': True}
+    return {'status': 'registered', 'server': 'intake', 'tools': TOOLS, 'plugin': PLUGIN, 'backup_created': True}
 
 
 def main():
@@ -76,8 +98,8 @@ def main():
     except Exception:
         parser.exit(1, 'Intake registration failed. Check that the gateway is stopped, the Hermes home has a '
                        'config.yaml and the token is mounted; private content is not logged.\n')
-    print('Registered the intake MCP server (intake service) with seven drafting tools. Private backups created; '
-          'provider/channel values preserved. Restart the gateway, then create the scheduled run '
+    print('Registered the intake MCP server (nine drafting tools) and enabled the Telegram intake plugin. Private '
+          'backups created; provider/channel values preserved. Restart the gateway, then create the scheduled run '
           '(agent/register_intake.py docstring). Token not printed.')
 
 

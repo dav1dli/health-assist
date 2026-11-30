@@ -87,13 +87,15 @@ class Boundary:
     """ASGI middleware enforcing the request rules listed in the module docstring."""
 
     def __init__(self, app, token: str, limiter: RateLimiter, max_body_bytes: int = MAX_BODY_BYTES,
-                 post_paths: frozenset[str] = POST_PATHS, argument_check=unknown_arguments):
+                 post_paths: frozenset[str] = POST_PATHS, argument_check=unknown_arguments,
+                 path_limits: dict[str, int] | None = None):
         self.app = app
         self.expected = ("Bearer " + token).encode()
         self.limiter = limiter
         self.max_body_bytes = max_body_bytes
         self.post_paths = post_paths
         self.argument_check = argument_check  # the intake service reuses this boundary
+        self.path_limits = path_limits or {}
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -126,12 +128,13 @@ class Boundary:
         if scope["path"] in self.post_paths and scope["method"] != "POST":
             return await reject(405, "method_not_allowed", {"Allow": "POST"})
         body = bytearray()
+        limit = self.path_limits.get(scope["path"], self.max_body_bytes)
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
             body.extend(message.get("body", b""))
-            if len(body) > self.max_body_bytes:
+            if len(body) > limit:
                 return await reject(413, "request_too_large")
             if not message.get("more_body", False):
                 break

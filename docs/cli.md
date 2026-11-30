@@ -50,6 +50,9 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`access grant`](#access-grant) | Give a Google account a role (creates or re-enables its principal). | health_web_write | yes |
 | [`access revoke`](#access-revoke) | Disable a Google account's access (the row is kept for audit). | health_web_write | yes |
 | [`access events`](#access-events) | Show the audit of principal changes, newest first. | health_web_write | no |
+| [`access link-telegram`](#access-link-telegram) | Link a Telegram user to a subject for intake uploads and review cards. | health_web_write | yes |
+| [`access unlink-telegram`](#access-unlink-telegram) | Revoke a Telegram user's intake link (kept as revoked). | health_web_write | yes |
+| [`access telegram-links`](#access-telegram-links) | List Telegram users linked for intake. | health_web_read | no |
 | [`stats refresh`](#stats-refresh) | Rebuild derived wellbeing stats (sleep, weight, BP, heart rate, SpO2) of a subject. | health_stats_writer | yes |
 | [`stats status`](#stats-status) | Show the derived wellbeing stats of a subject: rows, days, methods, last refresh. | health_web_read | no |
 | [`jobs list`](#jobs-list) | List jobs, newest first. | health_web_read | no |
@@ -640,6 +643,79 @@ Examples:
 ```sh
 health-assist access events
 health-assist access events --email someone@example.com
+```
+
+### `access link-telegram`
+
+Link a Telegram user to a subject for intake uploads and review cards.
+
+Through access.link_chat(): the Telegram user (numeric id, also in TELEGRAM_ALLOWED_USERS of the Hermes home) may upload documents for the subject in the private chat with the bot, and record Accept/Reject choices that a person confirms in the web app. --as names the web identity recorded in the intake audit: a Google principal that is an enabled user or admin of the subject, or local:<name>. Linking again replaces the active link; the old one is kept as revoked.
+
+- Login: health_web_write
+- Changes data: yes
+
+```text
+health-assist access link-telegram telegram_user_id [options]
+```
+
+| Argument | Description |
+|---|---|
+| `telegram_user_id` | numeric Telegram user id (not the bot's id) |
+| `--subject KEY` | subject the uploads belong to (required) |
+| `--as IDENTITY` | who the chat user acts as in the audit: a Google principal's email (an enabled user or admin of the subject) or local:<name> for the local admin (required) |
+
+Examples:
+
+```sh
+health-assist access link-telegram 123456789 --subject default --as local:admin
+health-assist access link-telegram 123456789 --subject alex --as someone@example.com
+```
+
+### `access unlink-telegram`
+
+Revoke a Telegram user's intake link (kept as revoked).
+
+Through access.unlink_chat(): uploads, review cards and choices from that Telegram user are refused from then on.
+
+- Login: health_web_write
+- Changes data: yes
+
+```text
+health-assist access unlink-telegram telegram_user_id
+```
+
+| Argument | Description |
+|---|---|
+| `telegram_user_id` | numeric Telegram user id |
+
+Examples:
+
+```sh
+health-assist access unlink-telegram 123456789
+```
+
+### `access telegram-links`
+
+List Telegram users linked for intake.
+
+Prints access.chat_links: Telegram user id, subject, the identity it acts as, when it was linked; --all includes revoked links.
+
+- Login: health_web_read
+- Changes data: no
+
+```text
+health-assist access telegram-links [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--all` | include revoked links |
+
+Examples:
+
+```sh
+health-assist access telegram-links
+health-assist access telegram-links --all
 ```
 
 ### `stats refresh`

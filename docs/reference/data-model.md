@@ -114,7 +114,15 @@ refused action `22023`, a second open draft request `23505`):
 | `intake.file_unverified(document, subject, expected_source, actor)` | `health_web_write` | Files the page text as `unverified_document` (idempotent) |
 | `intake.correct_transcription(document, subject, expected_source, expected_version, pages, actor)` | `health_web_write` | A person's transcription version (009); `latest_transcription(document)` |
 | `intake.agent_transcribe(request, pages, model, actor)`, `agent_propose(request, expected_revision, payload, sha256, actor)` | `health_intake_agent` | Bound to the agent's claimed, unexpired request (009). `add_proposal` refuses a payload naming a `transcription_version` that is not current; `decide` refuses to accept such a proposal and files the current transcription with the document text |
+| `intake.chat_upload(chat_user, id, filename, media_type, original, consent)`, `create_review_card(chat_user, document)`, `record_review_intent(chat_user, card, choice)` | `health_intake_agent` (010) | Telegram, resolved through an active `access.chat_links` row (subject, acts-as identity); a choice is recorded on the card's exact revision and decides nothing |
+| `intake.agent_request_revision(document, note, actor)` | `health_intake_agent` (010) | Chat dialog: a revision request with the person's note, only for an upload that already had a (consented) draft request |
 | `intake.discard_upload(document, subject, expected_source, reason, actor)`, `reopen_upload(document, subject, actor)` | `health_web_write` | Take an upload that is neither accepted nor filed out of the process and back (008); `is_discarded(document)` (also `health_web_read`) reads the state from the latest `discarded`/`reopened` event |
+
+`access.chat_links` (010): a Telegram user id (`chat_user_id`) linked to one `subject_key` and the
+web identity it `acts_as` in the intake audit (`google:<email>` of an enabled user or admin of
+the subject, or `local:<name>`); `created_by`, `created_at`, `revoked_by`, `revoked_at`. One
+active link per Telegram user; relinking revokes the old one. Written only by
+`access.link_chat()` / `unlink_chat()` (`health_web_write`, CLI `access link-telegram`).
 
 ### 3.4 `assay`
 
@@ -271,7 +279,7 @@ read-only sessions for `agent` and `web_read` on the client side.
 | `health_web_read` | all seven | SELECT on all `health`, `intake` (including `uploads`, `draft_requests`, `events`), `assay` and `profile` tables; the same `wellbeing` tables as the agent; `ops.jobs`, `job_events`, `job_results`, `lock_ids`, `backups`; `access.principals` |
 | `health_web_write` | `health`, `intake`, `profile`, `access`, `ops`, `wellbeing` | EXECUTE on `health.delete_filed_document`, `create_subject`, `update_subject`, `set_default_subject`; `profile.add_entry`, `add_activity_goals`; `access.create_principal`, `update_principal`; `ops.request_job`, `cancel_job`; `wellbeing.add_body_measurement`; the web-side `intake` functions (§3.3). SELECT on `health.subjects`, `schema_migrations`, `documents`, `source_files`, `accepted_intakes`, `document_deletions`; `intake.documents`, `proposals`; all `profile` tables; `ops.jobs`, `job_events`, `job_results`; `access.principals`, `principal_events`. No direct DML. |
 | `health_stats_writer` | `health`, `profile`, `wellbeing`, `ops`, `intake` | SELECT on all `health`, `profile` and `wellbeing` tables; INSERT, UPDATE, DELETE on the derived `wellbeing` tables (§3.6); SELECT on `ops.lock_ids`, `ops.jobs`; on `intake.documents` only `id`, `subject_key`, `sha256`; EXECUTE on `ops.lock_id`, `recover_interrupted_jobs`, `start_next_job`, `record_job_result`, `finish_job`, `wellbeing.valid_flags`, `intake.claim_extraction`, `record_extraction`, `fail_extraction` |
-| `health_intake_agent` | `intake`, `health` | SELECT on `intake.documents`, `proposals`, `draft_requests`, `transcriptions`; on `health.accepted_intakes` and `document_deletions` only `document_id`; EXECUTE on `intake.claim_draft`, `fail_draft`, `agent_transcribe`, `agent_propose`, `is_discarded`, `latest_transcription`. No `health` content, `access`, `ops` or `wellbeing`; cannot decide or file. |
+| `health_intake_agent` | `intake`, `health` | SELECT on `intake.documents`, `proposals`, `draft_requests`, `transcriptions`; on `health.accepted_intakes` and `document_deletions` only `document_id`; EXECUTE on `intake.claim_draft`, `fail_draft`, `agent_transcribe`, `agent_propose`, `is_discarded`, `latest_transcription`, and (010) `chat_upload`, `create_review_card`, `record_review_intent`, `agent_request_revision`. No `health` content, `access`, `ops` or `wellbeing`; cannot decide or file. |
 
 No default privileges exist for other logins. A table added by a migration stays invisible
 to them until the migration grants it.
@@ -461,6 +469,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `005_backups.sql` | `ops.backups` and lock `backup` |
 | `006_sleep_coverage.sql` | Night timing and stage coverage on `sleep_days`; flags `low_coverage` and `inputs_discarded` |
 | `007_intake_write.sql` | `intake.uploads`, `draft_requests`, `events`; the intake write functions (§3.3); job kind `intake_extract` |
+| `010_intake_chat.sql` | `access.chat_links`, `link_chat`, `unlink_chat`; Telegram intake functions `intake.chat_upload`, `create_review_card`, `record_review_intent`, `agent_request_revision`; a consented chat upload gets its draft request when its text is read (`record_extraction` replaced); events `draft_consented`, `review_choice` |
 | `009_intake_transcriptions.sql` | `intake.transcriptions`; transcription and agent functions; grants of `health_intake_agent`; `add_proposal` and `decide` learn transcription versions |
 | `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
 

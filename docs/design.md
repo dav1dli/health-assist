@@ -104,7 +104,7 @@ and only on the host loopback. The web backend and the agent API are never publi
 | `assay` | reviewed assay mapping versions, decisions, applications and revocations | primary |
 | `wellbeing` | activity sources, days, hours, workouts, workout heart rate (primary); per-metric daily stats and samples for sleep, weight, blood pressure, heart rate, SpO₂ (derived) | primary and derived |
 | `profile` | per-subject profile entries, activity goals | primary |
-| `access` | principals (Google accounts with role and subject) and their change events | primary |
+| `access` | principals (Google accounts with role and subject) and their change events; Telegram users linked for intake | primary |
 | `ops` | jobs, job events, job results, backup history, advisory lock ids | operational |
 
 Rules that hold across schemas:
@@ -292,9 +292,9 @@ not part of a bundle. Details: [components/bundles-and-backups.md](components/bu
 
 - One host, one PostgreSQL database, one active worker. No high availability.
 - Device data enters through bundles; there is no import of new device exports yet.
-  Clinical documents enter through bundles or the web intake (Clinical › Intake), drafted by a
-  person or by the agent through the intake service; Telegram uploads are not wired yet
-  ([spec/intake.md](spec/intake.md)).
+  Clinical documents enter through bundles or intake (web or Telegram), drafted by a person or by
+  the agent through the intake service, and accepted only in the web app
+  ([intake-guide.md](intake-guide.md)).
 - Per-subject scoping is enforced in the backend, not by PostgreSQL row-level security.
 
 Open work: [backlog.md](backlog.md).
@@ -304,6 +304,7 @@ Open work: [backlog.md](backlog.md).
 | Document | Content |
 |---|---|
 | [deployment-local.md](deployment-local.md) | Install, configure, operate, back up, restore, update, sanity tests |
+| [intake-guide.md](intake-guide.md) | Using intake: web and Telegram, step by step; operator setup; troubleshooting |
 | [components/database.md](components/database.md) | PostgreSQL, logins, migrations |
 | [components/web-backend.md](components/web-backend.md) | Web API service |
 | [components/web-ui.md](components/web-ui.md) | React web app |

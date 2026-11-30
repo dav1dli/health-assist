@@ -411,13 +411,14 @@ Queue states (latest proposal revision of each active upload):
 | Entry point | Role / login |
 |---|---|
 | Web: Clinical › Intake, `/api/intake/*` ([web-app.md](web-app.md) §4.10) | reader views; user uploads, requests drafts, writes revisions, decides, files |
+| Telegram (Hermes plugin `medical-intake`, intake service): upload with caption `intake` / `intake draft`, `/intake_review`, Accept/Reject choices, answers in the chat | a Telegram user linked in `access.chat_links`; a choice is confirmed in the web app |
 | `health-assist intake list`, `intake show UPLOAD_ID [--json]` | `health_web_read` |
 
 Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`,
 409 `stale_view`, 409 `intake_refused`, 409 `draft_request_open`, 400 `invalid_upload`,
 `invalid_proposal`, `invalid_filter`. Agent: the intake service and the `intake-drafting`
-skill ([../components/intake-service.md](../components/intake-service.md)). The Telegram
-entry point is not wired yet ([../spec/intake.md](../spec/intake.md) §7, stage 3b). Former decision paths (`/api/review/...`,
+skill ([../components/intake-service.md](../components/intake-service.md)). How to use both
+entry points: [../intake-guide.md](../intake-guide.md). Former decision paths (`/api/review/...`,
 `/api/admin/intake/...`) match no route and answer 404.
 
 ## 10. Limits and known gaps

@@ -197,9 +197,11 @@ def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> 
         "SELECT id, revision, proposal_sha256, decision, reviewer, reason, clarifications_acknowledged, decided_at "
         "FROM intake.decisions WHERE document_id = %s ORDER BY id", (upload_id,)).fetchall()
     intents = conn.execute(
-        "SELECT c.revision, ri.choice, ri.created_at FROM intake.review_intents ri "
-        "JOIN intake.review_cards c ON c.id = ri.card_id WHERE c.document_id = %s ORDER BY ri.created_at, ri.id",
-        (upload_id,)).fetchall()
+        "SELECT c.revision, c.proposal_sha256, ri.choice, ri.created_at, ri.telegram_user_id, "
+        "(SELECT l.acts_as FROM access.chat_links l WHERE l.platform = 'telegram' AND l.chat_user_id = ri.telegram_user_id "
+        "  ORDER BY l.created_at DESC LIMIT 1) AS acts_as "
+        "FROM intake.review_intents ri JOIN intake.review_cards c ON c.id = ri.card_id WHERE c.document_id = %s "
+        "ORDER BY ri.created_at, ri.id", (upload_id,)).fetchall()
     requests = conn.execute(
         "SELECT id, base_revision, note, requested_by, channel, status, attempts, result_revision, failure_code, "
         "created_at, finished_at FROM intake.draft_requests WHERE document_id = %s ORDER BY created_at, id",

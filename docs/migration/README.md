@@ -153,8 +153,8 @@ docker run --rm --log-driver none --network none \
 
 Then, in the copy only:
 
-1. In `/opt/data/config.yaml`, remove `medical-intake` from `plugins.enabled` (keep a backup of
-   the file). The legacy intake plugin is not mounted in the new stack.
+1. Nothing to remove for the intake plugin: the new stack mounts its own `medical-intake` plugin
+   (rewritten for the intake service) and `hermes-register` keeps it in `plugins.enabled`.
 2. Remove the empty mount-point folders the legacy bind mounts left behind
    (`plugins/medical-intake`, `skills/document-intake`, and the two reviewed skill folders,
    which the new stack mounts again).

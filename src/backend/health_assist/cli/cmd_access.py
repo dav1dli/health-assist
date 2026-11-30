@@ -1,4 +1,5 @@
-"""``access`` group: Google accounts allowed to use the web app (``access.principals``).
+"""``access`` group: Google accounts allowed to use the web app (``access.principals``) and
+Telegram users linked for intake (``access.chat_links``).
 
 The local administrator (Basic Auth listener) is not stored; it is always admin.
 Principals are never deleted: ``revoke`` disables the row, and every change is audited
@@ -118,6 +119,75 @@ def _revoke_arguments(parser):
 
 _AUDIT = "Audited in access.principal_events with the actor local:<operating-system user>."
 
+LINK_COLUMNS = "id, chat_user_id, subject_key, acts_as, created_by, created_at, revoked_at"
+
+
+def print_links(rows) -> None:
+    print(f"{'TELEGRAM USER':<14} {'SUBJECT':<16} {'ACTS AS':<34} {'LINKED':<20} STATE")
+    for row in rows:
+        state = "revoked " + row["revoked_at"].isoformat(timespec="seconds") if row["revoked_at"] else "active"
+        print(f"{row['chat_user_id']:<14} {row['subject_key']:<16} {row['acts_as']:<34} "
+              f"{row['created_at'].isoformat(timespec='seconds'):<20} {state}")
+
+
+def _telegram_id(value: str) -> str:
+    if not value.isdecimal() or len(value) > 20:
+        raise argparse.ArgumentTypeError("a Telegram user id is a number (TELEGRAM_ALLOWED_USERS in the Hermes home)")
+    return value
+
+
+def _acts_as(value: str) -> str:
+    if value.startswith("local:") or value.startswith("google:"):
+        return value if value.startswith("local:") else "google:" + value[7:].strip().lower()
+    if "@" in value:
+        return "google:" + value.strip().lower()
+    raise argparse.ArgumentTypeError("use an email of a Google principal, or local:<name> for the local admin")
+
+
+def _link(args, settings) -> int:
+    with db.connect(settings, "web_write", application="cli-access") as conn:
+        if conn.execute("SELECT 1 FROM health.subjects WHERE subject_key = %s", (args.subject,)).fetchone() is None:
+            raise CliError(f"no subject {args.subject}")
+        try:
+            row = conn.execute(f"SELECT {LINK_COLUMNS} FROM access.link_chat('telegram', %s, %s, %s, %s)",
+                               (args.telegram_user_id, args.subject, args.acts_as, local_actor())).fetchone()
+        except Exception as exc:  # noqa: BLE001 - the function's message names the rule
+            primary = getattr(getattr(exc, "diag", None), "message_primary", None)
+            raise CliError(primary or type(exc).__name__) from None
+    print_links([row])
+    return 0
+
+
+def _unlink(args, settings) -> int:
+    with db.connect(settings, "web_write", application="cli-access") as conn:
+        done = conn.execute("SELECT access.unlink_chat('telegram', %s, %s) AS done",
+                            (args.telegram_user_id, local_actor())).fetchone()["done"]
+    print("unlinked" if done else "no active link for that Telegram user")
+    return 0
+
+
+def _links(args, settings) -> int:
+    query = f"SELECT {LINK_COLUMNS} FROM access.chat_links" + ("" if args.all else " WHERE revoked_at IS NULL")
+    with db.connect(settings, "web_read", application="cli-access") as conn:
+        print_links(conn.execute(query + " ORDER BY created_at").fetchall())
+    return 0
+
+
+def _link_arguments(parser):
+    parser.add_argument("telegram_user_id", type=_telegram_id, help="numeric Telegram user id (not the bot's id)")
+    parser.add_argument("--subject", required=True, metavar="KEY", help="subject the uploads belong to")
+    parser.add_argument("--as", dest="acts_as", required=True, type=_acts_as, metavar="IDENTITY",
+                        help="who the chat user acts as in the audit: a Google principal's email (an enabled user "
+                             "or admin of the subject) or local:<name> for the local admin")
+
+
+def _unlink_arguments(parser):
+    parser.add_argument("telegram_user_id", type=_telegram_id, help="numeric Telegram user id")
+
+
+def _links_arguments(parser):
+    parser.add_argument("--all", action="store_true", help="include revoked links")
+
 COMMANDS = (
     Command(
         group="access", name="list",
@@ -156,5 +226,37 @@ COMMANDS = (
         login="health_web_write", changes_data=False,
         examples=("health-assist access events", "health-assist access events --email someone@example.com"),
         arguments=_events_arguments, run=_events,
+    ),
+    Command(
+        group="access", name="link-telegram",
+        summary="Link a Telegram user to a subject for intake uploads and review cards.",
+        description="Through access.link_chat(): the Telegram user (numeric id, also in TELEGRAM_ALLOWED_USERS "
+                    "of the Hermes home) may upload documents for the subject in the private chat with the bot, "
+                    "and record Accept/Reject choices that a person confirms in the web app. --as names the web "
+                    "identity recorded in the intake audit: a Google principal that is an enabled user or admin "
+                    "of the subject, or local:<name>. Linking again replaces the active link; the old one is kept "
+                    "as revoked.",
+        login="health_web_write", changes_data=True,
+        examples=("health-assist access link-telegram 123456789 --subject default --as local:admin",
+                  "health-assist access link-telegram 123456789 --subject alex --as someone@example.com"),
+        arguments=_link_arguments, run=_link,
+    ),
+    Command(
+        group="access", name="unlink-telegram",
+        summary="Revoke a Telegram user's intake link (kept as revoked).",
+        description="Through access.unlink_chat(): uploads, review cards and choices from that Telegram user are "
+                    "refused from then on.",
+        login="health_web_write", changes_data=True,
+        examples=("health-assist access unlink-telegram 123456789",),
+        arguments=_unlink_arguments, run=_unlink,
+    ),
+    Command(
+        group="access", name="telegram-links",
+        summary="List Telegram users linked for intake.",
+        description="Prints access.chat_links: Telegram user id, subject, the identity it acts as, when it was "
+                    "linked; --all includes revoked links.",
+        login="health_web_read", changes_data=False,
+        examples=("health-assist access telegram-links", "health-assist access telegram-links --all"),
+        arguments=_links_arguments, run=_links,
     ),
 )

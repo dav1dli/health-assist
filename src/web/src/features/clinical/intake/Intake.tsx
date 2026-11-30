@@ -64,7 +64,7 @@ export default function Intake() {
           <td>{item.display_date ? formatDay(item.display_date) : '—'}</td><td>{item.kind?.replace(/_/g, ' ') ?? '—'}</td><td>{item.revision ?? '—'}</td>
           <td><Badge tone={STATUS[item.status]?.tone ?? 'neutral'}>{STATUS[item.status]?.label ?? item.status}</Badge>
             {item.clarification_count > 0 && <Badge tone="warn">{item.clarification_count} open questions</Badge>}
-            {item.review_intent_count > 0 && <Badge tone="info">chat choice recorded</Badge>}</td>
+            {item.review_intent_count > 0 && <Badge tone="info">Telegram choice to confirm</Badge>}</td>
           <td>{dateTime(item.received_at)}</td></tr>)}</tbody>
       </table></div>
       <nav className="pagination" aria-label="Pages"><span>{offset + 1}–{offset + data.items.length}</span><div>

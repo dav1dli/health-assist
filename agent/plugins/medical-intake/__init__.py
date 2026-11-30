@@ -1,148 +1,118 @@
+"""Telegram intake for Health Assist (docs/intake-guide.md, docs/spec/intake.md §6.1).
+
+Runs inside the Hermes gateway (Telegram handlers in group -10, ahead of the agent). Only
+private chats of users in TELEGRAM_ALLOWED_USERS, and only when HEALTH_INTAKE_ENABLED=1; the
+intake service additionally requires the Telegram user to be linked in Health Assist
+(`health-assist access link-telegram`). Talks only to the intake service
+(http://intake:8001, token MEDICAL_INTAKE_TOKEN from the Hermes home's .env).
+
+| In the chat | What happens |
+|---|---|
+| file with caption `intake draft` (or the legacy consent caption) | stored for the linked person; the text is read; with this consent a draft request is created and the agent is asked to draft it in this chat |
+| file with caption `intake` | stored and read only; draft it later from the web app |
+| `/intake_review DOCUMENT_ID` | the latest draft as a review card with Accept / Reject |
+| Accept / Reject | a choice for exactly that revision, recorded; it is NOT final: a person confirms it in Health Assist (Clinical › Intake) |
+
+Files without one of these captions go to the agent as usual. Nothing here decides, accepts
+or files anything. Messages never echo secrets; document content stays in the review card.
+"""
+
+import asyncio
 import base64
 import json
 import os
 from pathlib import Path
 import re
-from urllib.error import HTTPError
+import urllib.error
 import urllib.request
 
 
-CAPTION = 'medical-intake consent-configured-model'
-MAX_BYTES = 10485760
-PLUGIN_VERSION = '0.2.3'
-REVIEW_CALLBACK_PATTERN = r'^mi:r:([0-9a-f-]{36}):([ar])$'
+PLUGIN_VERSION = '1.0.0'
+SERVICE = 'http://intake:8001'
+MAX_BYTES = 10 * 1024 * 1024
+CAPTION_DRAFT = re.compile(r'^\s*(intake\s+draft|medical-intake\s+consent-configured-model)\s*$', re.I)
+CAPTION_STORE = re.compile(r'^\s*intake\s*$', re.I)
+CAPTION_ANY = r'(?i)^\s*(intake(\s+draft)?|medical-intake\s+consent-configured-model)\s*$'
+REVIEW_CALLBACK = r'^mi:r:([0-9a-f-]{36}):([ar])$'
+WAIT_FOR_DRAFT_SECONDS = 360
+POLL_SECONDS = 10
+TOKEN = re.compile(r'[A-Za-z0-9_-]{43,256}')
 
 
-def intake_api_version():
-    try:
-        with urllib.request.urlopen('http://intake-api:8001/healthz', timeout=5) as response:
-            return json.load(response).get('version', 'unknown')
-    except Exception:
-        return 'unknown'
+class IntakeRefused(Exception):
+    """A refusal of the intake service with a message meant for the person."""
 
 
 def service_token():
-    token = os.environ.get('MEDICAL_INTAKE_TOKEN')
-    if not token:
+    token = os.environ.get('MEDICAL_INTAKE_TOKEN', '').strip()
+    if not TOKEN.fullmatch(token):
         path = Path(os.environ.get('MEDICAL_INTAKE_TOKEN_FILE', '/run/secrets/medical_intake_token'))
-        if path.is_symlink() or not path.is_file():
-            raise ValueError('intake service token file is unavailable')
-        with path.open('rb') as handle:
-            data = handle.read(16385)
-        if len(data) > 16384:
-            raise ValueError('invalid intake service token file')
         try:
-            values = json.loads(data, object_pairs_hook=lambda pairs: pairs)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            raise ValueError('invalid intake service token file') from None
-        if not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], tuple) or values[0][0] != 'medical_intake_token':
-            raise ValueError('invalid intake service token file')
-        token = values[0][1]
-    if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43,256}', token):
-        raise ValueError('invalid intake service token')
+            token = path.read_text(encoding='utf-8')[:300].strip()
+        except OSError:
+            token = ''
+    if not TOKEN.fullmatch(token):
+        raise ValueError('the intake service token is not configured (run hermes-register)')
     return token
 
 
-def request_json(path, payload, timeout=20):
-    request = urllib.request.Request('http://intake-api:8001' + path, data=json.dumps(payload).encode(),
-                                     headers={'Authorization': 'Bearer ' + service_token(), 'Content-Type': 'application/json'}, method='POST')
+def call(path, payload, timeout=30):
+    request = urllib.request.Request(SERVICE + path, data=json.dumps(payload).encode(), method='POST', headers={
+        'Authorization': 'Bearer ' + service_token(), 'Content-Type': 'application/json', 'Host': 'intake:8001'})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response)['data']
-    except HTTPError as error:
-        reason = 'request was rejected'
-        component = 'intake-api'
-        version = None
+    except urllib.error.HTTPError as error:
         try:
-            detail = json.loads(error.read())
-            reason = detail.get('reason') or detail.get('error') or reason
-            if detail.get('type'):
-                reason += ' (' + str(detail['type'])[:80] + ')'
-            component = detail.get('component') or component
-            version = detail.get('version')
+            body = json.loads(error.read())
         except (ValueError, UnicodeDecodeError):
-            pass
-        version = version or intake_api_version()
-        raise RuntimeError(f'{component} {version}: {str(reason)[:240]}') from None
+            body = {}
+        if isinstance(body, dict) and body.get('message'):
+            raise IntakeRefused(str(body['message'])[:300]) from None
+        raise RuntimeError(f'intake service answered {error.code}') from None
 
 
-def authorized(update, allowed_users):
+def allowed_users():
+    return {value for value in re.split(r'[,\s]+', os.environ.get('TELEGRAM_ALLOWED_USERS', '').strip()) if value.isdecimal()}
+
+
+def authorized(update):
     user = getattr(update, 'effective_user', None)
     chat = getattr(update, 'effective_chat', None)
-    allowed = {value for value in re.split(r'[,\s]+', allowed_users.strip()) if value.isdecimal()}
     return bool(user and chat and chat.type == 'private' and not getattr(user, 'is_bot', False)
-                and str(user.id) in allowed and str(chat.id) == str(user.id))
-
-
-def upload(filename, original):
-    return request_json('/v1/upload', {
-        'filename': filename, 'content_base64': base64.b64encode(original).decode('ascii'),
-        'consent': 'configured_model_for_this_document',
-    }, timeout=150)
-
-
-def file_unverified(document_id):
-    return request_json('/v1/file-unverified', {'document_id': document_id})
-
-
-def create_review_card(document_id, telegram_user_id):
-    return request_json('/v1/review-card', {'document_id': document_id, 'telegram_user_id': str(telegram_user_id)})
-
-
-def record_review_intent(card_id, choice, telegram_user_id):
-    return request_json('/v1/review-intent', {'card_id': card_id, 'choice': choice, 'telegram_user_id': str(telegram_user_id)})
-
-
-def review_callback_data(card_id, choice):
-    action = {'accept': 'a', 'reject': 'r'}.get(choice)
-    if action is None:
-        raise ValueError('unsupported review action')
-    return f'mi:r:{card_id}:{action}'
+                and str(user.id) in allowed_users() and str(chat.id) == str(user.id))
 
 
 def review_text(card):
-    proposal = card['proposal']
-    parts = [
-        f"medical-intake {PLUGIN_VERSION} | intake-api {card.get('api_version', 'unknown')} | intake-operator {card.get('operator_version', 'unknown')}",
-        'Proposal review. Accept/Reject records a choice only; it does not finalize.',
-        'Document: ' + str(card['document_id']),
-        'Revision: ' + str(card['revision']),
-        'Source SHA-256: ' + card['source_sha256'],
-        'Proposal SHA-256: ' + card['proposal_sha256'],
-        'Title: ' + str(proposal.get('title', ''))[:160],
-        'Type: ' + proposal['document_type'],
-    ]
+    """The card: what the draft says, with each line's quote, and what Accept/Reject means."""
+    proposal = card['proposal'] or {}
+    parts = [f"Review: {card['filename']} — revision {card['revision']}",
+             'Accept/Reject records your choice only; confirm it in Health Assist (Clinical › Intake) to file it.',
+             'Kind: ' + str(proposal.get('document_type', '')).replace('_', ' ') + ' · ' + str(proposal.get('title', ''))[:160]]
     if proposal.get('document_date'):
         parts.append('Document date: ' + str(proposal['document_date']))
-    if proposal.get('summary'):
-        parts.append('Draft summary: ' + str(proposal['summary'])[:300])
-    if proposal.get('patient_name'):
-        name = proposal['patient_name']
-        parts.append('Patient name candidate: ' + name['name'] + ' [' + name['normalization'] + ']; source: ' + name['source_text'][:180])
-    for item in proposal.get('medications', [])[:5]:
+
+    def quote(item):
+        layer = 'image' if item.get('quote_source') == 'transcription' else 'OCR'
+        return f" | p.{item.get('page')} {layer}: {str(item.get('source_text', ''))[:140]}"
+
+    for item in (proposal.get('laboratories') or [])[:12]:
+        result = str(item.get('result_text', '')) + ((' ' + item['unit']) if item.get('unit') else '')
+        parts.append('Lab: ' + str(item.get('test_name', '')) + ' = ' + result + quote(item))
+    for item in (proposal.get('medications') or [])[:6]:
         values = [str(item[key]) for key in ('drug_name', 'strength', 'dose', 'route', 'schedule_text') if item.get(key)]
-        if values:
-            parts.append('Medication: ' + ' '.join(values) + ' | source: ' + item['source_text'][:180])
-    if len(proposal.get('medications', [])) > 5:
-        parts.append('Additional medication candidates: ' + str(len(proposal['medications']) - 5))
+        parts.append('Medication: ' + ' '.join(values) + quote(item))
     pharmacy = proposal.get('pharmacy')
     if pharmacy:
-        price = str(pharmacy.get('total_price')) + ' ' + str(pharmacy.get('currency') or 'currency unknown') if pharmacy.get('total_price') is not None else 'total unknown'
-        parts.append('Pharmacy sale: ' + str(pharmacy.get('sale_date') or 'date unknown') + ', ' + price + ' | source: ' + pharmacy['source_text'][:180])
-        for item in pharmacy.get('items', [])[:5]:
-            line = 'Pharmacy item: ' + str(item.get('product_name', ''))
-            if item.get('quantity') is not None:
-                line += ', quantity ' + str(item['quantity'])
-            if item.get('line_total') is not None:
-                line += ', line total ' + str(item['line_total'])
-            parts.append(line + ' | source: ' + item['source_text'][:180])
-    for item in proposal.get('laboratories', [])[:8]:
-        result = item['result_text'] + ((' ' + item['unit']) if item.get('unit') else '')
-        parts.append('Lab: ' + item['test_name'] + ' = ' + result + ' | source: ' + item['source_text'][:180])
-    if proposal.get('clarifications'):
-        parts.extend('Clarification: ' + item[:240] for item in proposal['clarifications'][:5])
-        if len(proposal['clarifications']) > 5:
-            parts.append('Additional clarifications: ' + str(len(proposal['clarifications']) - 5))
+        total = (str(pharmacy.get('total_price')) + ' ' + str(pharmacy.get('currency') or '(currency unknown)')
+                 if pharmacy.get('total_price') is not None else 'total unknown')
+        parts.append('Pharmacy sale: ' + str(pharmacy.get('sale_date') or 'date unknown') + ', ' + total + quote(pharmacy))
+        for item in (pharmacy.get('items') or [])[:6]:
+            parts.append('Item: ' + str(item.get('product_name', '')) + ', ' + str(item.get('line_total') or '-') + quote(item))
+    for text in (proposal.get('clarifications') or [])[:8]:
+        parts.append('Open question: ' + str(text)[:240])
+    if len(proposal.get('laboratories') or []) > 12 or len(proposal.get('medications') or []) > 6:
+        parts.append('More lines: see Health Assist.')
     return '\n'.join(parts)[:3800]
 
 
@@ -150,90 +120,111 @@ def register(ctx):
     def factory(native, adapter):
         if os.environ.get('HEALTH_INTAKE_ENABLED') != '1':
             return
-        import asyncio
         from telegram import InlineKeyboardButton, InlineKeyboardMarkup
         from telegram.ext import ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
+        async def wait_and_draft(update, document_id, filename):
+            """Once the text is read and the draft request exists, ask the agent to draft it here."""
+            message = update.effective_message
+            for _ in range(WAIT_FOR_DRAFT_SECONDS // POLL_SECONDS):
+                await asyncio.sleep(POLL_SECONDS)
+                try:
+                    pending = await asyncio.to_thread(call, '/v1/pending', {})
+                except Exception:
+                    continue
+                if any(item.get('document_id') == document_id for item in pending.get('items', [])):
+                    origin = {'platform': 'telegram', 'chat_id': str(update.effective_chat.id), 'chat_type': 'dm',
+                              'user_id': str(update.effective_user.id)}
+                    text = (f'Draft the intake upload "{filename}" (document {document_id}) now: use the intake-drafting '
+                            'skill for its pending draft request, and report here with /intake_review ' + document_id + '.')
+                    try:
+                        if ctx.inject_message(text, origin=origin):
+                            return
+                    except Exception:
+                        pass
+                    await message.reply_text('The text is read. Send /intake_drafting to draft it now.')
+                    return
+            await message.reply_text('The text is still being read or could not be read. Check Health Assist '
+                                     '(Clinical › Intake), or send /intake_drafting later.')
+
         async def receive(update, context):
-            if not authorized(update, os.environ.get('TELEGRAM_ALLOWED_USERS', '')):
+            if not authorized(update):
                 raise ApplicationHandlerStop
             message = update.effective_message
+            consent = bool(CAPTION_DRAFT.match(message.caption or ''))
             attachment = message.document or (message.photo[-1] if message.photo else None)
             if attachment is None or not attachment.file_size or attachment.file_size > MAX_BYTES:
-                await message.reply_text('Intake requires a PDF, JPEG, PNG or UTF-8 Markdown (.md) file of at most 10 MiB.')
+                await message.reply_text('Intake takes a PDF, JPEG, PNG or Markdown (.md) file of at most 10 MiB.')
                 raise ApplicationHandlerStop
             filename = Path(getattr(attachment, 'file_name', None) or 'telegram-photo.jpg').name
-            if filename.lower().endswith('.docx'):
-                await message.reply_text('DOCX is not supported. Send a PDF, JPEG, PNG or UTF-8 Markdown (.md) file.')
-                raise ApplicationHandlerStop
             try:
                 remote = await attachment.get_file()
-                if not remote.file_size or remote.file_size > MAX_BYTES:
-                    raise ValueError('invalid original size')
                 original = bytes(await remote.download_as_bytearray())
                 if not 0 < len(original) <= MAX_BYTES:
-                    raise ValueError('invalid original size')
-                result = await asyncio.to_thread(upload, filename, original)
-                keyboard = InlineKeyboardMarkup([[InlineKeyboardButton('File as unverified', callback_data='medical-intake:file:' + result['document_id'])]])
-                await message.reply_text(f"medical-intake {PLUGIN_VERSION} | intake-api {result.get('api_version', 'unknown')}\nUpload stored. Choose “File as unverified” for searchable archiving, or ask me to draft structured facts for review. Nothing is accepted as a verified prescription or medication order yet.\nDocument: " + result['document_id'] + '\nSource SHA-256: ' + result['source_sha256'], reply_markup=keyboard)
-            except Exception:
-                await message.reply_text('Intake failed. No clinical data was accepted. Check file type, readability, size and service availability; retrying the same file is safe.')
-            raise ApplicationHandlerStop
-
-        async def handle_file_callback(update, context):
-            query = update.callback_query
-            match = re.fullmatch(r'medical-intake:file:([0-9a-f-]{36})', query.data or '')
-            if not authorized(update, os.environ.get('TELEGRAM_ALLOWED_USERS', '')) or match is None:
-                await query.answer('This filing action is not authorized.', show_alert=True)
+                    raise IntakeRefused('the file is empty or larger than 10 MiB')
+                result = await asyncio.to_thread(call, '/v1/chat/upload', {
+                    'telegram_user_id': str(update.effective_user.id), 'filename': filename,
+                    'content_base64': base64.b64encode(original).decode('ascii'), 'consent': consent}, 150)
+            except IntakeRefused as refusal:
+                await message.reply_text('Not stored: ' + str(refusal))
                 raise ApplicationHandlerStop
-            try:
-                result = await asyncio.to_thread(file_unverified, match.group(1))
-                await query.answer('Filed as unverified.')
-                text = ('Saved to searchable documents as unverified extracted text. No medication facts were verified or accepted.'
-                        if not result['duplicate'] else 'This source was already filed; no duplicate was created.')
-                await query.message.reply_text(text)
-            except Exception:
-                await query.answer('Could not file this document. No clinical facts were accepted.', show_alert=True)
+            except Exception as error:
+                await message.reply_text(f'Intake failed ({type(error).__name__}); nothing was filed. Retrying the same file is safe.')
+                raise ApplicationHandlerStop
+            document_id = result['document_id']
+            lines = [('Already uploaded: ' if result['duplicate'] else 'Stored: ') + result['filename'] + f' (document {document_id}).']
+            if consent:
+                lines.append('Reading the text; Hermes drafts it here when that is done. Nothing is filed until you accept it.')
+                asyncio.get_running_loop().create_task(wait_and_draft(update, document_id, result['filename']))
+            else:
+                lines.append('Stored and read only (caption "intake"). Ask for a draft in Health Assist, or send it again '
+                             'with the caption "intake draft".')
+            await message.reply_text('\n'.join(lines))
             raise ApplicationHandlerStop
 
         async def present_review(update, context):
-            if not authorized(update, os.environ.get('TELEGRAM_ALLOWED_USERS', '')):
+            if not authorized(update):
                 raise ApplicationHandlerStop
-            if len(context.args) != 1:
-                await update.effective_message.reply_text('Usage: /intake_review DOCUMENT_UUID')
+            if len(context.args) != 1 or not re.fullmatch(r'[0-9a-f-]{36}', context.args[0]):
+                await update.effective_message.reply_text('Usage: /intake_review DOCUMENT_ID (the id from the upload reply)')
                 raise ApplicationHandlerStop
             try:
-                card = await asyncio.to_thread(create_review_card, context.args[0], update.effective_user.id)
+                card = await asyncio.to_thread(call, '/v1/chat/review-card', {
+                    'telegram_user_id': str(update.effective_user.id), 'document_id': context.args[0]})
                 keyboard = InlineKeyboardMarkup([[
-                    InlineKeyboardButton('Accept', callback_data=review_callback_data(card['card_id'], 'accept')),
-                    InlineKeyboardButton('Reject', callback_data=review_callback_data(card['card_id'], 'reject')),
-                ]])
+                    InlineKeyboardButton('Accept', callback_data=f"mi:r:{card['card_id']}:a"),
+                    InlineKeyboardButton('Reject', callback_data=f"mi:r:{card['card_id']}:r")]])
                 await update.effective_message.reply_text(review_text(card), reply_markup=keyboard, parse_mode=None)
-            except (RuntimeError, ValueError) as error:
-                await update.effective_message.reply_text(f'medical-intake {PLUGIN_VERSION}: Could not present this proposal: ' + str(error)[:300] + '. No decision was recorded.', parse_mode=None)
+            except IntakeRefused as refusal:
+                await update.effective_message.reply_text('No review card: ' + str(refusal), parse_mode=None)
             except Exception as error:
-                await update.effective_message.reply_text(f'medical-intake {PLUGIN_VERSION}: Could not present this proposal (unexpected error: {type(error).__name__}). Check the displayed intake API version and service health. No decision was recorded.', parse_mode=None)
+                await update.effective_message.reply_text(f'No review card ({type(error).__name__}).', parse_mode=None)
             raise ApplicationHandlerStop
 
-        async def handle_review_choice(update, context):
+        async def review_choice(update, context):
             query = update.callback_query
-            match = re.fullmatch(REVIEW_CALLBACK_PATTERN, query.data or '')
-            if not authorized(update, os.environ.get('TELEGRAM_ALLOWED_USERS', '')) or match is None:
-                await query.answer('This review action is not authorized.', show_alert=True)
+            match = re.fullmatch(REVIEW_CALLBACK, query.data or '')
+            if not authorized(update) or match is None:
+                await query.answer('Not authorized.', show_alert=True)
                 raise ApplicationHandlerStop
+            choice = {'a': 'accept', 'r': 'reject'}[match.group(2)]
             try:
-                choice = {'a': 'accept', 'r': 'reject'}[match.group(2)]
-                result = await asyncio.to_thread(record_review_intent, match.group(1), choice, update.effective_user.id)
-                await query.answer('Choice recorded; not finalized.')
-                duplicate = ' This choice was already recorded.' if result['duplicate'] else ''
-                await query.message.reply_text('Recorded your ' + result['choice'] + ' choice for revision ' + str(result['revision']) + '. It is NOT final. ' + result['finalization_note'] + '\n' + result['cli_command'] + duplicate, parse_mode=None)
+                result = await asyncio.to_thread(call, '/v1/chat/review-intent', {
+                    'telegram_user_id': str(update.effective_user.id), 'card_id': match.group(1), 'choice': choice})
+                await query.answer('Choice recorded; not final.')
+                again = ' (already recorded)' if result['duplicate'] else ''
+                await query.message.reply_text(
+                    f"Recorded your {result['choice']} for revision {result['revision']}{again}. It is NOT final: "
+                    'confirm it in Health Assist (Clinical › Intake) to file it.', parse_mode=None)
+            except IntakeRefused as refusal:
+                await query.answer(str(refusal)[:190], show_alert=True)
             except Exception:
-                await query.answer('Could not record this choice. The card may have expired or the proposal may have changed.', show_alert=True)
+                await query.answer('Could not record this choice; nothing changed.', show_alert=True)
             raise ApplicationHandlerStop
 
-        native.add_handler(MessageHandler((filters.Document.ALL | filters.PHOTO) & filters.CaptionRegex(r'^' + re.escape(CAPTION) + r'$'), receive), group=-10)
-        native.add_handler(CallbackQueryHandler(handle_file_callback, pattern=r'^medical-intake:file:[0-9a-f-]{36}$'), group=-10)
+        native.add_handler(MessageHandler((filters.Document.ALL | filters.PHOTO) & filters.CaptionRegex(CAPTION_ANY),
+                                          receive), group=-10)
         native.add_handler(CommandHandler('intake_review', present_review), group=-10)
-        native.add_handler(CallbackQueryHandler(handle_review_choice, pattern=REVIEW_CALLBACK_PATTERN), group=-10)
+        native.add_handler(CallbackQueryHandler(review_choice, pattern=REVIEW_CALLBACK), group=-10)
 
     ctx.register_telegram_handler(factory)

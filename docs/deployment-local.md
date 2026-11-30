@@ -206,6 +206,13 @@ docker compose exec hermes hermes cron list
 (the number before the colon in the bot token): `TELEGRAM_ALLOWED_USERS` in `/opt/data/.env`
 lists it. Fix a job with `hermes cron edit <job id> --deliver telegram:<chat id>`.
 
+Telegram intake (upload with the caption `intake draft`, `/intake_review`): link your Telegram
+user to a subject once, then see [intake-guide.md](intake-guide.md) §3:
+
+```sh
+docker compose run --rm tools access link-telegram <your user id> --subject default --as local:admin
+```
+
 Reading page images needs a vision-capable main model (Hermes passes the image to it), or an
 auxiliary vision model configured in Hermes (`auxiliary.vision`); otherwise the agent only sees
 the OCR text.

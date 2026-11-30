@@ -1,6 +1,6 @@
 ---
 name: intake-drafting
-description: "Use when working through pending intake draft requests (scheduled run or /intake_drafting): read each uploaded page image, transcribe it exactly, and submit a source-quoted draft for a person to review. Drafts only; never accepts or files."
+description: "Use when working through pending intake draft requests (scheduled run, /intake_drafting, or after a Telegram upload), or when the person answers questions or corrects a draft in the chat: read each page image, transcribe it exactly, and submit a source-quoted draft for a person to review. Drafts only; never accepts or files."
 ---
 
 # Draft Intake Proposals From Page Images
@@ -11,8 +11,9 @@ for that person to check against the original. You never decide, accept or file 
 
 Tools (the `intake` MCP server; Hermes may prefix them with `mcp_intake_`):
 `intake_pending_drafts`, `intake_claim_draft`, `intake_read_page`, `intake_page_image`,
-`intake_transcribe`, `intake_propose`, `intake_fail_draft`. If they are unavailable, say so
-and stop; never use shell, files or other tools as a workaround.
+`intake_transcribe`, `intake_propose`, `intake_fail_draft`, `intake_recent_uploads`,
+`intake_request_revision`. If they are unavailable, say so and stop; never use shell, files or
+other tools as a workaround.
 
 ## For each pending request (oldest first, at most 3 per run)
 
@@ -51,12 +52,27 @@ and stop; never use shell, files or other tools as a workaround.
 5. If the document is unreadable, not a medical document, or needs a clearer original, call
    `intake_fail_draft` with `unreadable`, `not_a_medical_document` or `needs_clearer_original`.
 
+## In a Telegram chat: answers and corrections
+
+When the person answers open questions or corrects a draft in the chat ("the date is the sale
+date", "the second value is 4.2"):
+1. Find the document with `intake_recent_uploads` (by file name, title or "the last one"); ask
+   if it is ambiguous.
+2. `intake_request_revision` with the document id and the person's words as the note (quote
+   them; they are the person's statements, not document evidence).
+3. Claim that request (`intake_claim_draft` with its id) and revise as in step 4 above: start
+   from the base proposal, apply the answers, **remove each open question that is answered**,
+   keep a question open if the answer contradicts what is printed, and record a person's
+   statement as theirs (e.g. an indication they give is `patient_reported`).
+To show the person a draft in the chat, tell them to send `/intake_review <document id>`.
+You cannot accept: the person confirms in Health Assist.
+
 ## Report
 
 One short line per request: file name, revision number, counts (lab lines, medications,
-pharmacy items), number of open questions, and "review it in Health Assist (Clinical ›
-Intake)". Do not repeat values, names or diagnoses in the report. If nothing was pending or
-claimable, reply exactly `[SILENT]`.
+pharmacy items), number of open questions, and "review: /intake_review <document id> or Health
+Assist (Clinical › Intake)". Do not repeat values, names or diagnoses in the report. If nothing
+was pending or claimable, reply exactly `[SILENT]`.
 
 Never diagnose, interpret results, or comment on treatment. A transcription and a draft are not
 verification: the person reviews every line against the original before anything is filed.

@@ -1,6 +1,6 @@
 # Spec: Web and Telegram Intake
 
-Status: stages 1 and 2 implemented; stage 3 in progress. Replaces the backlog item "Intake rework" and gives the
+Status: implemented (stages 1, 2, 3a, 3b). Usage: [../intake-guide.md](../intake-guide.md). Replaces the backlog item "Intake rework" and gives the
 retained `intake` tables a write path again.
 
 ## 1. Goal
@@ -55,7 +55,7 @@ Clarifications must be acknowledged on accept.
 | Web backend | `/api/intake/...` (user/admin, reader GET only): upload (multipart, 10 MiB, own body limit), queue, detail, pages, original, request draft, proposal revision, decision, file unverified. The admin intake view moves here. |
 | Web UI | Intake page: upload, queue with status, detail with original and page text side by side, proposal rendered by kind (labs, medications, pharmacy), source quotes beside each line, clarifications, "Edit as new revision" form, Accept / Reject / Defer, File as unverified. |
 | Intake service | `health-assist intake serve` (service `intake`, profile `agent`, networks `agent` + `database`, login `health_intake_agent`, token `medical_intake_token`). REST for the Telegram plugin (upload, file unverified, draft request, review card, review intent) and MCP `/mcp` for Hermes (tools in §6.2). The read-only agent API stays read-only. |
-| Hermes material | Plugin `medical-intake` reactivated and pointed at `intake:8001`; new skill `intake-drafting` (§6.3), `document-intake` reduced to the Telegram dialog; `register_intake.py` adds the `intake` MCP server and the scheduled task; policy addition. |
+| Hermes material | Plugin `medical-intake` reactivated and pointed at `intake:8001`; new skill `intake-drafting` (§6.4), which also covers the Telegram dialog (the legacy `document-intake` skill is removed); `register_intake.py` adds the `intake` MCP server and the scheduled task; policy addition. |
 
 ## 4. Flows
 

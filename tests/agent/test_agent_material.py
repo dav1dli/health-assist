@@ -61,8 +61,8 @@ def test_skill_check_script_matches_the_mounted_skills():
         assert f'../agent/skills/{name}:/opt/data/skills/{name}:ro' in compose
     assert '../agent/check_skills.py:/opt/health-assist/check_skills.py:ro' in compose
     assert '../agent/scripts/intake_pending.py:/opt/data/scripts/intake_pending.py:ro' in compose
-    # The legacy Telegram intake plugin and its skill stay in the tree but are not mounted (stage 3b).
-    assert 'medical-intake' not in compose and 'document-intake' not in compose
+    assert '../agent/plugins/medical-intake:/opt/data/plugins/medical-intake:ro' in compose
+    assert 'document-intake' not in compose and not (AGENT / 'skills' / 'document-intake').exists()
 
 
 def test_tools_match_the_agent_api(registration):
@@ -152,10 +152,16 @@ def test_intake_registration_keeps_token_out_of_yaml(intake_registration, tmp_pa
     result = yaml.safe_load((tmp_path / 'config.yaml').read_text())
     assert 'medical_intake' not in result['mcp_servers'] and 'medical' in result['mcp_servers']
     assert result['mcp_servers']['intake']['tools']['include'] == intake_registration.TOOLS
+    assert result['plugins']['enabled'] == ['medical-intake']
+    assert result['plugins']['entries']['medical-intake'] == {'allow_gateway_injection': True}
     assert token not in (tmp_path / 'config.yaml').read_text()
     environment = (tmp_path / '.env').read_text()
-    assert 'MEDICAL_INTAKE_TOKEN=' + token in environment and 'HEALTH_INTAKE_ENABLED' not in environment
+    assert 'MEDICAL_INTAKE_TOKEN=' + token in environment and environment.count('HEALTH_INTAKE_ENABLED=1') == 1
     assert 'MEDICAL_API_TOKEN=synthetic' in environment
+    intake_registration.register(tmp_path, tmp_path / 'token')  # again: nothing duplicated
+    result = yaml.safe_load((tmp_path / 'config.yaml').read_text())
+    assert result['plugins']['enabled'] == ['medical-intake']
+    assert (tmp_path / '.env').read_text().count('MEDICAL_INTAKE_TOKEN=') == 1
 
 
 def test_pending_check_script_prints_ids_only():
@@ -182,3 +188,52 @@ def test_pending_check_reads_the_token_hermes_can_read(tmp_path, monkeypatch):
     (tmp_path / '.env').write_text('MEDICAL_INTAKE_TOKEN=short\n')
     with pytest.raises(OSError):
         module.token()
+
+
+@pytest.fixture(scope='module')
+def plugin():
+    spec = importlib.util.spec_from_file_location('medical_intake', AGENT / 'plugins' / 'medical-intake' / '__init__.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_plugin_captions_and_service(plugin):
+    assert plugin.CAPTION_DRAFT.match('intake draft') and plugin.CAPTION_DRAFT.match(' Intake  Draft ')
+    assert plugin.CAPTION_DRAFT.match('medical-intake consent-configured-model')
+    assert plugin.CAPTION_STORE.match('intake') and not plugin.CAPTION_DRAFT.match('intake')
+    assert not re.match(plugin.CAPTION_ANY, 'please file this') and re.match(plugin.CAPTION_ANY, 'INTAKE')
+    assert plugin.SERVICE == 'http://intake:8001'
+    text = (AGENT / 'plugins' / 'medical-intake' / '__init__.py').read_text()
+    for path in ('/v1/chat/upload', '/v1/chat/review-card', '/v1/chat/review-intent', '/v1/pending'):
+        assert path in text
+    assert 'intake-api' not in text and 'file-unverified' not in text  # no filing from the chat
+    assert 'group=-10' in text and 'ApplicationHandlerStop' in text and 'inject_message' in text
+
+
+def test_plugin_authorization_and_card(plugin, monkeypatch):
+    class Obj:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+    monkeypatch.setenv('TELEGRAM_ALLOWED_USERS', '111111111, 222222222')
+    private = Obj(effective_user=Obj(id=111111111, is_bot=False), effective_chat=Obj(id=111111111, type='private'))
+    group = Obj(effective_user=Obj(id=111111111, is_bot=False), effective_chat=Obj(id=-5, type='group'))
+    stranger = Obj(effective_user=Obj(id=333333333, is_bot=False), effective_chat=Obj(id=333333333, type='private'))
+    assert plugin.authorized(private) and not plugin.authorized(group) and not plugin.authorized(stranger)
+    card = {'filename': 'synthetic.pdf', 'revision': 2, 'proposal': {
+        'document_type': 'pharmacy_receipt', 'title': 'Synthetic receipt',
+        'pharmacy': {'page': 1, 'source_text': 'TOTAL 383,80', 'quote_source': 'transcription', 'total_price': '383.80',
+                     'currency': 'EUR', 'items': []},
+        'clarifications': ['Is the date the sale date?']}}
+    text = plugin.review_text(card)
+    assert 'revision 2' in text and 'p.1 image: TOTAL 383,80' in text and 'Open question: Is the date' in text
+    assert 'confirm it in Health Assist' in text and len(text) <= 3800
+
+
+def test_plugin_token_from_the_environment(plugin, monkeypatch, tmp_path):
+    monkeypatch.setenv('MEDICAL_INTAKE_TOKEN', 'k' * 48)
+    assert plugin.service_token() == 'k' * 48
+    monkeypatch.setenv('MEDICAL_INTAKE_TOKEN', 'short')
+    monkeypatch.setenv('MEDICAL_INTAKE_TOKEN_FILE', str(tmp_path / 'missing'))
+    with pytest.raises(ValueError):
+        plugin.service_token()

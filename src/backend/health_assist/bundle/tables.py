@@ -65,13 +65,14 @@ ADDED_TABLES = {
     "intake.draft_requests": "007_intake_write",
     "intake.events": "007_intake_write",
     "intake.transcriptions": "009_intake_transcriptions",
+    "access.chat_links": "010_intake_chat",
 }
 
 # Subjects are upserted (the baseline seeds 'default'), not required to be empty.
 SUBJECTS_TABLE = "health.subjects"
 
 # Web principals: empty after a legacy load, but part of a backup of a running system.
-ACCESS_TABLES = ("access.principals", "access.principal_events")
+ACCESS_TABLES = ("access.principals", "access.principal_events", "access.chat_links")
 
 # Every table a bundle may contain, in load order.
 LOAD_ORDER = (SUBJECTS_TABLE,) + CARRIED_TABLES + ACCESS_TABLES
