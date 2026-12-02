@@ -6,7 +6,8 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { api, apiUrl, useApi } from '../../../api/client.ts';
 import type { DocumentDetail as Detail } from '../../../api/types.ts';
-import { Link } from '../../../app/router.tsx';
+import { Link, navigate } from '../../../app/router.tsx';
+import { useSession } from '../../../app/context.ts';
 import { Async, Badge, ErrorBanner, PageHeader } from '../../../components/States.tsx';
 import { OriginalViewer, TextViewer } from '../../../components/Viewers.tsx';
 import { dateTime, metricLabel, plural, shortHash } from '../../../lib/format.ts';
@@ -41,7 +42,8 @@ function Body({ data }: { data: Detail }) {
   const markdown = data.path.toLowerCase().endsWith('.md');
   const original = apiUrl(`/api/clinical/documents/${data.document_id}/original`);
   return <>
-    <PageHeader eyebrow="Clinical document" title={data.filename} subtitle={<>{data.kind.replace(/_/g, ' ')} · {data.display_date ? formatDay(data.display_date) : 'no date'} · {plural(data.observation_count, 'value')}</>}/>
+    <PageHeader eyebrow="Clinical document" title={data.filename} subtitle={<>{data.kind.replace(/_/g, ' ')} · {data.display_date ? formatDay(data.display_date) : 'no date'} · {plural(data.observation_count, 'value')}</>}
+      actions={data.origin !== 'intake_upload' && data.original ? <SendToIntake documentId={data.document_id}/> : undefined}/>
     <dl className="meta-grid">
       <div><dt>Path</dt><dd>{data.path}</dd></div>
       <div><dt>Origin</dt><dd>{data.origin === 'intake_upload' ? 'uploaded through intake' : 'imported from a bundle'}</dd></div>
@@ -88,4 +90,24 @@ function Body({ data }: { data: Detail }) {
       </section>
     </div>
   </>;
+}
+
+/** Copy an imported document's original into intake, e.g. to read a lab history table into values. */
+function SendToIntake({ documentId }: { documentId: number }) {
+  const session = useSession();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  if (!session.canWrite) return null;
+  const send = async () => {
+    setBusy(true); setError(null);
+    try {
+      const result = await api.post<{ document_id: string }>(`/api/intake/from-document/${documentId}`, {});
+      navigate(`/clinical/intake/${result.document_id}`);
+    } catch (caught) { setError(caught); setBusy(false); }
+  };
+  return <span>
+    <button type="button" className="button" disabled={busy} onClick={() => void send()}
+      title="Copy this document into Intake, where its lab table can be read into values for review">{busy ? 'Sending…' : 'Send to intake'}</button>
+    {error !== null && <ErrorBanner error={error}/>}
+  </span>;
 }

@@ -37,6 +37,7 @@ AMBIGUOUS_CURRENCY_CAVEAT = "Currency symbol is ambiguous; currency remains unkn
 NAME_NORMALIZATION_NOTE = ("Patient name normalized from recognizable OCR fragments under the user-authorized rule; "
                            "see exact quoted source text.")
 FORM_MODEL = "human_form"
+CLARIFICATIONS_MAX = 20
 
 
 class StrictModel(BaseModel):
@@ -144,8 +145,10 @@ class IntakeProposal(StrictModel):
     patient_name: PatientNameCandidate | None = None
     medications: list[MedicationCandidate] = Field(default_factory=list, max_length=50)
     pharmacy: PharmacyCandidate | None = None
-    laboratories: list[LabCandidate] = Field(default_factory=list, max_length=150)
-    clarifications: list[str] = Field(default_factory=list, max_length=20)
+    # 600 lines: a lab history table (e.g. 56 tests x 9 dates); the stored payload must stay
+    # within 256 KiB (the database refuses larger ones).
+    laboratories: list[LabCandidate] = Field(default_factory=list, max_length=600)
+    clarifications: list[str] = Field(default_factory=list, max_length=CLARIFICATIONS_MAX)
     extraction_model: str = Field(default="agent-configured-model", max_length=200)
     # The transcription version the "transcription" quotes come from (absent: none used).
     transcription_version: int | None = Field(default=None, ge=1, strict=True, exclude_if=_omit_none)

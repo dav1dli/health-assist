@@ -13,6 +13,7 @@ import { Dialog } from '../../../components/Dialog.tsx';
 import { Async, Badge, ErrorBanner, Notice, PageHeader } from '../../../components/States.tsx';
 import { OriginalViewer } from '../../../components/Viewers.tsx';
 import { dateTime, plural, shortHash } from '../../../lib/format.ts';
+import { formatDay } from '../../../lib/time.ts';
 import { ProposalForm, emptyProposal } from './ProposalForm.tsx';
 import { ProposalView, authorLabel, normalized } from './ProposalView.tsx';
 
@@ -173,7 +174,7 @@ function Review({ data, openRequest, reload }: { data: Detail; openRequest: Deta
   </>;
 }
 
-type Dialogs = null | 'draft' | 'revise' | 'accept' | 'reject' | 'defer' | 'file';
+type Dialogs = null | 'draft' | 'revise' | 'accept' | 'reject' | 'defer' | 'file' | 'table';
 
 function Actions({ data, openRequest, rejected, onEdit, reload }: {
   data: Detail; openRequest: boolean; rejected: boolean; onEdit: () => void; reload: () => void;
@@ -188,6 +189,7 @@ function Actions({ data, openRequest, rejected, onEdit, reload }: {
     {proposal && <button type="button" className="button" onClick={() => setDialog('reject')}>Reject…</button>}
     {proposal && <button type="button" className="button" onClick={() => setDialog('defer')}>Defer…</button>}
     <button type="button" className="button" onClick={onEdit}>{proposal ? 'Correct it myself' : 'Write it myself'}</button>
+    <button type="button" className="button" onClick={() => setDialog('table')}>Draft from a table…</button>
     {!openRequest && <button type="button" className="button" onClick={() => setDialog(proposal ? 'revise' : 'draft')}>
       {proposal ? 'Ask the agent to revise…' : 'Ask the agent to draft…'}</button>}
     {!data.filed_document && <button type="button" className="button" onClick={() => setDialog('file')}>File as unverified…</button>}
@@ -198,12 +200,65 @@ function Actions({ data, openRequest, rejected, onEdit, reload }: {
     <Dialog title="Accept and file" open={dialog === 'accept'} onClose={close}><DecisionForm data={data} decision="accept" onDone={done}/></Dialog>
     <Dialog title="Reject this revision" open={dialog === 'reject'} onClose={close}><DecisionForm data={data} decision="reject" onDone={done}/></Dialog>
     <Dialog title="Defer" open={dialog === 'defer'} onClose={close}><DecisionForm data={data} decision="defer" onDone={done}/></Dialog>
+    <Dialog title="Draft from a table" open={dialog === 'table'} onClose={close} wide>
+      <TableDraft data={data} onDone={done}/></Dialog>
     <Dialog title="File as unverified" open={dialog === 'file'} onClose={close}>
       <p>The page text is filed as a searchable document marked <strong>unverified</strong>. No lab values, medications or purchases are recorded.
         OCR errors stay as they are.</p>
       <Action label="File as unverified" primary path={`/api/intake/documents/${data.document_id}/file-unverified`}
         body={{ expected_source: data.source_sha256 }} onDone={done}/>
     </Dialog>
+  </div>;
+}
+
+type TablePreview = { found: boolean; page: number | null; lines: number; issues: string[];
+  columns: { test: string; unit: string | null; reference: string | null; dates: string[] } | null;
+  rows: { test: string; unit: string | null; reference: string | null;
+    values: { date: string; text: string; plain_number: boolean; marker: string | null }[] }[] };
+
+/** Read a lab history table (tests as rows, dates as columns) into one lab line per test and date. */
+function TableDraft({ data, onDone }: { data: Detail; onDone: () => void }) {
+  const [heading, setHeading] = useState('Complete Combined Table');
+  const [preview, setPreview] = useState<TablePreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const look = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true); setError(null);
+    try { setPreview(await api.get<TablePreview>(`/api/intake/documents/${data.document_id}/table`, { heading: heading.trim() })); }
+    catch (caught) { setError(caught); } finally { setBusy(false); }
+  };
+  const create = async () => {
+    setBusy(true); setError(null);
+    try {
+      await api.post(`/api/intake/documents/${data.document_id}/table-draft`,
+        { expected_source: data.source_sha256, expected_revision: data.proposal?.revision ?? null, heading: heading.trim() });
+      onDone();
+    } catch (caught) { setError(caught); setBusy(false); }
+  };
+  const texts = preview ? preview.rows.reduce((n, r) => n + r.values.filter(v => !v.plain_number).length, 0) : 0;
+  return <div className="dialog-form">
+    <form className="inline-form" onSubmit={look}>
+      <label>Heading above the table<input required minLength={3} maxLength={200} value={heading} onChange={e => { setHeading(e.target.value); setPreview(null); }}/></label>
+      <button type="submit" className="button" disabled={busy}>Preview</button>
+    </form>
+    <p className="hint">Tests as rows, dates as column headers (e.g. 31.10.2019); the unit and reference columns are recognized by their
+      header. Every value becomes one lab line with its date, quoting the table row. Empty cells and “--” are no measurement; a marker like
+      “(+)” is taken off the value and noted. Nothing is filed until you review and accept the draft.</p>
+    {preview && (!preview.found ? <ErrorBanner error={new Error(preview.issues.join('; '))} title="No table found."/> : <>
+      <p><strong>{preview.lines}</strong> values from <strong>{preview.rows.length}</strong> tests on {preview.columns?.dates.length} dates
+        (page {preview.page}){texts > 0 && <> · {texts} are text, not plain numbers (kept, not charted)</>}.</p>
+      {preview.issues.length > 0 && <div className="banner banner-warning"><ul>{preview.issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></div>}
+      <div className="table-scroll" style={{ maxHeight: '45vh' }}><table className="data-table compact">
+        <thead><tr><th>Test</th><th>Unit</th><th>Reference</th>{preview.columns?.dates.map(d => <th key={d}>{formatDay(d)}</th>)}</tr></thead>
+        <tbody>{preview.rows.map((row, i) => <tr key={i}><td>{row.test}</td><td>{row.unit ?? '—'}</td><td>{row.reference ?? '—'}</td>
+          {preview.columns?.dates.map(d => { const v = row.values.find(x => x.date === d);
+            return <td key={d} className={v && !v.plain_number ? 'muted' : undefined}>{v ? v.text : ''}{v?.marker && <sup title="marker removed"> ({v.marker})</sup>}</td>; })}</tr>)}</tbody>
+      </table></div>
+      <div className="form-actions"><button type="button" className="button primary" disabled={busy || !preview.lines} onClick={() => void create()}>
+        {busy ? 'Creating…' : `Create draft with ${preview.lines} lines`}</button></div>
+    </>)}
+    {error !== null && <ErrorBanner error={error} title="Not created."/>}
   </div>;
 }
 

@@ -23,6 +23,9 @@ Writes (role ``user``; the actor is the caller's identity):
 | POST | /api/intake/documents/{id}/file-unverified | `{expected_source}` |
 | POST | /api/intake/documents/{id}/discard | `{expected_source, reason}` |
 | POST | /api/intake/documents/{id}/transcriptions | `{expected_source, expected_version, pages}` (at most 1 MiB; 201) |
+| GET  | /api/intake/documents/{id}/table?heading= | (reader) preview of a lab history table: columns, rows with their values, issues |
+| POST | /api/intake/documents/{id}/table-draft | `{expected_source, expected_revision, heading}`: a revision with one lab line per test and date (201) |
+| POST | /api/intake/from-document/{document_id} | `{}`: copy a filed document's original (e.g. an imported Markdown transcription) into intake (201) |
 | POST | /api/intake/documents/{id}/reopen | `{}` |
 
 Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`,
@@ -280,3 +283,61 @@ def correct_transcription(body_in: TranscriptionIn, request: Request, upload_id:
     return _run(request, "web_write", lambda conn: store.correct_transcription(
         conn, _need(subject), upload_id, body_in.expected_source, body_in.expected_version, body_in.pages,
         caller.identity.key))
+
+
+@read_router.get("/documents/{upload_id}/table")
+def table_preview(request: Request, upload_id: uuid.UUID = Path(...),
+                  heading: str = Query(..., min_length=3, max_length=200),
+                  subject: str | None = Depends(resolve_subject)):
+    """What "Draft from a table" would read: the columns, each row's values (as written, whether
+    they are plain numbers, removed markers) and the issues. Nothing is written."""
+    from ...intake import table
+
+    def read(conn):
+        pages = intake.pages(conn, _need(subject), upload_id)["pages"]
+        parsed = table.read_table(pages, heading)
+        return {key: parsed[key] for key in ("found", "page", "columns", "rows", "issues")} | {"lines": len(parsed["lines"])}
+    return _run(request, "web_read", read)
+
+
+class TableDraftIn(Strict):
+    expected_source: SHA256
+    expected_revision: int | None = Field(None, ge=1)
+    heading: str = Field(min_length=3, max_length=200)
+
+
+@write_router.post("/documents/{upload_id}/table-draft", status_code=201)
+def table_draft(body_in: TableDraftIn, request: Request, upload_id: uuid.UUID = Path(...),
+                subject: str | None = Depends(resolve_subject), caller: Caller = Depends(current_caller)):
+    """A revision read from the table (labelled ``table_parser``), reviewed and accepted like any draft."""
+    return _run(request, "web_write", lambda conn: store.draft_from_table(
+        conn, _need(subject), upload_id, body_in.expected_source, body_in.expected_revision, body_in.heading,
+        caller.identity.key))
+
+
+@write_router.post("/from-document/{document_id}", status_code=201)
+def from_document(body_in: Empty, request: Request, document_id: int = Path(..., ge=1),
+                  subject: str | None = Depends(resolve_subject), caller: Caller = Depends(current_caller)):
+    """Copy a filed document's original (hash-verified) into intake as a new upload, e.g. an imported
+    transcription whose table should become lab values. The same bytes again return the existing upload."""
+    from ... import clinical
+
+    key = _need(subject)
+    try:
+        with request.app.state.database.connection("web_read") as conn:
+            original = clinical.original(conn, key, document_id, request.app.state.settings.documents_dir)
+    except clinical.DocumentNotFound:
+        raise ApiError(404, "document_not_found", "No such document for this subject.") from None
+    except clinical.OriginalUnavailable:
+        raise ApiError(409, "original_unavailable", "The original file of this document is not available.") from None
+    except clinical.IntegrityFailure:
+        raise ApiError(409, "integrity_failed", "The original file failed its integrity check.") from None
+    if original["source"] == "intake_upload":  # the same bytes are an intake upload already: go there
+        def existing(conn):
+            row = conn.execute("SELECT id, sha256, filename, media_type FROM intake.documents "
+                               "WHERE subject_key = %s AND sha256 = %s", (key, original["source_sha256"])).fetchone()
+            return {"document_id": str(row["id"]), "sha256": row["sha256"], "status": "extracted", "duplicate": True,
+                    "media_type": row["media_type"], "filename": row["filename"]}
+        return _run(request, "web_read", existing)
+    return _run(request, "web_write", lambda conn: store.receive(conn, key, original["filename"], original["data"], "web",
+                                                                 caller.identity.key))

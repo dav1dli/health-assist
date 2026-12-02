@@ -162,7 +162,8 @@ def correct_transcription(conn: psycopg.Connection, subject_key: str, upload_id:
 
 
 def propose(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, expected_source: str,
-            expected_revision: int | None, proposal: dict, actor: str, request_id: uuid.UUID | None = None) -> dict:
+            expected_revision: int | None, proposal: dict, actor: str, request_id: uuid.UUID | None = None,
+            label: str | None = None) -> dict:
     """Validate a proposal against the page text and store it as the next revision.
 
     Without ``request_id`` it is a person's revision (the web form): labelled
@@ -170,7 +171,7 @@ def propose(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, ex
     agent's draft for its claimed request. ``{revision, sha256, duplicate}``."""
     pages = _pages(conn, subject_key, upload_id)
     try:
-        payload, sha256 = model.prepare(proposal, pages, model.FORM_MODEL if request_id is None else None,
+        payload, sha256 = model.prepare(proposal, pages, (label or model.FORM_MODEL) if request_id is None else None,
                                         current_transcription(conn, upload_id))
     except model.ProposalInvalid as exc:
         raise InvalidProposal(str(exc)) from None
@@ -213,3 +214,21 @@ def file_unverified(conn: psycopg.Connection, subject_key: str, upload_id: uuid.
     """File the page text as an unverified document. ``{filed_document_id, duplicate}``."""
     return dict(_call(conn, "SELECT * FROM intake.file_unverified(%s, %s, %s, %s)",
                       (upload_id, subject_key, expected_source, actor))[0])
+
+
+def draft_from_table(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, expected_source: str,
+                     expected_revision: int | None, heading: str, actor: str) -> dict:
+    """A revision read deterministically from a lab history table of the page text (one lab
+    line per test and date, labelled ``table_parser``); the person reviews and accepts it."""
+    from . import table
+
+    row = conn.execute("SELECT filename, pages FROM intake.documents WHERE id = %s AND subject_key = %s",
+                       (upload_id, subject_key)).fetchone()
+    if row is None:
+        raise UploadNotFound("upload not found")
+    parsed = table.read_table(row["pages"], heading)
+    if not parsed["lines"]:
+        raise Refused("no values read from the table: " + "; ".join(parsed["issues"] or ["the table is empty"]))
+    result = propose(conn, subject_key, upload_id, expected_source, expected_revision,
+                     table.proposal(row["filename"], heading, parsed), actor, label=table.TABLE_MODEL)
+    return {**result, "lines": len(parsed["lines"]), "issues": parsed["issues"]}

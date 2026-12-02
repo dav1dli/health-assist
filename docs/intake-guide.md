@@ -58,6 +58,26 @@ Open the upload. Then either:
 - **Discard upload…**: take it out of the process (wrong file, a better scan exists). Nothing is
   deleted; **Reopen** brings it back, and uploading the same file again reopens it too.
 
+### 2.2a Lab history tables (e.g. an imported transcription)
+
+A document with a table of results over time (tests as rows, dates as column headers) can be read
+into lab values directly, without Hermes:
+
+1. If the document was imported (Clinical › Documents), open it and press **Send to intake**: its
+   original file is copied into Intake (the same file again opens the same upload).
+2. On the upload page, **Draft from a table…**: enter the heading above the table (e.g. `Complete
+   Combined Table`) and press **Preview**. It shows every test with its unit, reference and values
+   per date, and what it could not read.
+3. **Create draft**: one lab line per test and date, each quoting its table row. Empty cells and
+   `--` are no measurement. A marker after a value, like `6.2 (+)`, is taken off the value
+   (`6.2`) and noted on the line; the draft asks what it means. Text results (`negativ`) are kept as
+   text.
+4. Review and **Accept and file**, then assign the lab names once in **Clinical stats › Lab name
+   assignments** (e.g. `Hba1C` in % → HbA1c). The values appear in Clinical stats; a value that is
+   also in another report (same day and value) is shown once with both sources.
+
+A draft holds up to 600 values (e.g. 56 tests × 9 dates = 504).
+
 ### 2.3 Review
 
 Left pane: **Read from image** (what Hermes read, or what you wrote), **OCR text** (machine-read,

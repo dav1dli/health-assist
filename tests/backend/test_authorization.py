@@ -199,6 +199,9 @@ def test_every_registered_route_declares_a_requirement(settings):
         ("POST", "/api/intake/documents/{upload_id}/discard"): {"user"},
         ("POST", "/api/intake/documents/{upload_id}/reopen"): {"user"},
         ("POST", "/api/intake/documents/{upload_id}/transcriptions"): {"user"},
+        ("GET", "/api/intake/documents/{upload_id}/table"): {"reader"},
+        ("POST", "/api/intake/documents/{upload_id}/table-draft"): {"user"},
+        ("POST", "/api/intake/from-document/{document_id}"): {"user"},
         # Clinical stats and assay mapping: reads reader, writes user (test_clinical_stats.py).
         ("GET", "/api/clinical/stats"): {"reader"}, ("GET", "/api/clinical/mappings"): {"reader"},
         ("POST", "/api/clinical/mappings"): {"user"},
