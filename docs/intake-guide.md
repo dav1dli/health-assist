@@ -141,7 +141,7 @@ refused.
 
 | Symptom | Cause and fix |
 |---|---|
-| Telegram: "Not stored: this Telegram user is not linked to Health Assist" | Link it: `access link-telegram` (§4) |
+| Telegram: "Not stored: this Telegram user is not linked to Health Assist" | Link the id the reply names (your own user id, not the bot's: the bot's id is the number before the colon in its token): `access unlink-telegram <wrong id>`, then `access link-telegram <your id> …` (§4) |
 | Telegram: no reply to a file with the caption | The plugin is not loaded: run `hermes-register`, restart Hermes; check `HEALTH_INTAKE_ENABLED=1` and `plugins.enabled` in the Hermes home; you must be in `TELEGRAM_ALLOWED_USERS` and in a private chat |
 | A draft request stays "draft requested" | No scheduled run (§4) and no `/intake_drafting`; or the intake MCP server is not registered (`hermes mcp test intake`) |
 | Hermes log: `monitor source failed … PermissionError` | An old `intake_pending.py`: update the repository and restart Hermes |

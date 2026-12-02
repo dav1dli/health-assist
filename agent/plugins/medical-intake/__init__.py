@@ -83,6 +83,14 @@ def authorized(update):
                 and str(user.id) in allowed_users() and str(chat.id) == str(user.id))
 
 
+def link_hint(refusal, update):
+    """For an unlinked user: the id to link (the sender's own, shown only in their private chat)."""
+    if 'not linked' not in str(refusal):
+        return ''
+    return (f'\nYour Telegram user id is {update.effective_user.id}. The operator links it with: '
+            f'access link-telegram {update.effective_user.id} --subject <subject> --as <identity>')
+
+
 def review_text(card):
     """The card: what the draft says, with each line's quote, and what Accept/Reject means."""
     proposal = card['proposal'] or {}
@@ -166,7 +174,7 @@ def register(ctx):
                     'telegram_user_id': str(update.effective_user.id), 'filename': filename,
                     'content_base64': base64.b64encode(original).decode('ascii'), 'consent': consent}, 150)
             except IntakeRefused as refusal:
-                await message.reply_text('Not stored: ' + str(refusal))
+                await message.reply_text('Not stored: ' + str(refusal) + link_hint(refusal, update))
                 raise ApplicationHandlerStop
             except Exception as error:
                 await message.reply_text(f'Intake failed ({type(error).__name__}); nothing was filed. Retrying the same file is safe.')
@@ -196,7 +204,8 @@ def register(ctx):
                     InlineKeyboardButton('Reject', callback_data=f"mi:r:{card['card_id']}:r")]])
                 await update.effective_message.reply_text(review_text(card), reply_markup=keyboard, parse_mode=None)
             except IntakeRefused as refusal:
-                await update.effective_message.reply_text('No review card: ' + str(refusal), parse_mode=None)
+                await update.effective_message.reply_text('No review card: ' + str(refusal) + link_hint(refusal, update),
+                                                          parse_mode=None)
             except Exception as error:
                 await update.effective_message.reply_text(f'No review card ({type(error).__name__}).', parse_mode=None)
             raise ApplicationHandlerStop

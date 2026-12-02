@@ -237,3 +237,13 @@ def test_plugin_token_from_the_environment(plugin, monkeypatch, tmp_path):
     monkeypatch.setenv('MEDICAL_INTAKE_TOKEN_FILE', str(tmp_path / 'missing'))
     with pytest.raises(ValueError):
         plugin.service_token()
+
+
+def test_plugin_names_the_id_to_link(plugin):
+    class Obj:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+    update = Obj(effective_user=Obj(id=111111111))
+    hint = plugin.link_hint(plugin.IntakeRefused('this Telegram user is not linked to Health Assist'), update)
+    assert 'access link-telegram 111111111' in hint
+    assert plugin.link_hint(plugin.IntakeRefused('the file is empty'), update) == ''
