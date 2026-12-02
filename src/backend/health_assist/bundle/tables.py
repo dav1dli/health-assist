@@ -37,6 +37,7 @@ CARRIED_TABLES = (
     "profile.entries",
     "profile.muscle_mass_entries",
     "profile.activity_goal_entries",
+    "profile.attributes",
     "wellbeing.activity_sources",
     "wellbeing.activity_days",
     "wellbeing.activity_day_evidence",
@@ -68,6 +69,7 @@ ADDED_TABLES = {
     "intake.transcriptions": "009_intake_transcriptions",
     "access.chat_links": "010_intake_chat",
     "assay.metric_links": "011_assay_write",
+    "profile.attributes": "012_profile_sex_waist",
 }
 
 # Subjects are upserted (the baseline seeds 'default'), not required to be empty.

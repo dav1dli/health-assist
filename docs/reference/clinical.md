@@ -172,6 +172,17 @@ The classification thresholds (`clinical_reference.py`, one table per metric; ch
 | Urine albumin/creatinine `lab.uacr` | mg/g (mg/mmol × 8.84) | A1 < 30 · A2 30–300 · A3 > 300 (mg/mmol: 3, 30) | KDIGO 2024 |
 | hs-CRP `lab.crp_hs` | mg/L (mg/dL × 10) | low < 1 · moderate 1 to < 3 · high ≥ 3 | CDC/AHA 2003 |
 
+Sex-specific thresholds use the profile's biological sex (`profile.attributes`, 012); without
+it the general values apply and the page says so.
+
+Metabolic syndrome criteria (harmonized definition, Alberti et al., Circulation 2009): waist
+≥ 94 cm (men) / ≥ 80 cm (women, IDF Europid cut-points; a body measurement), triglycerides
+≥ 150 mg/dL, HDL < 40 (men) / < 50 mg/dL (women), blood pressure ≥ 130/85 mmHg (the latest
+wellbeing reading), fasting glucose ≥ 100 mg/dL; each from its latest value, `met`, `not met`
+or undetermined (no value, or a value between the two sex-specific cut-points while the sex is
+unknown). The page shows "n of 5 met" and whether the definition's three are reached, as a count
+of criteria, not a diagnosis; drug treatment, which also counts, is not taken into account.
+
 Entry points: `GET /api/clinical/stats`, `GET/POST /api/clinical/mappings`,
 `POST /api/clinical/mappings/{id}/versions/{version}/revoke`, `POST /api/clinical/metric-links`,
 `POST /api/clinical/metric-links/{id}/revoke` ([web-app.md](web-app.md) §4.12).

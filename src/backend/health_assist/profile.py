@@ -147,7 +147,7 @@ def empty_profile() -> dict:
     return {"subject": None, "display_name": None, "is_default": None, "home_timezone": None, "today": None,
             "revision": 0, "birth_date": None, "height": None,
             "activity_goals": {"revision": 0, **DEFAULT_ACTIVITY_GOALS, "is_default": True,
-                               "recorded_at": None, "recorded_by": None}}
+                               "recorded_at": None, "recorded_by": None}, "sex": None}
 
 
 def read_profile(conn: psycopg.Connection, subject_key: str) -> dict:
@@ -184,7 +184,28 @@ def read_profile(conn: psycopg.Connection, subject_key: str) -> dict:
             "height_cm": _number(height["height_cm"]), "effective_date": height["effective_date"],
             "revision": height["revision"], "recorded_at": height["recorded_at"], "recorded_by": height["recorded_by"]},
         "activity_goals": _activity_goals(conn, subject_key),
+        "sex": _sex(conn, subject_key),
     }
+
+
+def _sex(conn, subject_key: str) -> dict | None:
+    """The newest biological sex entry (``value`` female, male or null = unknown), or None
+    when never set or the schema predates 012."""
+    if not conn.execute("SELECT to_regclass('profile.attributes') IS NOT NULL AS present").fetchone()["present"]:
+        return None
+    row = conn.execute("SELECT value, revision, recorded_at, recorded_by FROM profile.attributes "
+                       "WHERE subject_key = %s AND kind = 'sex' ORDER BY revision DESC LIMIT 1", (subject_key,)).fetchone()
+    return dict(row) if row else None
+
+
+def set_sex(conn: psycopg.Connection, subject_key: str, value: str | None, *, actor: str) -> dict:
+    """Record the biological sex (``female``, ``male`` or None = unknown); the newest counts.
+    Used for sex-specific clinical thresholds. Raises SubjectNotFound."""
+    if subject(conn, subject_key) is None:
+        raise SubjectNotFound(subject_key)
+    row = conn.execute("SELECT value, revision, recorded_at, recorded_by FROM profile.set_attribute(%s, 'sex', %s, %s)",
+                       (subject_key, value, actor)).fetchone()
+    return dict(row)
 
 
 def read_activity_goals(conn: psycopg.Connection, subject_key: str) -> dict:

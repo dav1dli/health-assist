@@ -11,7 +11,8 @@
 # tests/db/schema_008_checks.sql; then applies 009_intake_transcriptions.sql and runs
 # tests/db/schema_009_checks.sql; then applies 010_intake_chat.sql and runs
 # tests/db/schema_010_checks.sql; then applies 011_assay_write.sql and runs
-# tests/db/schema_011_checks.sql. Prints PASS or FAIL.
+# tests/db/schema_011_checks.sql; then applies 012_profile_sex_waist.sql and runs
+# tests/db/schema_012_checks.sql. Prints PASS or FAIL.
 # HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
 set -euo pipefail
@@ -119,5 +120,9 @@ echo "== 011_assay_write.sql (as health_migrator, one transaction)"
 psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/011_assay_write.sql" || fail "011_assay_write.sql"
 echo "== schema_011_checks.sql"
 psql_as postgres < "$ROOT/tests/db/schema_011_checks.sql" || fail "011 checks"
+echo "== 012_profile_sex_waist.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/012_profile_sex_waist.sql" || fail "012_profile_sex_waist.sql"
+echo "== schema_012_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_012_checks.sql" || fail "012 checks"
 
 echo "PASS"

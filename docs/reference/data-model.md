@@ -331,6 +331,7 @@ to them until the migration grants it.
 |---|---|
 | `body_weight`, `body_composition.muscle_mass` | kg |
 | `body_composition.fat_percentage`, `body_composition.total_body_water_percentage`, `oxygen_saturation` | % |
+| `body_composition.waist_circumference` | cm |
 | blood pressure | mmHg |
 | heart rate (dynamic, resting, pulse) | bpm |
 | move, exercise, steps | kcal, min, count |
@@ -469,6 +470,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `005_backups.sql` | `ops.backups` and lock `backup` |
 | `006_sleep_coverage.sql` | Night timing and stage coverage on `sleep_days`; flags `low_coverage` and `inputs_discarded` |
 | `007_intake_write.sql` | `intake.uploads`, `draft_requests`, `events`; the intake write functions (§3.3); job kind `intake_extract` |
+| `012_profile_sex_waist.sql` | `profile.attributes` (biological sex) and `profile.set_attribute()`; `wellbeing.add_body_measurement()` accepts `body_composition.waist_circumference` (cm) |
 | `011_assay_write.sql` | `assay.metric_links`; `assay.create_mapping`, `apply_mapping`, `revoke_mapping`, `link_metric`, `unlink_metric` (`health_web_write`, lock `assay_review`) |
 | `010_intake_chat.sql` | `access.chat_links`, `link_chat`, `unlink_chat`; Telegram intake functions `intake.chat_upload`, `create_review_card`, `record_review_intent`, `agent_request_revision`; a consented chat upload gets its draft request when its text is read (`record_extraction` replaced); events `draft_consented`, `review_choice` |
 | `009_intake_transcriptions.sql` | `intake.transcriptions`; transcription and agent functions; grants of `health_intake_agent`; `add_proposal` and `decide` learn transcription versions |

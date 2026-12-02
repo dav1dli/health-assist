@@ -20,7 +20,9 @@ type Point = { date: string; qualifier: string; value: string; original: { value
 export type StatMetric = { key: string; label: string; display_unit: string; decimals: number; bands: Band[]; sex_bands: Record<string, Band[]>;
   goals: { value: string; label: string }[]; source: { name: string; detail: string; url: string }; note: string; accepted_units: string[];
   points: Point[]; latest: Point | null; excluded: { reason: string; count: number }[]; sex: string | null; disclaimer: string };
-type Panel = { sex: string | null; metrics: StatMetric[]; disclaimer: string };
+type Criterion = { key: string; label: string; rule: string; value: string | null; unit: string | null; date: string | null; met: boolean | null };
+type Mets = { criteria: Criterion[]; met: number; known: number; threshold: number; source: { name: string; detail: string; url: string }; note: string };
+type Panel = { sex: string | null; metrics: StatMetric[]; metabolic_syndrome: Mets; disclaimer: string };
 type MappingSummary = { unmapped: unknown[]; observation_metrics: unknown[] };
 
 const BAND_FILL: Record<Tone, string> = { good: 'rgb(35 103 75 / 9%)', warn: 'rgb(139 94 0 / 11%)', bad: 'rgb(164 61 53 / 10%)', info: 'rgb(47 93 134 / 9%)' };
@@ -69,6 +71,7 @@ export default function ClinicalStats() {
         {!data.sex && data.metrics.some(m => Object.keys(m.sex_bands).length && m.points.length) &&
           <p className="hint">Biological sex is not set in the Profile: sex-specific thresholds (HDL) use the general values.</p>}
         {!shown.length && <Notice>No lab values for these metrics yet. Assign lab names from your documents to metrics to see them here.</Notice>}
+        <MetsCard mets={data.metabolic_syndrome} sex={data.sex}/>
         <div className="stat-grid">{shown.map(metric => <MetricCard key={metric.key} metric={metric}/>)}</div>
         {empty.length > 0 && <p className="muted">No values yet: {empty.map(m => m.label).join(', ')}.</p>}
         <p className="hint"><Link to="/clinical/stats/mapping">Lab name assignments</Link> · Values per test as recorded: <Link to="/clinical/labs">Lab results</Link>.</p>
@@ -114,5 +117,22 @@ function MetricCard({ metric }: { metric: StatMetric }) {
         <td>{p.original.value} {p.original.unit}{p.converted && <Badge tone="info">converted</Badge>}</td>
         <td>{p.category_label ?? '—'}</td><td><SourceLinks sources={p.sources}/></td></tr>)}</tbody>
     </table></div>}
+  </section>;
+}
+
+function MetsCard({ mets, sex }: { mets: Mets; sex: string | null }) {
+  const reached = mets.met >= mets.threshold;
+  return <section className="card stat-card" aria-labelledby="mets-title">
+    <div className="stat-head"><h2 id="mets-title">Metabolic syndrome criteria</h2>
+      <div className="stat-latest"><span className="stat-value">{mets.met}<small> of 5 met</small></span>
+        {' '}<Badge tone={reached ? 'warn' : 'neutral'}>{reached ? `${mets.threshold} or more criteria` : `fewer than ${mets.threshold}`}</Badge>
+        <div className="muted">{mets.known} of 5 could be assessed</div></div></div>
+    <table className="data-table compact"><thead><tr><th>Criterion</th><th>Latest value</th><th>Date</th><th>Met</th></tr></thead>
+      <tbody>{mets.criteria.map(c => <tr key={c.key}><td>{c.label}<br/><small className="muted">{c.rule}</small></td>
+        <td className="value">{c.value ? `${c.value} ${c.unit}` : '—'}</td><td>{c.date ? formatDay(c.date) : '—'}</td>
+        <td>{c.met === true ? <Badge tone="warn">met</Badge> : c.met === false ? <Badge tone="good">not met</Badge>
+          : c.value ? <Badge tone="neutral">{sex ? 'unknown' : 'set sex in Profile'}</Badge> : <span className="muted">no value</span>}</td></tr>)}</tbody></table>
+    <p className="hint">{mets.note} Criteria: <a href={mets.source.url} target="_blank" rel="noreferrer">{mets.source.name}</a> ({mets.source.detail}).
+      Waist is a body measurement (Wellbeing › Body › composition).</p>
   </section>;
 }

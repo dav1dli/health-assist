@@ -44,7 +44,7 @@ and source codes, raw payload; raw value, raw unit, unit status, quality status,
 |---|---|
 | `sleep.session` (value text `recorded_sleep_session`), `sleep.stage` (unit `interval`) | Sleep |
 | `body_weight` | Weight |
-| `body_composition.fat_percentage`, `body_composition.muscle_mass`, `body_composition.total_body_water_percentage` | Body composition |
+| `body_composition.fat_percentage`, `body_composition.muscle_mass`, `body_composition.total_body_water_percentage`, `body_composition.waist_circumference` | Body composition |
 | `blood_pressure.systolic`, `blood_pressure.diastolic` | Blood pressure |
 | `ecg.mean_heart_rate`, `heart_rate.resting`, `heart_rate.dynamic` | BP pulse; heart rate |
 | `oxygen_saturation` | SpO₂ |
@@ -283,6 +283,7 @@ rows).
 | Body weight | `body_weight`, kg; derived series (§4.3) |
 | Body fat, body water | `body_composition.fat_percentage`, `body_composition.total_body_water_percentage`, % |
 | Muscle mass | `body_composition.muscle_mass`, kg |
+| Waist circumference | `body_composition.waist_circumference`, cm (manual entries, at most 300; 012); used by the metabolic syndrome criteria ([clinical.md](clinical.md) §5a) |
 | BMI | Computed at read time (§4.3) |
 | SpO₂ | `oxygen_saturation`, %, shown under Body (§4.6) |
 

@@ -193,6 +193,7 @@ export type Profile = {
   birth_date: { value: string | null; age_years: number | null; revision: number; recorded_at: string; recorded_by: string } | null;
   height: { height_cm: number | string | null; effective_date: string; revision: number; recorded_at: string; recorded_by: string } | null;
   activity_goals: { revision: number; move_kcal: number; steps: number; is_default: boolean; recorded_at: string | null; recorded_by: string | null };
+  sex?: { value: 'female' | 'male' | null; revision: number; recorded_at: string; recorded_by: string } | null;
 };
 export type ProfileHistory = {
   table: string; revision: number; next_cursor: number | null;

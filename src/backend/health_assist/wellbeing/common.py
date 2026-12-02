@@ -44,6 +44,7 @@ CANONICAL_UNITS = {
     "body_composition.muscle_mass": "kg",
     "body_composition.fat_percentage": "%",
     "body_composition.total_body_water_percentage": "%",
+    "body_composition.waist_circumference": "cm",
     "blood_pressure": "mmHg",
     "heart_rate": "bpm",
     "oxygen_saturation": "%",

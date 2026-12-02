@@ -41,12 +41,14 @@ TABLE_REMOVING_MIGRATIONS = {
 # bundle with rows in them needs a target at that migration or later (bundle/load.py).
 # 007_intake_write adds intake.uploads, intake.draft_requests and intake.events and widens
 # the ops.jobs kind check ('intake_extract'). 009_intake_transcriptions adds intake.transcriptions,
-# 010_intake_chat access.chat_links (loaded with the access tables).
+# 010_intake_chat access.chat_links (loaded with the access tables), 011_assay_write
+# assay.metric_links, 012_profile_sex_waist profile.attributes.
 TABLE_ADDING_MIGRATIONS = {
     "007_intake_write": ("intake.uploads", "intake.draft_requests", "intake.events"),
     "009_intake_transcriptions": ("intake.transcriptions",),
     "010_intake_chat": ("access.chat_links",),
     "011_assay_write": ("assay.metric_links",),
+    "012_profile_sex_waist": ("profile.attributes",),
 }
 # Every schema file a SCHEMA bundle can be exported from or loaded into.
 BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)

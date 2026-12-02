@@ -66,6 +66,10 @@ function ProfileBody({ data, write, canWrite }: { data: ProfileData; write: Writ
       sub={height ? `in effect since ${formatDay(height.effective_date)} · recorded by ${height.recorded_by}` : 'Needed for BMI.'}>
       {canWrite && <HeightForm data={data} write={write}/>}
     </Field>
+    <Field label="Biological sex" value={data.sex?.value ? (data.sex.value === 'female' ? 'Female' : 'Male') : 'Not set'}
+      sub={data.sex ? `recorded ${dateTime(data.sex.recorded_at)} by ${data.sex.recorded_by}` : 'Used for sex-specific clinical thresholds (HDL cholesterol, waist circumference).'}>
+      {canWrite && <SexForm data={data} write={write}/>}
+    </Field>
     <Field label="Activity goals" value={`Move ${num(goals.move_kcal)} kcal · Steps ${num(goals.steps)}`} sub={goals.is_default ? 'Default goals' : `set ${dateTime(goals.recorded_at)} by ${goals.recorded_by}`}>
       {canWrite && <GoalsForm data={data} write={write}/>}
     </Field>
@@ -119,6 +123,17 @@ function zones(): string[] {
   } catch {
     return [];
   }
+}
+
+function SexForm({ data, write }: { data: ProfileData; write: Write }) {
+  const [value, setValue] = useState<string>(data.sex?.value ?? '');
+  useEffect(() => setValue(data.sex?.value ?? ''), [data]);
+  return <form className="inline-form" onSubmit={(event: FormEvent) => { event.preventDefault();
+    void write(() => api.put('/api/profile/sex', { sex: value || null }), 'Biological sex saved.'); }}>
+    <label>Biological sex<select value={value} onChange={event => setValue(event.target.value)}>
+      <option value="">not set</option><option value="female">female</option><option value="male">male</option></select></label>
+    <button type="submit" className="button primary">Save</button>
+  </form>;
 }
 
 function TimezoneForm({ data, write }: { data: ProfileData; write: Write }) {

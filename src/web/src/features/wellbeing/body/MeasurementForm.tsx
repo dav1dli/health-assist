@@ -13,6 +13,7 @@ export const MEASUREMENTS = {
   'body_composition.fat_percentage': { label: 'Body fat', unit: '%', max: 100 },
   'body_composition.muscle_mass': { label: 'Muscle mass', unit: 'kg', max: 1000 },
   'body_composition.total_body_water_percentage': { label: 'Body water', unit: '%', max: 100 },
+  'body_composition.waist_circumference': { label: 'Waist circumference', unit: 'cm', max: 300 },
 } as const;
 export type Measurement = keyof typeof MEASUREMENTS;
 
@@ -50,7 +51,7 @@ export function MeasurementForm({ initial, onSaved }: { initial: Measurement; on
       <label>Value ({spec.unit})<input required inputMode="decimal" pattern="\d{1,4}([.,]\d{1,2})?" value={value}
         onChange={event => setValue(event.target.value.replace(',', '.'))} aria-describedby="measurement-help"/></label>
       <div className="form-actions"><button type="submit" className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></div>
-      <p id="measurement-help" className="hint">At most two decimals; {spec.unit === '%' ? 'percent between 0 and 100' : 'kilograms up to 1000'}. A later entry for the same day replaces the earlier one in charts; nothing is edited in place.</p>
+      <p id="measurement-help" className="hint">At most two decimals; {spec.unit === '%' ? 'percent between 0 and 100' : spec.unit === 'cm' ? 'centimetres up to 300, measured at the navel level after breathing out' : 'kilograms up to 1000'}. A later entry for the same day replaces the earlier one in charts; nothing is edited in place.</p>
     </form>
     {error !== null && <ErrorBanner error={error} title="Not saved."/>}
     {saved && <Notice tone="success">Saved {saved.value} {saved.unit} for {saved.day}.

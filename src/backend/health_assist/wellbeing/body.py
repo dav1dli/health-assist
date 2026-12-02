@@ -41,6 +41,7 @@ UNITS = {
     "body_composition.fat_percentage": "%",
     "body_composition.muscle_mass": "kg",
     "body_composition.total_body_water_percentage": "%",
+    "body_composition.waist_circumference": "cm",
 }
 METRICS = tuple(UNITS)
 COMPOSITION = tuple(m for m in METRICS if m != "body_weight")

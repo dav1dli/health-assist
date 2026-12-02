@@ -82,7 +82,7 @@ def test_defaults_when_nothing_is_set(env, client):
         "subject": key, "display_name": "Synthetic", "is_default": False, "home_timezone": "UTC",
         "today": db_today(env).isoformat(), "revision": 0, "birth_date": None, "height": None,
         "activity_goals": {"revision": 0, "move_kcal": 230, "steps": 10000, "is_default": True,
-                           "recorded_at": None, "recorded_by": None},
+                           "recorded_at": None, "recorded_by": None}, "sex": None,
     }
     assert ok(client.get(f"/api/profile/activity-goals?subject={key}", headers=LOCAL)) == body["activity_goals"]
     assert client.get(f"/api/profile/muscle-mass?subject={key}", headers=LOCAL).status_code == 404

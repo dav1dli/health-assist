@@ -176,7 +176,7 @@ def test_every_registered_route_declares_a_requirement(settings):
         ("GET", "/api/profile"): {"reader"}, ("GET", "/api/profile/history"): {"reader"},
         ("GET", "/api/profile/activity-goals"): {"reader"},
         ("POST", "/api/profile/entries"): {"user"}, ("POST", "/api/profile/activity-goals"): {"user"},
-        ("PUT", "/api/profile/timezone"): {"user"},
+        ("PUT", "/api/profile/timezone"): {"user"}, ("PUT", "/api/profile/sex"): {"user"},
         ("GET", "/api/overview"): {"reader"}, ("GET", "/api/clinical/labs"): {"reader"},
         ("GET", "/api/clinical/labs/{metric}/history"): {"reader"},
         ("GET", "/api/clinical/labs/{metric}/summary"): {"reader"},

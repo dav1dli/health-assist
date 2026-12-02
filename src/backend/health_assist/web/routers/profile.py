@@ -91,6 +91,10 @@ class TimezoneChange(_Body):
     home_timezone: str = Field(min_length=1, max_length=64)
 
 
+class SexChange(_Body):
+    sex: Literal["female", "male"] | None
+
+
 # ---- Helpers --------------------------------------------------------------------------------
 
 def _read(request: Request, subject_key: str | None, action, empty):
@@ -193,3 +197,10 @@ def put_timezone(body: TimezoneChange, request: Request, subject: str | None = D
     """Change the home time zone: ``{subject_key, display_name, is_default, home_timezone}``."""
     return _write(request, subject, lambda conn: profile.set_home_timezone(
         conn, subject, body.home_timezone, actor=caller.identity.key))
+
+
+@write_router.put("/sex")
+def put_sex(body: SexChange, request: Request, subject: str | None = Depends(resolve_subject),
+            caller: Caller = Depends(current_caller)):
+    """Record the biological sex (null = unknown), used for sex-specific clinical thresholds."""
+    return _write(request, subject, lambda conn: profile.set_sex(conn, subject, body.sex, actor=caller.identity.key))

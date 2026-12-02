@@ -1,6 +1,6 @@
 # Spec: Clinical Stats (metabolic panel) and Assay Mapping
 
-Status: proposal. Replaces the "Clinical stats" placeholder and the backlog items "Assay
+Status: implemented (December 2026). Replaces the "Clinical stats" placeholder and the backlog items "Assay
 mapping write path" and (in part) "Intake lab results as observations".
 
 ## 1. Goal

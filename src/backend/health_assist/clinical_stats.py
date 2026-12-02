@@ -23,7 +23,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 import psycopg
 
 from . import clinical
-from .clinical_reference import BY_KEY, PANEL, Metric, classify, normalize_unit, reference, to_display
+from .clinical_reference import (BY_KEY, METS, METS_CRITERIA, METS_WAIST, PANEL, Metric, classify, normalize_unit,
+                                 reference, to_display)
 
 MEASURED = ("clinical", "device", "manual")
 _NUMBER = re.compile(r"^\s*(<=|>=|<|>|≤|≥)?\s*([0-9]+(?:[.,][0-9]+)?)\s*$")
@@ -166,11 +167,65 @@ def series(conn: psycopg.Connection, subject_key: str, metric: Metric, sex: str 
             "sex": sex}
 
 
+def _sex_rule(value: Decimal, men: Decimal, women: Decimal, sex: str | None, below: bool) -> bool | None:
+    """Whether a sex-specific cut-point is met; None when the sex is unknown and the value lies
+    between the two cut-points."""
+    if sex in ("male", "female"):
+        cut = men if sex == "male" else women
+        return value < cut if below else value >= cut
+    if below:  # e.g. HDL: < 40 (men) / < 50 (women)
+        return True if value < men else False if value >= women else None
+    return True if value >= men else False if value < women else None  # e.g. waist: >= 94 / >= 80
+
+
+def metabolic_syndrome(conn, subject_key: str, sex: str | None, metrics: dict[str, dict]) -> dict:
+    """The five harmonized criteria (Alberti 2009) with the latest value of each: met, not met
+    or undetermined (no value, or the sex is needed). A count of criteria, not a diagnosis."""
+    from .wellbeing import blood_pressure
+
+    def latest(key):
+        point = metrics[key]["latest"]
+        return (Decimal(point["value"]), point["date"]) if point else None
+
+    rules = {key: rule for key, _, rule in METS_CRITERIA}
+    labels = {key: label for key, label, _ in METS_CRITERIA}
+    found: dict[str, dict] = {}
+    waist = conn.execute(
+        "SELECT value_num, collection_date FROM health.observations WHERE subject_key = %s AND is_preferred "
+        "AND metric = 'body_composition.waist_circumference' AND quality_status = 'valid' "
+        "ORDER BY collection_date DESC NULLS LAST, id DESC LIMIT 1", (subject_key,)).fetchone()
+    if waist and waist["value_num"] is not None:
+        found["waist"] = {"value": str(waist["value_num"]), "unit": "cm", "date": waist["collection_date"].isoformat(),
+                          "met": _sex_rule(Decimal(waist["value_num"]), METS_WAIST["male"], METS_WAIST["female"], sex, False)}
+    if (tg := latest("lab.triglycerides")):
+        found["triglycerides"] = {"value": str(tg[0]), "unit": "mg/dL", "date": tg[1], "met": tg[0] >= 150}
+    if (hdl := latest("lab.cholesterol_hdl")):
+        found["hdl"] = {"value": str(hdl[0]), "unit": "mg/dL", "date": hdl[1],
+                        "met": _sex_rule(hdl[0], Decimal(40), Decimal(50), sex, True)}
+    if (bp := blood_pressure.latest(conn, subject_key)):
+        found["blood_pressure"] = {"value": f"{bp['systolic']}/{bp['diastolic']}", "unit": "mmHg",
+                                   "date": bp["date"].isoformat() if hasattr(bp["date"], "isoformat") else bp["date"],
+                                   "met": Decimal(str(bp["systolic"])) >= 130 or Decimal(str(bp["diastolic"])) >= 85}
+    if (glucose := latest("lab.glucose_fasting")):
+        found["glucose"] = {"value": str(glucose[0]), "unit": "mg/dL", "date": glucose[1], "met": glucose[0] >= 100}
+    criteria = [{"key": key, "label": labels[key], "rule": rules[key], **found.get(key, {"value": None, "unit": None,
+                                                                                         "date": None, "met": None})}
+                for key, _, _ in METS_CRITERIA]
+    return {"criteria": criteria, "met": sum(c["met"] is True for c in criteria),
+            "known": sum(c["met"] is not None for c in criteria), "threshold": 3,
+            "source": {"name": METS.name, "detail": METS.detail, "url": METS.url},
+            "note": "A count of criteria from the latest value of each, possibly from different dates; drug treatment for "
+                    "any of them also counts and is not taken into account here. Not a diagnosis."}
+
+
 def panel(conn: psycopg.Connection, subject_key: str) -> dict:
-    """Every panel metric's series (metrics without values included, empty)."""
+    """Every panel metric's series (metrics without values included, empty) and the metabolic
+    syndrome criteria."""
     clinical._begin_read(conn)
     sex = subject_sex(conn, subject_key)
-    return {"sex": sex, "metrics": [series(conn, subject_key, metric, sex) for metric in PANEL],
+    metrics = [series(conn, subject_key, metric, sex) for metric in PANEL]
+    return {"sex": sex, "metrics": metrics,
+            "metabolic_syndrome": metabolic_syndrome(conn, subject_key, sex, {m["key"]: m for m in metrics}),
             "disclaimer": "Classification thresholds from the cited sources; not a diagnosis. A single value does not "
                           "establish a condition."}
 

@@ -174,3 +174,36 @@ def test_combined_series_mapping_and_links(env, settings, web, tmp_path):
     hba1c = next(m for m in ok(web.get("/api/clinical/stats", headers=READER))["metrics"] if m["key"] == "lab.hba1c")
     assert {p["date"] for p in hba1c["points"]} == {"2023-05-01"}
     assert superuser_query(env, "SELECT count(*) FROM assay.result_applications")[0][0] == 5
+
+
+def test_sex_waist_and_metabolic_syndrome(env, settings, web, tmp_path):
+    seed = Seed(env, tmp_path)
+    file_id = seed.file("alex", "originals/lipids.pdf", b"%PDF-1.4 synthetic lipids")
+    for index, (metric, value, day) in enumerate((("lab.cholesterol_hdl", "45", "2024-06-01"),
+                                                  ("lab.triglycerides", "160", "2024-06-01"),
+                                                  ("lab.glucose_fasting", "98", "2024-06-01"))):
+        seed.observation("alex", [seed.record("alex", file_id, f"lipid:{index}", day=day)], metric=metric, value=value,
+                         unit="mg/dL", day=day)
+    ok(web.post("/api/wellbeing/body/measurements", headers=USER,
+                json={"measurement": "body_composition.waist_circumference", "day": "2024-06-02", "value": "85"}))
+
+    def checklist():
+        data = ok(web.get("/api/clinical/stats", headers=READER))
+        hdl = next(m for m in data["metrics"] if m["key"] == "lab.cholesterol_hdl")
+        return data["sex"], hdl["latest"]["category"], {c["key"]: c["met"] for c in data["metabolic_syndrome"]["criteria"]}, \
+            data["metabolic_syndrome"]
+
+    sex, hdl, met, _ = checklist()  # sex unknown: HDL 45 and waist 85 lie between the cut-points
+    assert sex is None and hdl == "normal"
+    assert met == {"waist": None, "triglycerides": True, "hdl": None, "blood_pressure": None, "glucose": False}
+    assert web.put("/api/profile/sex", headers=READER, json={"sex": "female"}).status_code == 403
+    ok(web.put("/api/profile/sex", headers=USER, json={"sex": "female"}))
+    assert ok(web.get("/api/profile", headers=USER))["sex"]["value"] == "female"
+    sex, hdl, met, mets = checklist()
+    assert sex == "female" and hdl == "low"
+    assert met == {"waist": True, "triglycerides": True, "hdl": True, "blood_pressure": None, "glucose": False}
+    assert (mets["met"], mets["known"], mets["threshold"]) == (3, 4, 3)
+    assert "Not a diagnosis" in mets["note"] and mets["source"]["detail"].startswith("Circulation 2009")
+    ok(web.put("/api/profile/sex", headers=USER, json={"sex": None}))
+    assert checklist()[0] is None
+    assert web.put("/api/profile/sex", headers=USER, json={"sex": "other"}).status_code == 422

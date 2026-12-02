@@ -34,7 +34,7 @@ Open work, one line per item. Nothing here is implemented. Current behaviour is 
 
 | Item | Notes |
 |---|---|
-| Clinical stats, next | Metabolic panel done ([spec/clinical-stats.md](spec/clinical-stats.md)); this round adds biological sex, waist circumference and the metabolic syndrome checklist. Later: derived values (non-HDL, TG/HDL from the same sample), event markers (treatment, diet), a printable visit summary, out-of-category notices on the Overview, Hermes-suggested lab name assignments |
+| Clinical stats, next | Metabolic panel, biological sex, waist circumference and the metabolic syndrome checklist done ([spec/clinical-stats.md](spec/clinical-stats.md)). Later: derived values (non-HDL, TG/HDL from the same sample), event markers (treatment, diet), a printable visit summary, out-of-category notices on the Overview, Hermes-suggested lab name assignments |
 | LLM analysis in dashboards | Analysis panels that call the model with bounded read tools |
 | Web chat | Chat panel in the web app alongside Hermes over Telegram |
 | Unused wellbeing endpoints | Keep or drop the wellbeing endpoints the UI does not call ([reference/web-app.md](reference/web-app.md) §4.7) |
