@@ -66,7 +66,7 @@ role. The sidebar and the route guard both read it.
 | APP USAGE | Clinical | Lab results | `/clinical/labs` | reader |
 | APP USAGE | Clinical | Documents | `/clinical/documents` | reader |
 | APP USAGE | Clinical | Intake | `/clinical/intake` | reader (upload and decisions: user) |
-| APP USAGE | Clinical | Clinical stats (marked "planned") | `/clinical/stats` | reader |
+| APP USAGE | Clinical | Clinical stats | `/clinical/stats` | reader (assignments: user) |
 | APP USAGE | Wellbeing | Activity | `/wellbeing/activity` | reader |
 | APP USAGE | Wellbeing | Sleep | `/wellbeing/sleep` | reader |
 | APP USAGE | Wellbeing | Body | `/wellbeing/body` | reader |
@@ -86,7 +86,7 @@ Path routes (`ROUTES` in `menu.ts`); `:name` matches one segment. The backend se
 | `/clinical/labs`, `/clinical/labs/:metric` | Lab results list, metric detail | Lab results |
 | `/clinical/documents`, `/clinical/documents/:id` | Document list, document detail | Documents |
 | `/clinical/intake`, `/clinical/intake/:id` (also the former `/admin/intake`, `/admin/intake/:id`) | Intake queue with upload, upload review | Intake |
-| `/clinical/stats` | Clinical stats placeholder | Clinical stats |
+| `/clinical/stats`, `/clinical/stats/mapping` | Metabolic panel; lab name assignments | Clinical stats |
 | `/wellbeing/activity` | Activity | Activity |
 | `/wellbeing/sleep` | Sleep | Sleep |
 | `/wellbeing/body`, `/wellbeing/body/:tab` | Body; tab `weight` (default), `composition`, `blood-pressure`, `heart-rate`, `spo2` | Body |
@@ -131,7 +131,8 @@ Rules:
 | Document detail | Original (PDF pages, image, Markdown in 30 000-character sections with a source-text toggle) or stored text paged by 8 000 characters; linked values; the accepted proposal's results | `…/documents/{id}`, `…/documents/{id}/original` |
 | Intake | Upload box (user; file picker or drag and drop, several files, each sent as raw bytes) and the queue with status, filters and paging; refreshes every 4 s while an upload is being read or drafted | `GET /api/intake/queue`, `POST /api/intake/uploads` |
 | Intake upload | Left: tabs *Read from image* (the current transcription with its source and version; correct or write it as a new version), *OCR text* and *Original*. Right: the latest draft by kind (laboratory lines, medications, pharmacy sale and items), each line with its page and quote, open questions, the hash check and who wrote it; decisions, chat choices, history. Actions (user): accept and file (open questions must be acknowledged), reject, defer — always for the revision shown; correct or write it in the form (each quote names its layer — text read from the image or OCR — and is checked against it as you type; "Use selected text" takes a selection from the page pane); a revision quoting an outdated transcription shows a warning and cannot be accepted; a Telegram Accept/Reject for the revision shown appears as a notice with **Confirm accept…** / **Confirm reject…** (a decision by the web user, reason prefilled); ask the agent to draft or revise (consent checkbox, note); withdraw a request; file as unverified; discard the upload with a reason (also after a failed extraction) and reopen it; retry a failed extraction. Refreshes while text is read or a draft is requested | `/api/intake/documents/{id}`, `…/pages`, `…/original`, the write routes of §4.10 |
-| Clinical stats | "Planned" placeholder linking to Lab results | none |
+| Clinical stats | Disclaimer (not a diagnosis); a notice with the number of unassigned lab names; per panel metric with values a card: latest value in the display unit, category badge, date and source document (linked), "converted from …"; a chart of all values over time with the classification bands behind them (axis spans the data and the neighbouring band boundaries), filled markers coloured by category, hollow markers for `<`/`>` limits, a dashed line between exact values, readout with the reported value and source; legend of the bands; optional ESC/EAS goal lines (LDL); the cited source (linked) and its note; the counts of left-out values by reason; a table of all values. Metrics without values are listed by name | `GET /api/clinical/stats`, `GET /api/clinical/mappings` |
+| Lab name assignments | Lab names of accepted documents not assigned yet (one row per exact context: name, unit, laboratory, specimen, method, reference range; lines, dates, examples; "all variants" selects the rows with the same name), assign the selection to a panel metric or another key (a warning when the unit is not one the metric converts); imported metric keys not linked, with a link to a panel metric; the assignments in use with revoke (reason) | `/api/clinical/mappings`, `/api/clinical/metric-links` |
 | Activity | Move, exercise or steps per window against the goal; day detail with hours and workouts; workout heart-rate chart | `GET /api/wellbeing/activity/view`, `…/activity/workout-heart-rate` |
 | Sleep | Day: night timing and coverage, hypnogram of the backend's main session ("include naps" widens it), stage totals with the unrecorded gap, the 7 nights before. Week and Day: timing chart. Month and Year: previous-period comparison (observed-night means; missing nights are not zero) | `GET /api/wellbeing/sleep/view` |
 | Body › Weight | Weight series; Day shows BMI, its category or why it is unavailable, the height used and the change; manual entry form (user+) | `…/weight/view`, `POST …/body/measurements` |
@@ -362,6 +363,19 @@ Errors: 404 `document_not_found`, 410 `document_deleted`, 409 `integrity_failed`
 409 `draft_request_open`, 400 `invalid_upload`, 400 `invalid_proposal`, 400 `invalid_filter`,
 422 `invalid_request` (e.g. no consent). The former `/api/admin/intake/*` routes are gone.
 
+### 4.12 Clinical stats (`routers/clinical_stats.py`)
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/api/clinical/stats` | reader | `{sex, metrics, disclaimer}`: per panel metric the reference (bands, sex bands, goals, source, note, accepted units) and `points` (date, qualifier, value, original value and unit, `converted`, category, sources), `latest`, `excluded` |
+| GET | `/api/clinical/mappings` | reader | `{unmapped, observation_metrics, mappings, links, panel}` |
+| POST | `/api/clinical/mappings` | user | `{contexts, canonical_metric, reason?}` (≤ 128 KiB) → 201 `{canonical_metric, mappings_created, lines_applied}` |
+| POST | `/api/clinical/mappings/{mapping_id}/versions/{version}/revoke` | user | `{reason}` |
+| POST | `/api/clinical/metric-links` | user | `{observation_metric, canonical_metric, reason?}` → 201 |
+| POST | `/api/clinical/metric-links/{id}/revoke` | user | `{reason}` |
+
+Errors: 409 `mapping_refused` (the message says why), 400 `invalid_metric`.
+
 ### 4.11 Admin › Access (`routers/admin_access.py`)
 
 | Method | Path | Role | Purpose |
@@ -584,7 +598,7 @@ Monday. Slots are the bucket starts the API returns as `bucket_start`, at most 4
 
 ## 9. Limits and known gaps
 
-- Clinical stats is a placeholder; no aggregate clinical view exists.
+- Clinical stats covers the metabolic panel only; other lab metrics are in Lab results.
 - Intake is read-only: there is no decision endpoint; decisions are not possible from the
   web app.
 - Changing a home time zone does not queue a wellbeing refresh; run one from Admin › Data

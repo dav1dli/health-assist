@@ -469,6 +469,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `005_backups.sql` | `ops.backups` and lock `backup` |
 | `006_sleep_coverage.sql` | Night timing and stage coverage on `sleep_days`; flags `low_coverage` and `inputs_discarded` |
 | `007_intake_write.sql` | `intake.uploads`, `draft_requests`, `events`; the intake write functions (§3.3); job kind `intake_extract` |
+| `011_assay_write.sql` | `assay.metric_links`; `assay.create_mapping`, `apply_mapping`, `revoke_mapping`, `link_metric`, `unlink_metric` (`health_web_write`, lock `assay_review`) |
 | `010_intake_chat.sql` | `access.chat_links`, `link_chat`, `unlink_chat`; Telegram intake functions `intake.chat_upload`, `create_review_card`, `record_review_intent`, `agent_request_revision`; a consented chat upload gets its draft request when its text is read (`record_extraction` replaced); events `draft_consented`, `review_choice` |
 | `009_intake_transcriptions.sql` | `intake.transcriptions`; transcription and agent functions; grants of `health_intake_agent`; `add_proposal` and `decide` learn transcription versions |
 | `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
@@ -477,7 +478,8 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 
 - Row-level security is not implemented. The backend does the subject scoping; read logins
   can read every subject's rows.
-- The `assay` tables have no write path. Only bundle load fills them.
+- Assay mappings are written by bundle load and by the web app (`011`); applications bind to
+  the fingerprint computed by the application.
 - Clinical documents arrive by bundle load or through intake (upload, review, accept).
   No importer writes clinical observations or device evidence directly. Job kind
   `import_clinical` fails with `not_implemented`.

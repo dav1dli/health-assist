@@ -32,6 +32,7 @@ const APP_ROUTES = [
   ['document-first', 'DOC:*'],
   ['intake', '/clinical/intake'],
   ['clinical-stats', '/clinical/stats'],
+  ['clinical-stats-mapping', '/clinical/stats/mapping'],
   ['activity-week', '/wellbeing/activity'],
   ['activity-steps-day', `/wellbeing/activity?metric=steps&window=day&anchor=${YESTERDAY}`],
   ['activity-year', '/wellbeing/activity?window=year'],

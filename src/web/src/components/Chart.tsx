@@ -317,3 +317,85 @@ function SampleChartView({ segments: rawSegments, start: rawStart, end: rawEnd, 
     </div>
   </figure>;
 }
+
+/** One lab value: day (UTC midnight ms), value in the display unit, qualifier, colour. */
+export type LabPoint = { time: number; value: number; qualifier: string; color: string; key: string };
+export type GoalLine = { value: number; label: string };
+
+/** Clinical values over years with classification bands behind them (docs/reference/web-app.md
+ * §8): exact values are filled markers joined by a line, "<"/">" limits hollow markers at the
+ * bound (not joined), goal lines dashed. The value axis covers the data and the thresholds
+ * near it, so the band a value falls in is always visible. */
+export function LabChart(props: { points: LabPoint[]; bands: HorizontalBand[]; goals?: GoalLine[]; unit: string; label: string;
+  readout: (point: LabPoint) => ReactNode; height?: number }) {
+  return <ErrorBoundary label={props.label} resetKey={props.points}><LabChartView {...props}/></ErrorBoundary>;
+}
+
+function LabChartView({ points: raw, bands, goals = [], unit, label, readout, height = 240 }: {
+  points: LabPoint[]; bands: HorizontalBand[]; goals?: GoalLine[]; unit: string; label: string;
+  readout: (point: LabPoint) => ReactNode; height?: number;
+}) {
+  const [box, width] = useWidth<HTMLDivElement>();
+  const [activeIndex, setActive] = useState<number | null>(null);
+  const points = raw.filter(p => Number.isFinite(p.time) && Number.isFinite(p.value)).sort((a, b) => a.time - b.time);
+  const values = points.map(p => p.value);
+  const lo = values.length ? Math.min(...values) : 0, hi = values.length ? Math.max(...values) : 1;
+  // The axis spans the data and the band boundaries just below and above it (so the band a
+  // value lies in, and the distance to the next one, are visible), plus any goal lines shown.
+  const edges = [...new Set(bands.flatMap(b => [b.from, b.to]))].filter(v => Math.abs(v) < 1e8).sort((a, b) => a - b);
+  const below = edges.filter(v => v <= lo).at(-1);
+  const above = edges.find(v => v >= hi);
+  const extent: [number, number] = [Math.min(lo, below ?? lo, ...goals.map(g => g.value)), Math.max(hi, above ?? hi, ...goals.map(g => g.value))];
+  const pad = (extent[1] - extent[0] || Math.abs(hi) || 1) * 0.08;
+  const axis = valueAxis([extent[0] - pad, extent[1] + pad], height, false);
+  const margin = axis.margin;
+  const plotWidth = width - margin.left - margin.right;
+  const plotHeight = axis.plotHeight;
+  const day = 86400000;
+  const start = points.length ? points[0].time - 20 * day : 0;
+  const end = points.length ? points[points.length - 1].time + 20 * day : day;
+  const x = scale([start, end], [margin.left, margin.left + plotWidth]);
+  const y = scale(axis.domain, [margin.top + plotHeight, margin.top]);
+  const [y0, y1] = axis.domain;
+  const clampY = (v: number) => Math.max(margin.top, Math.min(margin.top + plotHeight, y(v)));
+  const xTicks = linearTimeTicks(start, end, 'UTC', margin, plotWidth);
+  const yTicks = axis.ticks.map((tick, index) => ({ y: y(tick), label: axis.labels[index] }));
+  const exact = points.filter(p => p.qualifier === '=');
+  const active = activeIndex === null ? null : points[activeIndex] ?? null;
+  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!points.length) return;
+    if (event.key === 'ArrowRight') setActive(v => Math.min(points.length - 1, (v ?? -1) + 1));
+    else if (event.key === 'ArrowLeft') setActive(v => Math.max(0, (v ?? points.length) - 1));
+    else return;
+    event.preventDefault();
+  };
+  const nearest = (clientX: number, rect: DOMRect) => {
+    const time = start + (clientX - rect.left - margin.left) / plotWidth * (end - start);
+    let best = 0;
+    points.forEach((p, i) => { if (Math.abs(p.time - time) < Math.abs(points[best].time - time)) best = i; });
+    setActive(best);
+  };
+  return <figure className="chart" aria-label={label} data-chart>
+    <div className="chart-readout" aria-live="polite">{active ? readout(active)
+      : <span className="muted">Hover, or focus the chart and use the arrow keys.</span>}</div>
+    <div ref={box} className="chart-box" tabIndex={0} role="application" aria-label={`${label}. ${points.length} values; use the arrow keys.`}
+      onKeyDown={keys} onBlur={() => setActive(null)} onMouseLeave={() => setActive(null)}
+      onMouseMove={event => points.length && nearest(event.clientX, event.currentTarget.getBoundingClientRect())}>
+      <svg width={width} height={height} aria-hidden>
+        {bands.map(item => {
+          const top = clampY(Math.min(item.to, y1)), bottom = clampY(Math.max(item.from, y0));
+          return bottom > top ? <rect key={item.label + item.from} x={margin.left} y={top} width={plotWidth} height={bottom - top} fill={item.color}/> : null;
+        })}
+        <Axes width={width} height={height} margin={margin} xTicks={xTicks} yTicks={yTicks} unit={unit}/>
+        {goals.filter(g => g.value >= y0 && g.value <= y1).map(goal => <g key={goal.label}>
+          <line x1={margin.left} x2={width - margin.right} y1={y(goal.value)} y2={y(goal.value)} className="goal-line"/>
+          <text x={width - margin.right - 4} y={y(goal.value) - 3} textAnchor="end" className="goal-label">{goal.label}</text></g>)}
+        {exact.length > 1 && <path d={exact.map((p, i) => `${i ? 'L' : 'M'}${x(p.time).toFixed(1)},${y(p.value).toFixed(1)}`).join('')}
+          fill="none" stroke="var(--muted)" strokeWidth={1.2} strokeDasharray="3 3"/>}
+        {points.map((p, i) => p.qualifier === '='
+          ? <circle key={p.key} cx={x(p.time)} cy={y(p.value)} r={activeIndex === i ? 6 : 4.5} fill={p.color} stroke="white" strokeWidth={1.5}/>
+          : <circle key={p.key} cx={x(p.time)} cy={y(p.value)} r={activeIndex === i ? 6 : 4.5} fill="white" stroke={p.color} strokeWidth={2}/>)}
+      </svg>
+    </div>
+  </figure>;
+}

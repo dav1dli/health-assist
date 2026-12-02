@@ -132,8 +132,49 @@ Read rules (`clinical.assay_history`, `assay_metrics`, `assay_coverage`):
 | Discovery | Without a metric: the active canonical metrics (`[{canonical_metric}]`); date filters are then refused |
 | Label | Results carry `interpretation: reviewed_transcription_not_numeric_observation_no_visit_merging`; web and CLI label them `source: "intake_assay"` and list them separately from observations (`source: "reviewed_document"`) |
 
-Mappings arrive only through a bundle; there is no propose, decide, apply or revoke
-command (section 10).
+Mappings arrive through a bundle or are made in the web app (Clinical stats › Lab name
+assignments, `health_assist/assay_mapping.py`, functions of `011_assay_write`):
+
+| Write | Rule |
+|---|---|
+| Assign | A person selects lab names (exact contexts) of accepted intake lines and a canonical metric; each context becomes an approved mapping version (the person is proposer and reviewer), reused when an active mapping with the same context and metric exists, and applied to every matching line of the subject, bound to the line's fingerprint |
+| On acceptance | Accepting an intake document applies the active mappings whose context matches its new lines |
+| Revoke | A mapping version can be revoked with a reason; its applications stop counting; nothing is deleted |
+| Imported metric keys | `assay.metric_links` links an imported observation metric key to a canonical metric (one active link per key; revoked links kept) |
+
+Mappings and links are global definitions; applications are per subject. Roles: `user` and
+`admin` assign and revoke; `reader` sees them.
+
+## 5a. Clinical stats (metabolic panel)
+
+`clinical_stats.py` combines, per panel metric, the imported observations (the panel key or a
+linked key; preferred, measured origin, quality `valid`, unit `confirmed`) and the verified
+mapped intake lines (text read strictly: a plain number with an optional `<`, `<=`, `>`, `>=`;
+`4,2` and `4.2` are numbers, `ca. 4` or `4-5` are not). A value is shown in the display unit
+(converted when needed, marked `converted`, the reported value kept); its date is the line's
+collection date, else the accepted document's date. The same day and displayed value from two
+sources is one point with both sources. Left-out values are counted by reason. Limits (`<`,
+`>`) are shown as limits and not classified. Design: [../spec/clinical-stats.md](../spec/clinical-stats.md).
+
+The classification thresholds (`clinical_reference.py`, one table per metric; checked December
+2026) are cut-points of the cited source, never a diagnosis:
+
+| Metric | Display unit (converted from) | Bands | Source |
+|---|---|---|---|
+| HbA1c `lab.hba1c` | % (mmol/mol: × 0.09148 + 2.152) | normal < 5.7 · prediabetes range 5.7–6.4 · diabetes range ≥ 6.5 (mmol/mol: 39, 48, classified in mmol/mol) | ADA Standards of Care 2026 §2 |
+| Fasting glucose `lab.glucose_fasting` | mg/dL (mmol/L × 18.016) | normal < 100 · impaired fasting glucose 100–125 · diabetes range ≥ 126 (mmol/L: 5.6, 7.0) | ADA 2026 §2 |
+| LDL cholesterol `lab.cholesterol_ldl` | mg/dL (mmol/L × 38.67) | optimal < 100 · near optimal · borderline high ≥ 130 · high ≥ 160 · very high ≥ 190; optional goal lines 116 / 100 / 70 / 55 by cardiovascular risk | NCEP ATP III; ESC/EAS 2019, goals unchanged in the 2025 update |
+| Total cholesterol `lab.cholesterol_total` | mg/dL | desirable < 200 · borderline high · high ≥ 240 | NCEP ATP III |
+| HDL cholesterol `lab.cholesterol_hdl` | mg/dL | low < 40 (women < 50, with a recorded sex) · normal · high ≥ 60 | NCEP ATP III; metabolic syndrome criteria |
+| Non-HDL cholesterol `lab.cholesterol_non_hdl` | mg/dL | the LDL cut-points + 30 | NCEP ATP III |
+| Triglycerides `lab.triglycerides` | mg/dL (mmol/L × 88.57) | normal < 150 · borderline high · high ≥ 200 · very high ≥ 500 | NCEP ATP III |
+| eGFR `lab.egfr` | mL/min/1.73 m² | G1 ≥ 90 · G2 · G3a < 60 · G3b < 45 · G4 < 30 · G5 < 15 | KDIGO 2024 |
+| Urine albumin/creatinine `lab.uacr` | mg/g (mg/mmol × 8.84) | A1 < 30 · A2 30–300 · A3 > 300 (mg/mmol: 3, 30) | KDIGO 2024 |
+| hs-CRP `lab.crp_hs` | mg/L (mg/dL × 10) | low < 1 · moderate 1 to < 3 · high ≥ 3 | CDC/AHA 2003 |
+
+Entry points: `GET /api/clinical/stats`, `GET/POST /api/clinical/mappings`,
+`POST /api/clinical/mappings/{id}/versions/{version}/revoke`, `POST /api/clinical/metric-links`,
+`POST /api/clinical/metric-links/{id}/revoke` ([web-app.md](web-app.md) §4.12).
 
 ## 6. Filed-document deletion
 
@@ -426,7 +467,6 @@ entry points: [../intake-guide.md](../intake-guide.md). Former decision paths (`
 | Limit | Detail |
 |---|---|
 | No clinical importer | Clinical observations arrive only by bundle; new documents arrive through intake (§9). The `import_clinical` job kind fails with `not_implemented` |
-| No assay mapping writes | Mappings cannot be proposed, decided, applied or revoked; the `assay_review` lock is registered but unused |
 | Transcription and original are not linked | A bundle-loaded transcription document and the original PDF are separate source files with no link in the schema. The transcription's detail shows no linked observations (they cite the PDF's records), and its "original" is the transcription Markdown file, not the PDF |
 | Intake lab results are not observations | They appear only through reviewed assay mappings, never in coverage, history or summary of observations |
 | No clinical de-duplication | Nothing chooses between duplicate clinical values; reads trust `is_preferred` as stored |

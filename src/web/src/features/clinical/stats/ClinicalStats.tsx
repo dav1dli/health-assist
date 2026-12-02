@@ -1,16 +1,118 @@
-// Clinical › Clinical stats: planned; the design is pending (docs/backlog.md).
+// Clinical › Clinical stats: the metabolic panel (docs/spec/clinical-stats.md). Per metric the
+// values of every report combined (imported reports and mapped intake documents), the latest
+// value with its classification, a chart with the classification bands of the cited source,
+// and the values as a table. Nothing here is a diagnosis; the page says so.
 
-import { BarChart3 } from 'lucide-react';
+import { useState } from 'react';
+import { useApi } from '../../../api/client.ts';
+import { useSession } from '../../../app/context.ts';
 import { Link } from '../../../app/router.tsx';
-import { PageHeader } from '../../../components/States.tsx';
+import { LabChart, type HorizontalBand, type LabPoint } from '../../../components/Chart.tsx';
+import { Async, Badge, Notice, PageHeader } from '../../../components/States.tsx';
+import { formatDay } from '../../../lib/time.ts';
+
+type Band = { lower: string | null; category: string; label: string; tone: Tone };
+type Tone = 'good' | 'warn' | 'bad' | 'info';
+type Source = { kind: 'reviewed_document' | 'intake_document'; document_id: number | null; path?: string | null; filename?: string | null;
+  test_name?: string; result_text?: string; metric?: string };
+type Point = { date: string; qualifier: string; value: string; original: { value: string; unit: string | null }; converted: boolean;
+  category: string | null; category_label: string | null; tone: Tone | null; sources: Source[] };
+export type StatMetric = { key: string; label: string; display_unit: string; decimals: number; bands: Band[]; sex_bands: Record<string, Band[]>;
+  goals: { value: string; label: string }[]; source: { name: string; detail: string; url: string }; note: string; accepted_units: string[];
+  points: Point[]; latest: Point | null; excluded: { reason: string; count: number }[]; sex: string | null; disclaimer: string };
+type Panel = { sex: string | null; metrics: StatMetric[]; disclaimer: string };
+type MappingSummary = { unmapped: unknown[]; observation_metrics: unknown[] };
+
+const BAND_FILL: Record<Tone, string> = { good: 'rgb(35 103 75 / 9%)', warn: 'rgb(139 94 0 / 11%)', bad: 'rgb(164 61 53 / 10%)', info: 'rgb(47 93 134 / 9%)' };
+const POINT: Record<Tone | 'none', string> = { good: '#23674b', warn: '#b07800', bad: '#a43d35', info: '#2f5d86', none: '#65736e' };
+
+function bandsOf(metric: StatMetric): Band[] {
+  return metric.sex && metric.sex_bands[metric.sex] ? metric.sex_bands[metric.sex] : metric.bands;
+}
+
+function chartBands(bands: Band[]): HorizontalBand[] {
+  return bands.map((band, index) => ({
+    from: band.lower === null ? -1e9 : Number(band.lower),
+    to: index + 1 < bands.length ? Number(bands[index + 1].lower) : 1e9,
+    color: BAND_FILL[band.tone], label: band.label }));
+}
+
+function sourceLabel(source: Source): string {
+  if (source.kind === 'intake_document') return source.filename ?? 'intake document';
+  return source.path?.replace(/^.*\//, '') ?? 'imported report';
+}
+
+function SourceLinks({ sources }: { sources: Source[] }) {
+  return <>{sources.map((source, index) => <span key={index}>{index > 0 && ' · '}
+    {source.document_id ? <Link to={`/clinical/documents/${source.document_id}`}>{sourceLabel(source)}</Link> : sourceLabel(source)}</span>)}</>;
+}
+
+function valueText(point: Point, unit: string): string {
+  return `${point.qualifier === '=' ? '' : `${point.qualifier} `}${point.value} ${unit}`;
+}
 
 export default function ClinicalStats() {
+  const session = useSession();
+  const panel = useApi<Panel>('/api/clinical/stats');
+  const mapping = useApi<MappingSummary>('/api/clinical/mappings');
+  const open = mapping.data ? mapping.data.unmapped.length + mapping.data.observation_metrics.length : 0;
   return <div className="page">
-    <PageHeader eyebrow="Clinical" title="Clinical stats" subtitle="Planned"/>
-    <div className="card planned">
-      <BarChart3 size={28} aria-hidden/>
-      <h2>Aggregate clinical views are planned</h2>
-      <p>This screen will summarize lab results across documents once its design is decided. Until then, see each test's history in <Link to="/clinical/labs">Lab results</Link>.</p>
-    </div>
+    <PageHeader eyebrow="Clinical" title="Clinical stats" subtitle="Metabolic health lab values from all your reports, with the classification thresholds of current guidelines."/>
+    <Notice tone="warning">Classification thresholds from the cited sources; <strong>not a diagnosis</strong>. A single value does not establish a
+      condition: guidelines require confirmation, and results need a clinician's interpretation.</Notice>
+    {open > 0 && <Notice>{open} lab {open === 1 ? 'name is' : 'names are'} not assigned to a metric yet, so {open === 1 ? 'its values are' : 'their values are'} not shown.
+      {' '}<Link to="/clinical/stats/mapping">{session.canWrite ? 'Assign lab names' : 'See the lab names'}</Link>.</Notice>}
+    <Async state={panel} loadingLabel="Loading lab values…">{data => {
+      const shown = data.metrics.filter(m => m.points.length);
+      const empty = data.metrics.filter(m => !m.points.length);
+      return <>
+        {!data.sex && data.metrics.some(m => Object.keys(m.sex_bands).length && m.points.length) &&
+          <p className="hint">Biological sex is not set in the Profile: sex-specific thresholds (HDL) use the general values.</p>}
+        {!shown.length && <Notice>No lab values for these metrics yet. Assign lab names from your documents to metrics to see them here.</Notice>}
+        <div className="stat-grid">{shown.map(metric => <MetricCard key={metric.key} metric={metric}/>)}</div>
+        {empty.length > 0 && <p className="muted">No values yet: {empty.map(m => m.label).join(', ')}.</p>}
+        <p className="hint"><Link to="/clinical/stats/mapping">Lab name assignments</Link> · Values per test as recorded: <Link to="/clinical/labs">Lab results</Link>.</p>
+      </>;
+    }}</Async>
   </div>;
+}
+
+function MetricCard({ metric }: { metric: StatMetric }) {
+  const [showGoals, setShowGoals] = useState(false);
+  const [table, setTable] = useState(false);
+  const latest = metric.latest;
+  const bands = bandsOf(metric);
+  const points: LabPoint[] = metric.points.map((p, i) => ({ time: Date.parse(`${p.date}T00:00:00Z`), value: Number(p.value),
+    qualifier: p.qualifier, color: POINT[p.tone ?? 'none'], key: `${p.date}-${i}` }));
+  const byKey = new Map(points.map((p, i) => [p.key, metric.points[i]]));
+  return <section className="card stat-card" aria-labelledby={`stat-${metric.key}`}>
+    <div className="stat-head">
+      <h2 id={`stat-${metric.key}`}>{metric.label}</h2>
+      {latest && <div className="stat-latest">
+        <span className="stat-value">{latest.value}<small> {metric.display_unit}</small></span>
+        {latest.category_label && <Badge tone={latest.tone === 'bad' ? 'bad' : latest.tone === 'warn' ? 'warn' : latest.tone === 'info' ? 'info' : 'good'}>{latest.category_label}</Badge>}
+        <div className="muted">{formatDay(latest.date)} · <SourceLinks sources={latest.sources}/>
+          {latest.converted && <> · converted from {latest.original.value} {latest.original.unit}</>}</div>
+      </div>}
+    </div>
+    <LabChart label={`${metric.label} over time`} unit={metric.display_unit} points={points} bands={chartBands(bands)}
+      goals={showGoals ? metric.goals.map(g => ({ value: Number(g.value), label: g.label })) : []}
+      readout={p => { const v = byKey.get(p.key)!; return <>{formatDay(v.date)} · <strong>{valueText(v, metric.display_unit)}</strong>
+        {v.category_label && <> · {v.category_label}</>}{v.converted && <> · from {v.original.value} {v.original.unit}</>} · <SourceLinks sources={v.sources}/></>; }}/>
+    <div className="stat-legend">{bands.map(band => <span key={band.category} className="legend-item">
+      <i style={{ background: POINT[band.tone] }}/>{band.label}{band.lower !== null && <> ≥ {band.lower}</>}</span>)}
+      <span className="legend-item"><i className="hollow"/>limit (&lt;, &gt;)</span></div>
+    {metric.goals.length > 0 && <label className="check"><input type="checkbox" checked={showGoals} onChange={e => setShowGoals(e.target.checked)}/>
+      Show personal goal lines by cardiovascular risk (ESC/EAS); your clinician determines your risk category.</label>}
+    <p className="hint">Thresholds: <a href={metric.source.url} target="_blank" rel="noreferrer">{metric.source.name}</a> ({metric.source.detail}).
+      {metric.note && <> {metric.note}</>}</p>
+    {metric.excluded.length > 0 && <p className="hint">Not shown: {metric.excluded.map(e => `${e.count} × ${e.reason}`).join('; ')}.</p>}
+    <button type="button" className="link-button" onClick={() => setTable(v => !v)}>{table ? 'Hide' : 'Show'} all {metric.points.length} values</button>
+    {table && <div className="table-scroll"><table className="data-table compact">
+      <thead><tr><th>Date</th><th>Value</th><th>As reported</th><th>Category</th><th>Source</th></tr></thead>
+      <tbody>{[...metric.points].reverse().map((p, i) => <tr key={i}><td>{formatDay(p.date)}</td><td className="value">{valueText(p, metric.display_unit)}</td>
+        <td>{p.original.value} {p.original.unit}{p.converted && <Badge tone="info">converted</Badge>}</td>
+        <td>{p.category_label ?? '—'}</td><td><SourceLinks sources={p.sources}/></td></tr>)}</tbody>
+    </table></div>}
+  </section>;
 }

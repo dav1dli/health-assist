@@ -234,6 +234,20 @@ td .badge, p .badge { margin-left: 4px; }
 .meta-grid .span-2 { grid-column: 1 / -1; }
 .split { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 14px; align-items: start; }
 .pane { min-height: 200px; }
+/* Clinical stats */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 14px; margin: 14px 0; }
+.stat-card { display: grid; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.stat-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 16px; }
+.stat-head h2 { margin: 0; }
+.stat-latest { text-align: right; }
+.stat-value { font-size: 24px; font-weight: 650; }
+.stat-value small { font-size: 13px; font-weight: 400; color: var(--muted); }
+.stat-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.legend-item i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.legend-item i.hollow { border: 2px solid #65736e; background: white; width: 7px; height: 7px; }
+.mapping-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.link-button.small { font-size: 12px; }
 /* Intake */
 .upload-card { margin-bottom: 14px; }
 .dropzone { display: grid; justify-items: center; gap: 4px; padding: 18px; border: 2px dashed var(--line); border-radius: 8px; text-align: center; color: var(--muted); }

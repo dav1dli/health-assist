@@ -125,7 +125,7 @@ def series(conn: psycopg.Connection, subject_key: str, metric: Metric, sex: str 
         shown, normalized = to_display(metric, value, unit)
         if shown is None:
             return skip(f"unit not accepted ({unit or 'none'})")
-        shown = _round(shown, max(metric.decimals, 1))
+        shown = _round(shown, metric.decimals)
         band = classify(metric, value, unit, sex) if qualifier == "=" else None
         key = (day, qualifier, shown)
         point = points.get(key)

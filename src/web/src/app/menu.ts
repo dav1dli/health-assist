@@ -28,7 +28,7 @@ export const MENU: MenuItem[] = [
   { id: 'labs', label: 'Lab results', path: '/clinical/labs', group: 'app', section: 'Clinical', minRole: 'reader', icon: 'labs' },
   { id: 'documents', label: 'Documents', path: '/clinical/documents', group: 'app', section: 'Clinical', minRole: 'reader', icon: 'documents' },
   { id: 'intake', label: 'Intake', path: '/clinical/intake', group: 'app', section: 'Clinical', minRole: 'reader', icon: 'intake' },
-  { id: 'clinical-stats', label: 'Clinical stats', path: '/clinical/stats', group: 'app', section: 'Clinical', minRole: 'reader', icon: 'clinical-stats', planned: true },
+  { id: 'clinical-stats', label: 'Clinical stats', path: '/clinical/stats', group: 'app', section: 'Clinical', minRole: 'reader', icon: 'clinical-stats' },
   { id: 'activity', label: 'Activity', path: '/wellbeing/activity', group: 'app', section: 'Wellbeing', minRole: 'reader', icon: 'activity' },
   { id: 'sleep', label: 'Sleep', path: '/wellbeing/sleep', group: 'app', section: 'Wellbeing', minRole: 'reader', icon: 'sleep' },
   { id: 'body', label: 'Body', path: '/wellbeing/body', group: 'app', section: 'Wellbeing', minRole: 'reader', icon: 'body' },
@@ -45,7 +45,7 @@ export function visibleMenu(role: Role | null | undefined): MenuItem[] {
 }
 
 export type Page = 'overview' | 'labs' | 'lab' | 'documents' | 'document' | 'clinical-stats' | 'activity' | 'sleep'
-  | 'body' | 'profile' | 'intake' | 'intake-detail' | 'data' | 'operations' | 'job' | 'access';
+  | 'body' | 'profile' | 'intake' | 'intake-detail' | 'data' | 'operations' | 'job' | 'access' | 'clinical-mapping';
 
 type RouteDef = { pattern: string; page: Page; menu: string };
 
@@ -58,6 +58,7 @@ export const ROUTES: RouteDef[] = [
   { pattern: '/clinical/documents', page: 'documents', menu: 'documents' },
   { pattern: '/clinical/documents/:id', page: 'document', menu: 'documents' },
   { pattern: '/clinical/stats', page: 'clinical-stats', menu: 'clinical-stats' },
+  { pattern: '/clinical/stats/mapping', page: 'clinical-mapping', menu: 'clinical-stats' },
   { pattern: '/wellbeing/activity', page: 'activity', menu: 'activity' },
   { pattern: '/wellbeing/sleep', page: 'sleep', menu: 'sleep' },
   { pattern: '/wellbeing/body', page: 'body', menu: 'body' },

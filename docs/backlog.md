@@ -13,7 +13,6 @@ Open work, one line per item. Nothing here is implemented. Current behaviour is 
 | Intake conventions in the profile | Per-person, private (database, backups; never Git): e.g. the correct spelling of the person's name (enables `user_authorized_partial_match` for misspelled names), recurring pharmacy or laboratory names; edited in Profile; given to the agent at claim time as the person's instructions, not evidence; "remember for future documents" next to an answer. Generic rules (e.g. the EUR default) stay reviewed repository code |
 | Intake drafting trigger (decide) | Today Hermes drafts on a schedule (`intake-drafting` cron, every 10 minutes, gated by `agent/scripts/intake_pending.py`) or on `/intake_drafting`. Options: (a) run the schedule every minute (no code; up to a minute of delay, the model runs only when open requests change); (b) push: `intake.request_draft()` sends `NOTIFY`, the intake service listens and posts an HMAC-signed request to a Hermes webhook route (`platforms.webhook`, route option `cron_job`) on the agent network, which runs the job at once; the schedule stays as a fallback. (b) needs a `hermes_webhook_secret`, the Hermes route in the registration, and a check of the signing format of Hermes v0.22.2. The web backend never talks to Hermes in either |
 | Import of new device exports | Designed fresh against the current schema; applies the wellbeing defaults, re-import as upsert by source and time range, summary report; uses the midnight split of [reference/wellbeing.md](reference/wellbeing.md) §3.3 |
-| Assay mapping write path | Propose, decide, apply and revoke mappings; today mappings arrive only through bundles ([reference/clinical.md](reference/clinical.md) §5) |
 | Intake lab results as observations | Decide whether accepted intake lab results become numeric observations directly, not only through assay mappings |
 | Transcription ↔ original link | Record at load which PDF a bundle transcription belongs to, so its detail shows linked observations and its original is the PDF |
 | Clinical de-duplication | Preference logic between duplicate clinical values; today `is_preferred` is taken as stored |
@@ -35,7 +34,7 @@ Open work, one line per item. Nothing here is implemented. Current behaviour is 
 
 | Item | Notes |
 |---|---|
-| Clinical stats | Aggregate clinical views in the Clinical menu; the screen is a placeholder |
+| Clinical stats, next | Metabolic panel done ([spec/clinical-stats.md](spec/clinical-stats.md)); this round adds biological sex, waist circumference and the metabolic syndrome checklist. Later: derived values (non-HDL, TG/HDL from the same sample), event markers (treatment, diet), a printable visit summary, out-of-category notices on the Overview, Hermes-suggested lab name assignments |
 | LLM analysis in dashboards | Analysis panels that call the model with bounded read tools |
 | Web chat | Chat panel in the web app alongside Hermes over Telegram |
 | Unused wellbeing endpoints | Keep or drop the wellbeing endpoints the UI does not call ([reference/web-app.md](reference/web-app.md) §4.7) |

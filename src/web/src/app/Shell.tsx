@@ -25,6 +25,7 @@ const PAGES: Record<Page, ComponentType<{ params: Record<string, string> }>> = {
   documents: lazy(() => import('../features/clinical/documents/Documents.tsx')),
   document: lazy(() => import('../features/clinical/documents/DocumentDetail.tsx')),
   'clinical-stats': lazy(() => import('../features/clinical/stats/ClinicalStats.tsx')),
+  'clinical-mapping': lazy(() => import('../features/clinical/stats/Mapping.tsx')),
   activity: lazy(() => import('../features/wellbeing/activity/Activity.tsx')),
   sleep: lazy(() => import('../features/wellbeing/sleep/Sleep.tsx')),
   body: lazy(() => import('../features/wellbeing/body/Body.tsx')),

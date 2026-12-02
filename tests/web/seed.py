@@ -115,6 +115,14 @@ def seed_clinical(env, docs: Path) -> None:
     clinical_fixture.sql(env, "INSERT INTO intake.transcriptions (document_id, version, subject_key, pages, source, actor) "
                               "VALUES (%s, 1, 'default', '[\"Synthetic pending upload\\nGlucose: 5.4 mmol/L\"]', 'person', "
                               "'local:test')", (pending["upload_id"],))
+    # Clinical stats: synthetic metabolic panel values (one in IFCC units, converted for display).
+    panel_file = seed.file("default", "originals/panel.pdf", b"%PDF-1.4 synthetic panel")
+    for index, (metric, value, unit, day) in enumerate((
+            ("lab.hba1c", "5.4", "%", "2022-03-01"), ("lab.hba1c", "40", "mmol/mol", "2023-04-11"),
+            ("lab.hba1c", "6.6", "%", "2024-05-20"), ("lab.cholesterol_ldl", "3.4", "mmol/L", "2023-04-11"),
+            ("lab.cholesterol_ldl", "128", "mg/dL", "2024-05-20"))):
+        seed.observation("default", [seed.record("default", panel_file, f"panel:{index}", day=day)], metric=metric,
+                         value=value, unit=unit, day=day, reference="synthetic")
     alex_file = seed.file("alex", "transcriptions/alex.md", b"# Alex synthetic\n")
     seed.observation("alex", [seed.record("alex", alex_file, "lab:1")], value="4.4", day="2024-07-01")
     seed.document("alex", alex_file, "# Alex synthetic report")
