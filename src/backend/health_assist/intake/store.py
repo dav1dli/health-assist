@@ -200,8 +200,12 @@ def decide(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, exp
     row = _call(conn, "SELECT * FROM intake.decide(%s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (upload_id, subject_key, expected_source, expected_revision, expected_proposal, decision, reason,
                  acknowledge_clarifications, actor))[0]
+    mapped = 0
+    if row["decision"] == "accept":
+        from .. import assay_mapping  # lab lines matching an approved mapping join their metric at once
+        mapped = assay_mapping.apply_for_document(conn, subject_key, upload_id, actor)
     return {"decision_id": row["id"], "document_id": str(row["document_id"]), "revision": row["revision"],
-            "decision": row["decision"], "accepted": row["decision"] == "accept"}
+            "decision": row["decision"], "accepted": row["decision"] == "accept", "lines_mapped": mapped}
 
 
 def file_unverified(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, expected_source: str,
