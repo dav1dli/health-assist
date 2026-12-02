@@ -231,6 +231,22 @@ async function interactions(browser) {
   else console.log('  ✓ user intake upload');
   if (SHOTS) await user.page.screenshot({ path: 'screenshots/user--intake-uploaded.png', fullPage: true });
 
+  // User: the revision history of an upload and the answer boxes for its open questions.
+  const queue = await user.page.evaluate(() => fetch('/api/intake/queue').then(response => response.json()));
+  const revised = queue.items.find(item => item.filename === 'pending-review.pdf');
+  if (!revised) fail('user intake revisions', 'seeded upload not in the queue');
+  else {
+    await visit(user, 'user', 'intake-revisions', `/clinical/intake/${revised.document_id}`, { text: 'Revisions (2)' });
+    if (!(await user.page.getByText('You answered:').count())) fail('user intake revisions', 'answered-but-open question not marked');
+    if (!(await user.page.getByText('still open', { exact: true }).count())) fail('user intake revisions', 'no answer outcome');
+    await user.page.getByRole('button', { name: /Answer the questions/ }).click();
+    const boxes = await user.page.locator('dialog[open] fieldset.answers textarea').count();
+    if (boxes !== 1) fail('user intake answers', `expected 1 answer box, got ${boxes}`);
+    else console.log('  ✓ user intake revisions and answer boxes');
+    if (SHOTS) await user.page.screenshot({ path: 'screenshots/user--intake-answers.png', fullPage: true });
+    await user.page.keyboard.press('Escape');
+  }
+
   // User: a manual measurement, then a profile conflict (someone else saves first).
   await visit(user, 'user', 'body-composition-form', '/wellbeing/body/composition');
   await user.page.getByText('Add a measurement').click();

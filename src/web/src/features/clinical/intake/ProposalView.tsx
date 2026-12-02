@@ -19,6 +19,7 @@ function Quote({ line }: { line: Evidence }) {
 
 export function authorLabel(model: string | undefined): string {
   if (model === 'human_form') return 'written in the form';
+  if (model === 'table_parser') return 'read from a table';
   return model ? `drafted by the agent (${model})` : 'drafted';
 }
 
@@ -33,7 +34,9 @@ export function normalized(payload: Partial<Proposal> | null | undefined): Propo
            pharmacy } as Proposal;
 }
 
-export function ProposalView({ proposal: stored }: { proposal: Proposal }) {
+/** ``stillOpen``: question → the person's answer, for questions answered in the request that
+ * produced this revision but kept open by the agent. */
+export function ProposalView({ proposal: stored, stillOpen }: { proposal: Proposal; stillOpen?: Map<string, string> }) {
   const proposal = normalized(stored);
   const pharmacy = proposal.pharmacy;
   return <div className="proposal">
@@ -46,7 +49,9 @@ export function ProposalView({ proposal: stored }: { proposal: Proposal }) {
     </dl>
     {proposal.summary && <p className="draft-summary"><span className="muted">Draft summary (not evidence): </span>{proposal.summary}</p>}
     {proposal.clarifications.length > 0 && <div className="banner banner-warning" role="note"><strong>Open questions</strong>
-      <ul>{proposal.clarifications.map((text, index) => <li key={index}>{text}</li>)}</ul></div>}
+      <ul>{proposal.clarifications.map((text, index) => <li key={index}>{text}
+        {stillOpen?.get(text) && <div className="muted">You answered: <q>{stillOpen.get(text)}</q> — the agent kept this question open
+          (the answer may contradict the document); answer again or correct it yourself.</div>}</li>)}</ul></div>}
 
     {proposal.laboratories.length > 0 && <><h3>Laboratory results ({proposal.laboratories.length})</h3>
       <div className="table-scroll"><table className="data-table compact">

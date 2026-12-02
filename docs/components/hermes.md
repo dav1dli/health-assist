@@ -57,7 +57,7 @@ replies `[SILENT]` when nothing was pending, so a scheduled run delivers nothing
 | Trigger | How |
 |---|---|
 | On demand | `/intake_drafting` in the Telegram chat (Hermes registers every skill as a command) |
-| Scheduled | `hermes cron create "every 10m" … --skill intake-drafting --monitor-script intake_pending.py --deliver telegram:<chat id>`, created once by the operator ([../deployment-local.md](../deployment-local.md) §8); the monitor script runs first each tick and the agent runs only when the open request ids change |
+| Scheduled | `hermes cron create "every 1m" … --skill intake-drafting --monitor-script intake_pending.py --deliver telegram:<chat id>`, created once by the operator ([../deployment-local.md](../deployment-local.md) §8); the monitor script runs first each tick and the agent runs only when the open request ids change |
 
 Hermes v0.22.2 passes MCP image content to a vision-capable main model as an image part
 (resized to 1568 px on the long side, at most 4 per tool result); without vision it offers

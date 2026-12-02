@@ -167,7 +167,7 @@ Google account.
 
    Renew it the same way before it expires (e.g. monthly from the host crontab; `tailscale
    cert` only fetches a new one when the current one is near expiry). The local-admin listener
-   uses the same pair; on `localhost` the browser then warns about the name, which is expected.
+   uses the same pair; under its LAN name the browser then warns, which is expected (§7.3).
 
 ### 7.2 Google Cloud project
 
@@ -207,8 +207,8 @@ A changed redirect URI takes a few minutes at Google to take effect.
 2. In `.env`:
 
    ```sh
-   HEALTH_PUBLIC_HOST=HOST.TAILNET.ts.net
-   HEALTH_ADMIN_HOST=HOST.TAILNET.ts.net
+   HEALTH_PUBLIC_HOST=HOST.TAILNET.ts.net         # main listener, Google sign-in, also from outside
+   HEALTH_ADMIN_HOST=health.home.lan              # local-admin listener: keep the LAN name you use for it
    HEALTH_HTTPS_PORT=8444                         # or the default 8443; must match the redirect URI
    HEALTH_HTTPS_ALLOW_CIDRS=100.64.0.0/10         # Tailscale addresses; add your LAN, e.g. ,192.168.1.0/24
    HEALTH_GOOGLE_SIGNIN=on
@@ -216,8 +216,12 @@ A changed redirect URI takes a few minutes at Google to take effect.
    COMPOSE_PROFILES=google                        # google,agent if Hermes runs
    ```
 
-   `HEALTH_PUBLIC_HOST` and `HEALTH_ADMIN_HOST` also set the host names the backend accepts;
-   requests under another name are refused.
+   `HEALTH_PUBLIC_HOST` and `HEALTH_ADMIN_HOST` are also the only host names the backend
+   accepts (anything else gets `host_not_allowed`): the main listener under the tailnet name,
+   the local-admin listener under its LAN name. The local-admin listener stays LAN-only
+   (`HEALTH_ADMIN_ALLOW_CIDRS`, private ranges, not the tailnet). Both listeners share one
+   certificate, so with the Tailscale certificate the browser warns on the LAN name, as it does
+   with the self-signed one.
 3. Give each account a role (the allowlist only lets them sign in; without a principal they
    get "no access"), then recreate the front door so it picks up `.env`:
 
@@ -243,7 +247,8 @@ changing one, `docker compose restart oauth2-proxy`.
 | 403 from oauth2-proxy after Google | The account is not in `oauth2_allowed_emails` (exact spelling, lower case). |
 | Signed in, "no access" | No role in Health Assist: `access grant`. |
 | Connection refused or times out | The device is not in the tailnet, or its address is outside `HEALTH_HTTPS_ALLOW_CIDRS`. |
-| Certificate warning | The name used is not `HOST.TAILNET.ts.net`, or the certificate expired (renew, §7.1). |
+| Certificate warning | The name used is not `HOST.TAILNET.ts.net` (expected on the local-admin LAN name), or the certificate expired (renew, §7.1). |
+| `{"error":"host_not_allowed"}` | The name used is neither `HEALTH_PUBLIC_HOST` nor `HEALTH_ADMIN_HOST`. |
 
 oauth2-proxy logs no request or account details by design; to see the error of a failing
 callback, look at `docker compose logs oauth2-proxy` right after it, and check the steps above
@@ -275,7 +280,7 @@ stays silent otherwise):
 
 ```sh
 # host: <chat id> is your Telegram chat with the bot (never commit it)
-docker compose exec hermes hermes cron create "every 10m" "Work through pending intake draft requests." \
+docker compose exec hermes hermes cron create "every 1m" "Work through pending intake draft requests." \
     --name intake-drafting --skill intake-drafting --monitor-script intake_pending.py \
     --deliver telegram:<chat id>
 docker compose exec hermes hermes cron list
@@ -284,6 +289,11 @@ docker compose exec hermes hermes cron list
 `<chat id>` is your own Telegram user id (the private chat with the bot), not the bot's id
 (the number before the colon in the bot token): `TELEGRAM_ALLOWED_USERS` in `/opt/data/.env`
 lists it. Fix a job with `hermes cron edit <job id> --deliver telegram:<chat id>`.
+
+Every minute is cheap: each tick runs only the monitor script (one request to the intake
+service); the model runs only when the open requests change. A job created earlier with
+`every 10m` is changed with `hermes cron edit <job id> --schedule "every 1m"` (`hermes cron list`
+shows the id).
 
 Telegram intake (upload with the caption `intake draft`, `/intake_review`): link your Telegram
 user to a subject once, then see [intake-guide.md](intake-guide.md) §3:

@@ -263,6 +263,7 @@ export type Proposal = {
 export type DraftRequest = {
   id: string; base_revision: number | null; note: string | null; requested_by: string; channel: string; status: string; attempts: number;
   result_revision: number | null; failure_code: string | null; created_at: string; finished_at: string | null;
+  answers?: DraftAnswer[];
 };
 export type IntakeEvent = { event: string; revision: number | null; actor: string; detail: Record<string, unknown>; created_at: string };
 export type IntakeDetail = {
@@ -274,7 +275,20 @@ export type IntakeDetail = {
   decisions: { id: number; revision: number; decision: string; reviewer: string; reason: string; clarifications_acknowledged: boolean; decided_at: string }[];
   review_intents: { revision: number; proposal_sha256: string; choice: 'accept' | 'reject'; created_at: string; telegram_user_id: string; acts_as: string | null }[];
   draft_requests: DraftRequest[]; filed_document?: { id: number; kind: string } | null; events: IntakeEvent[];
-  transcription?: TranscriptionMeta | null;
+  transcription?: TranscriptionMeta | null; revisions?: RevisionEntry[];
+};
+export type DraftAnswer = { question: string; answer: string };
+export type FieldChange = { field: string; before: string | null; after: string | null };
+export type RevisionChanges = {
+  fields: FieldChange[]; lines: { section: string; label: string; change: 'added' | 'removed' | 'changed'; fields: FieldChange[] }[];
+  lines_truncated: boolean; counts: { added: number; removed: number; changed: number; unchanged: number };
+  questions: { resolved: string[]; added: string[]; kept: string[] };
+};
+export type RevisionEntry = {
+  revision: number; sha256: string; created_at: string; author: string | null; actor: string | null;
+  request: { id: string; base_revision: number | null; note: string | null; requested_by: string; channel: string; created_at: string;
+    answers: (DraftAnswer & { outcome: 'resolved' | 'still_open' })[] } | null;
+  changes: RevisionChanges | null;
 };
 export type TranscriptionMeta = { version: number; source: 'model_image' | 'person'; model: string | null; actor: string; created_at: string };
 export type IntakePages = { source_sha256: string; extraction_method: string; pages: string[]; transcription: (TranscriptionMeta & { pages: string[] }) | null };

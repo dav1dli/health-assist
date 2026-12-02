@@ -17,6 +17,7 @@ CARRIED_TABLES = (
     "intake.documents",
     "intake.proposals",
     "intake.draft_requests",
+    "intake.draft_answers",
     "intake.transcriptions",
     "intake.events",
     "intake.decisions",
@@ -70,6 +71,7 @@ ADDED_TABLES = {
     "access.chat_links": "010_intake_chat",
     "assay.metric_links": "011_assay_write",
     "profile.attributes": "012_profile_sex_waist",
+    "intake.draft_answers": "013_intake_answers",
 }
 
 # Subjects are upserted (the baseline seeds 'default'), not required to be empty.

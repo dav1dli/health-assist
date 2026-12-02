@@ -6,7 +6,8 @@ Reads (role ``reader``):
 | Method | Path | Returns |
 |---|---|---|
 | GET | /api/intake/queue | `{items, limit, offset}`; `start,end` (YYYY-MM-DD), `query`≤200, `kind`, `limit` 1-100 (50), `offset` 0-100000 |
-| GET | /api/intake/documents/{id} | upload, latest proposal (hash re-verified), decisions, draft requests, events |
+| GET | /api/intake/documents/{id} | upload, latest proposal (hash re-verified), decisions, draft requests with answers, revision history with changes, events |
+| GET | /api/intake/documents/{id}/revisions/{n} | one earlier revision (payload, hash re-verified) |
 | GET | /api/intake/documents/{id}/pages | the extracted page text (untrusted document content) |
 | GET | /api/intake/documents/{id}/original | the original bytes, hash-verified |
 
@@ -16,7 +17,7 @@ Writes (role ``user``; the actor is the caller's identity):
 |---|---|---|
 | POST | /api/intake/uploads?filename= | the file itself, `application/octet-stream`, at most 10 MiB (201) |
 | POST | /api/intake/documents/{id}/retry-extraction | `{}` |
-| POST | /api/intake/documents/{id}/draft-requests | `{expected_source, base_revision, note, consent: true}` (201) |
+| POST | /api/intake/documents/{id}/draft-requests | `{expected_source, base_revision, note, answers, consent: true}` (201); `answers` `[{question, answer}]` for open questions of the base revision |
 | POST | /api/intake/draft-requests/{id}/cancel | `{}` |
 | POST | /api/intake/documents/{id}/proposals | `{expected_source, expected_revision, proposal}` (at most 512 KiB; 201) |
 | POST | /api/intake/documents/{id}/decisions | `{expected_source, expected_revision, expected_proposal, decision, reason, acknowledge_clarifications}` |
@@ -48,7 +49,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ... import intake
 from ...db import SCHEMA_MISSING_SQLSTATES
-from ...intake import store
+from ...intake import revisions, store
 from ..authorization import Caller, current_caller, require, resolve_subject
 from ..errors import ApiError, schema_not_initialized
 from .profile import IsoDate
@@ -128,6 +129,13 @@ def detail(request: Request, upload_id: uuid.UUID = Path(...), subject: str | No
     return _run(request, "web_read", lambda conn: intake.detail(conn, _need(subject), upload_id))
 
 
+@read_router.get("/documents/{upload_id}/revisions/{number}")
+def revision(request: Request, upload_id: uuid.UUID = Path(...), number: int = Path(..., ge=1, le=100000),
+             subject: str | None = Depends(resolve_subject)):
+    """One stored revision (payload and hash check), e.g. to compare with the latest."""
+    return _run(request, "web_read", lambda conn: revisions.revision(conn, _need(subject), upload_id, number))
+
+
 @read_router.get("/documents/{upload_id}/pages")
 def pages(request: Request, upload_id: uuid.UUID = Path(...), subject: str | None = Depends(resolve_subject)):
     """``{source_sha256, extraction_method, pages}``: the extracted text, untrusted content."""
@@ -155,10 +163,16 @@ class Empty(Strict):
     pass
 
 
+class AnswerIn(Strict):
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field("", max_length=store.NOTE_MAX)
+
+
 class DraftRequestIn(Strict):
     expected_source: SHA256
     base_revision: int | None = Field(None, ge=1)
     note: str | None = Field(None, max_length=store.NOTE_MAX)
+    answers: list[AnswerIn] = Field(default_factory=list, max_length=store.ANSWERS_MAX)
     consent: Literal[True] = Field(description="The requester agrees to send the page text to the configured model.")
 
 
@@ -216,10 +230,11 @@ def retry_extraction(body_in: Empty, request: Request, upload_id: uuid.UUID = Pa
 @write_router.post("/documents/{upload_id}/draft-requests", status_code=201)
 def request_draft(body_in: DraftRequestIn, request: Request, upload_id: uuid.UUID = Path(...),
                   subject: str | None = Depends(resolve_subject), caller: Caller = Depends(current_caller)):
-    """Ask the agent to draft (no base) or revise the latest revision, with an optional note."""
+    """Ask the agent to draft (no base) or revise the latest revision, with an optional note and
+    answers to the base revision's open questions."""
     return _run(request, "web_write", lambda conn: store.request_draft(
         conn, _need(subject), upload_id, body_in.expected_source, body_in.base_revision, body_in.note, "web",
-        caller.identity.key))
+        caller.identity.key, answers=[item.model_dump() for item in body_in.answers]))
 
 
 @write_router.post("/draft-requests/{request_id}/cancel")

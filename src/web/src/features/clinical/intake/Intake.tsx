@@ -9,6 +9,7 @@ import type { IntakeItem, IntakeStatus, UploadResult } from '../../../api/types.
 import { useSession } from '../../../app/context.ts';
 import { Link, setQuery, useLocation } from '../../../app/router.tsx';
 import { Async, Badge, Notice, PageHeader } from '../../../components/States.tsx';
+import { seenRevision } from '../../../lib/seen.ts';
 import { dateTime } from '../../../lib/format.ts';
 import { formatDay } from '../../../lib/time.ts';
 
@@ -63,6 +64,8 @@ export default function Intake() {
           <td><Link to={`/clinical/intake/${item.document_id}`}><strong>{item.title ?? item.filename}</strong></Link><br/><small className="muted">{item.filename}</small></td>
           <td>{item.display_date ? formatDay(item.display_date) : '—'}</td><td>{item.kind?.replace(/_/g, ' ') ?? '—'}</td><td>{item.revision ?? '—'}</td>
           <td><Badge tone={STATUS[item.status]?.tone ?? 'neutral'}>{STATUS[item.status]?.label ?? item.status}</Badge>
+            {item.revision !== null && (seenRevision(item.document_id) ?? 0) < item.revision && item.status !== 'drafting'
+              && item.status !== 'draft_requested' && <Badge tone="info">new revision</Badge>}
             {item.clarification_count > 0 && <Badge tone="warn">{item.clarification_count} open questions</Badge>}
             {item.review_intent_count > 0 && <Badge tone="info">Telegram choice to confirm</Badge>}</td>
           <td>{dateTime(item.received_at)}</td></tr>)}</tbody>

@@ -188,6 +188,7 @@ def test_every_registered_route_declares_a_requirement(settings):
         # Intake: reads require reader, writes user (test_intake_web.py).
         ("GET", "/api/intake/queue"): {"reader"}, ("GET", "/api/intake/documents/{upload_id}"): {"reader"},
         ("GET", "/api/intake/documents/{upload_id}/pages"): {"reader"},
+        ("GET", "/api/intake/documents/{upload_id}/revisions/{number}"): {"reader"},
         ("GET", "/api/intake/documents/{upload_id}/original"): {"reader"},
         ("POST", "/api/intake/uploads"): {"user"},
         ("POST", "/api/intake/documents/{upload_id}/retry-extraction"): {"user"},

@@ -188,3 +188,65 @@ def test_boundary_refusals(intake):
                                                        "params": {"name": "intake_claim_draft",
                                                                   "arguments": {"request_id": None, "subject": "x"}}})
     assert unknown.json()["error"]["code"] == -32602
+
+
+def test_answers_to_open_questions_reach_the_agent(env, settings, web, intake):
+    """The person answers an open question in the web; the agent gets the answer with its
+    claim, resolves the question in the next revision, and the history shows it."""
+    page = ["SYNTHETIC RECEIPT TWO", "TOTAL 12,50", "Examplol 12,50"]
+    created = ok(web.post("/api/intake/uploads", params={"filename": "receipt-two.pdf"}, content=text_pdf([page]),
+                          headers={**USER, "Content-Type": "application/octet-stream"}), 201)
+    doc, source = created["document_id"], created["sha256"]
+    with jobs.Worker(settings, actor="worker:test") as worker:
+        assert worker.run_next().state == "succeeded"
+    mcp = Mcp(intake)
+    ok(web.post(f"/api/intake/documents/{doc}/draft-requests", headers=USER,
+                json={"expected_source": source, "consent": True}), 201)
+    claim = mcp.call("intake_claim_draft")["data"]
+    assert claim["answers"] == []
+    proposal = {"document_type": "pharmacy_receipt", "title": "Synthetic receipt two", "summary": "",
+                "pharmacy": {"page": 1, "source_text": "TOTAL 12,50", "total_price": "12.50", "items": []},
+                "clarifications": ["Is the product name complete?"]}
+    first = mcp.call("intake_propose", request_id=claim["request_id"], proposal=proposal)["data"]
+    detail = ok(web.get(f"/api/intake/documents/{doc}", headers=USER))
+    questions = detail["proposal"]["payload"]["clarifications"]
+    assert len(questions) == 2 and questions[0] == "Is the product name complete?"  # plus the EUR default
+
+    # Answers: only for open questions of the base revision; empty boxes are left out.
+    refused = web.post(f"/api/intake/documents/{doc}/draft-requests", headers=USER, json={
+        "expected_source": source, "base_revision": 1, "consent": True,
+        "answers": [{"question": "Something else?", "answer": "yes"}]})
+    assert refused.status_code == 409 and refused.json()["error"] == "stale_view"
+    nothing = web.post(f"/api/intake/documents/{doc}/draft-requests", headers=USER, json={
+        "expected_source": source, "base_revision": 1, "consent": True,
+        "answers": [{"question": questions[0], "answer": "  "}]})
+    assert nothing.status_code == 409 and nothing.json()["error"] == "intake_refused"
+    request = ok(web.post(f"/api/intake/documents/{doc}/draft-requests", headers=USER, json={
+        "expected_source": source, "base_revision": 1, "consent": True, "note": None,
+        "answers": [{"question": questions[0], "answer": "Yes, it is complete"},
+                    {"question": questions[1], "answer": "EUR is right"}]}), 201)
+    detail = ok(web.get(f"/api/intake/documents/{doc}", headers=USER))
+    assert detail["draft_requests"][-1]["answers"][1] == {"question": questions[1], "answer": "EUR is right"}
+
+    # The agent sees the answers, resolves the first question and keeps the currency question open.
+    claim = mcp.call("intake_claim_draft")["data"]
+    assert claim["request_id"] == request["id"] and claim["base_revision"] == 1
+    assert [a["answer"] for a in claim["answers"]] == ["Yes, it is complete", "EUR is right"]
+    revised = {**claim["base_proposal"], "title": "Synthetic receipt two (revised)", "clarifications": [questions[1]]}
+    revised.pop("extraction_model", None)
+    second = mcp.call("intake_propose", request_id=claim["request_id"], expected_revision=1, proposal=revised)["data"]
+    assert second["revision"] == 2 and second["sha256"] != first["sha256"]
+
+    history = ok(web.get(f"/api/intake/documents/{doc}", headers=USER))["revisions"]
+    assert [item["revision"] for item in history] == [2, 1]
+    latest = history[0]
+    assert latest["request"]["id"] == request["id"] and latest["actor"]
+    assert [(a["answer"], a["outcome"]) for a in latest["request"]["answers"]] == [
+        ("Yes, it is complete", "resolved"), ("EUR is right", "still_open")]
+    assert latest["changes"]["questions"] == {"resolved": [questions[0]], "added": [], "kept": [questions[1]]}
+    assert {"field": "title", "before": "Synthetic receipt two", "after": "Synthetic receipt two (revised)"} \
+        in latest["changes"]["fields"]
+    assert history[1]["changes"] is None and history[1]["request"]["answers"] == []
+    earlier = ok(web.get(f"/api/intake/documents/{doc}/revisions/1", headers=USER))
+    assert earlier["revision"] == 1 and earlier["hash_verified"] and earlier["payload"]["title"] == "Synthetic receipt two"
+    assert web.get(f"/api/intake/documents/{doc}/revisions/9", headers=USER).status_code == 404

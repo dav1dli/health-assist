@@ -28,6 +28,7 @@ from .view import IntakeError, IntegrityFailure, UploadNotFound
 Channel = Literal["web", "telegram", "cli"]
 Decision = Literal["accept", "reject", "defer"]
 NOTE_MAX = 1000
+ANSWERS_MAX = model.CLARIFICATIONS_MAX
 REASON_MAX = 2000
 
 
@@ -120,15 +121,41 @@ def _request(row: dict) -> dict:
 
 def request_draft(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID, expected_source: str,
                   base_revision: int | None, note: str | None, channel: Channel, actor: str,
-                  request_id: uuid.UUID | None = None) -> dict:
+                  request_id: uuid.UUID | None = None, answers: list[dict] | None = None) -> dict:
     """Ask the agent to draft (``base_revision`` None) or revise the latest revision. The
-    caller has obtained the requester's consent to send the page text to the model."""
+    caller has obtained the requester's consent to send the page text to the model.
+
+    ``answers`` (revisions only): ``[{question, answer}]``, each question an open question of
+    the base revision exactly as written there; empty answers are left out (013_intake_answers)."""
     if note is not None and len(note.strip()) > NOTE_MAX:
         raise Refused(f"the note is limited to {NOTE_MAX} characters")
-    row = _call(conn, "SELECT * FROM intake.request_draft(%s, %s, %s, %s, %s, %s, %s, %s)",
-                (request_id or uuid.uuid4(), upload_id, subject_key, expected_source, base_revision, note, channel,
-                 actor))[0]
+    if answers:
+        if len(answers) > ANSWERS_MAX:
+            raise Refused(f"at most {ANSWERS_MAX} answers")
+        for item in answers:
+            if len((item.get("answer") or "").strip()) > NOTE_MAX:
+                raise Refused(f"an answer is limited to {NOTE_MAX} characters")
+        row = _call(conn, "SELECT * FROM intake.request_revision(%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                    (request_id or uuid.uuid4(), upload_id, subject_key, expected_source, base_revision, note,
+                     Jsonb([{"question": item["question"], "answer": item.get("answer") or ""} for item in answers]),
+                     channel, actor))[0]
+    else:
+        row = _call(conn, "SELECT * FROM intake.request_draft(%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (request_id or uuid.uuid4(), upload_id, subject_key, expected_source, base_revision, note, channel,
+                     actor))[0]
     return _request(row)
+
+
+def answers_of(conn: psycopg.Connection, request_ids: list) -> dict[str, list[dict]]:
+    """``{request id: [{question, answer}]}`` in the order given."""
+    if not request_ids:
+        return {}
+    rows = conn.execute("SELECT request_id, question, answer FROM intake.draft_answers WHERE request_id = ANY(%s) "
+                        "ORDER BY request_id, position", (list(request_ids),)).fetchall()
+    result: dict[str, list[dict]] = {}
+    for row in rows:
+        result.setdefault(str(row["request_id"]), []).append({"question": row["question"], "answer": row["answer"]})
+    return result
 
 
 def cancel_draft(conn: psycopg.Connection, subject_key: str, request_id: uuid.UUID, actor: str) -> dict:

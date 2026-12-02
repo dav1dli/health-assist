@@ -115,6 +115,23 @@ def seed_clinical(env, docs: Path) -> None:
     clinical_fixture.sql(env, "INSERT INTO intake.transcriptions (document_id, version, subject_key, pages, source, actor) "
                               "VALUES (%s, 1, 'default', '[\"Synthetic pending upload\\nGlucose: 5.4 mmol/L\"]', 'person', "
                               "'local:test')", (pending["upload_id"],))
+    # A second revision from the agent answering a revision request with answers: one question
+    # resolved, one kept open (the Intake review shows the history and the answered state).
+    clinical_fixture.sql(env, "INSERT INTO intake.proposals (document_id, revision, subject_key, sha256, payload) "
+                              "VALUES (%s, 2, 'default', %s, %s)",
+                         (pending["upload_id"], "e" * 64, json.dumps({
+                             "document_type": "laboratory", "title": "Synthetic pending (revised)",
+                             "document_date": "2024-08-01", "extraction_model": "synthetic-model",
+                             "clarifications": ["Is the unit mmol/L?"]})))
+    request_id = "00000000-0000-4000-8000-00000000a002"
+    clinical_fixture.sql(env, "INSERT INTO intake.draft_requests (id, document_id, subject_key, base_revision, note, "
+                              "requested_by, channel, consent_at, status, claimed_by, claimed_at, attempts, "
+                              "result_revision, finished_at) VALUES (%s, %s, 'default', 1, 'synthetic note', "
+                              "'local:test', 'web', now(), 'proposed', 'agent:test', now(), 1, 2, now())",
+                         (request_id, pending["upload_id"]))
+    clinical_fixture.sql(env, "INSERT INTO intake.draft_answers (request_id, position, subject_key, question, answer) "
+                              "VALUES (%s, 1, 'default', 'Which laboratory?', 'Synthetic Lab'), "
+                              "(%s, 2, 'default', 'Is the unit mmol/L?', 'Yes')", (request_id, request_id))
     # Clinical stats: synthetic metabolic panel values (one in IFCC units, converted for display).
     panel_file = seed.file("default", "originals/panel.pdf", b"%PDF-1.4 synthetic panel")
     for index, (metric, value, unit, day) in enumerate((

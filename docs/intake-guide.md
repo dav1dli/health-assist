@@ -48,7 +48,7 @@ Open the upload. Then either:
 
 - **Ask the agent to draft…**: tick the consent box (the page images and text go to Hermes's
   configured model), optionally add a note ("only page 2 has results"). Hermes picks it up on
-  its next scheduled run (every 10 minutes) or at once when you send `/intake_drafting` in
+  its next scheduled run (every minute) or at once when you send `/intake_drafting` in
   Telegram. It first writes down what each page says (*Read from image*), then drafts the facts
   with quotes, and reports in Telegram.
 - **Write it myself**: the form. Every line needs a quote copied exactly from the text read from
@@ -87,12 +87,20 @@ medications, pharmacy sale and items — each with its page and quote, and the *
 - If Hermes misread something on the page, **Correct the text** (left pane) and save: a new
   version. A draft quoting the earlier version can then not be accepted; correct the draft or ask
   for a revision.
-- **Answer open questions** with **Ask the agent to revise…**: write the answers in the note
-  ("Q1: the date is the sale date; Q2: the price is 383,80"). Hermes writes a new revision that
-  applies them and drops the answered questions. Or **Correct it myself**: fix the values and
-  delete the answered questions in the form.
-- Each new revision replaces the previous one for review; the History (bottom of the page) lists
-  every step with who did it.
+- **Answer the open questions** with **Answer the questions / ask the agent to revise…**: one box
+  per open question; answer the ones you can and leave the others empty, optionally add a note
+  for anything else. Your answers are recorded as yours, not as document evidence. Hermes writes
+  a new revision that applies each answer and removes the questions it settles; a question it
+  keeps (e.g. your answer contradicts what is printed) stays with **You answered: …** under it,
+  and the dialog shows your earlier answer next to it. Or **Correct it myself**: fix the values
+  and delete the answered questions in the form.
+- When a revision from the agent arrives, the page shows **Revision N from the agent is ready**
+  with what changed (also when you come back later; the queue marks it **new revision**).
+- **Revisions** (below the review) lists every revision: who wrote it, the request it answers
+  (note and answers, each marked *resolved* or *still open*) and what changed against the one
+  before — fields, lines added, removed or changed (old → new), questions resolved and new.
+  **view** shows an earlier revision; only the latest can be accepted. The History (bottom of
+  the page) lists every step with who did it.
 
 ### 2.4 Decide
 
@@ -137,7 +145,7 @@ docker compose run --rm hermes-register
 docker compose up -d hermes
 docker compose exec hermes hermes mcp test intake
 # the scheduled drafting run (your own Telegram user id, not the bot's)
-docker compose exec hermes hermes cron create "every 10m" "Work through pending intake draft requests." \
+docker compose exec hermes hermes cron create "every 1m" "Work through pending intake draft requests." \
     --name intake-drafting --skill intake-drafting --monitor-script intake_pending.py \
     --deliver telegram:<your user id>
 # link your Telegram user to a subject (who you act as in the audit: a Google account

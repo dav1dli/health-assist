@@ -166,7 +166,7 @@ def _upload_only(conn, subject_key: str, upload_id: uuid.UUID) -> dict:
                        else "extraction_failed" if row["status"] == "failed" else "extracting"),
             "discarded": row["failure_code"] == "discarded",
             "failure_code": row["failure_code"], "channel": row["channel"], "original_verified": None,
-            "accepted": None, "proposal": None, "decisions": [], "review_intents": [], "draft_requests": [],
+            "accepted": None, "proposal": None, "decisions": [], "review_intents": [], "draft_requests": [], "revisions": [],
             "events": _events(conn, upload_id)}
 
 
@@ -176,8 +176,9 @@ def _events(conn, upload_id: uuid.UUID) -> list[dict]:
 
 
 def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> dict:
-    """Upload metadata, latest proposal (hash re-verified), decisions, draft requests, events
-    and chat review intents. Page text: ``pages``."""
+    """Upload metadata, latest proposal (hash re-verified), decisions, draft requests (with
+    their answers), the revision history with changes (``revisions.history``), events and chat
+    review intents. Page text: ``pages``."""
     conn.execute("SET LOCAL statement_timeout = '5s'")
     try:
         row = _active_upload(conn, subject_key, upload_id,
@@ -215,12 +216,17 @@ def detail(conn: psycopg.Connection, subject_key: str, upload_id: uuid.UUID) -> 
         "ORDER BY version DESC LIMIT 1", (upload_id,)).fetchone()
     if proposal is not None:
         proposal["hash_verified"] = model.stored_hash_matches(proposal["payload"], proposal["sha256"])
+    from . import revisions
+    from .store import answers_of
+    answers = answers_of(conn, [r["id"] for r in requests])
     return {
         "document_id": str(row["id"]), "source_sha256": row["sha256"], "filename": row["filename"],
         "media_type": row["media_type"], "bytes": len(original), "page_count": len(pages),
         "extraction_method": row["extraction_method"], "received_at": row["received_at"],
         "original_verified": True, "accepted": accepted, "proposal": proposal, "decisions": decisions,
-        "review_intents": intents, "draft_requests": [{**r, "id": str(r["id"])} for r in requests],
+        "review_intents": intents,
+        "draft_requests": [{**r, "id": str(r["id"]), "answers": answers.get(str(r["id"]), [])} for r in requests],
+        "revisions": revisions.history(conn, upload_id),
         "filed_document": filed, "discarded": discarded, "transcription": transcription,
         "events": _events(conn, upload_id),
     }

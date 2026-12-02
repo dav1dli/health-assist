@@ -15,7 +15,7 @@ them. Nothing secret is printed.
 The scheduled run is created by the operator, who knows the Telegram chat id (never stored
 in this repository):
 
-    hermes cron create "every 10m" "Work through pending intake draft requests." \
+    hermes cron create "every 1m" "Work through pending intake draft requests." \
         --name intake-drafting --skill intake-drafting --monitor-script intake_pending.py \
         --deliver telegram:<chat id>
 """

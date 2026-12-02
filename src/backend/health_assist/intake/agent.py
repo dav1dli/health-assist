@@ -16,7 +16,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import model, render
-from .store import InvalidProposal, Refused, _call, current_transcription
+from .store import InvalidProposal, Refused, _call, answers_of, current_transcription
 
 PENDING_MAX = 10
 FAILURE_CODES = ("unreadable", "not_a_medical_document", "needs_clearer_original")
@@ -55,7 +55,8 @@ def _claimed(conn: psycopg.Connection, request_id: uuid.UUID, actor: str) -> dic
 
 def claim(conn: psycopg.Connection, request_id: uuid.UUID | None, actor: str) -> dict | None:
     """Claim the given open request (or the oldest). What the agent needs to start: the
-    upload's name, type and page count, the note, the base revision's proposal when
+    upload's name, type and page count, the note and the person's answers to open questions
+    (``[{question, answer}]``, person statements, not evidence), the base revision's proposal when
     revising, and the current transcription version. None when nothing is open."""
     row = _call(conn, "SELECT * FROM intake.claim_draft(%s, %s)", (request_id, actor))[0]
     if row["id"] is None:
@@ -69,7 +70,8 @@ def claim(conn: psycopg.Connection, request_id: uuid.UUID | None, actor: str) ->
     transcription = current_transcription(conn, claimed["document_id"])
     return {"request_id": str(claimed["id"]), "document_id": str(claimed["document_id"]),
             "filename": claimed["filename"], "media_type": claimed["media_type"],
-            "page_count": len(claimed["pages"]), "note": claimed["note"], "attempt": claimed["attempts"],
+            "page_count": len(claimed["pages"]), "note": claimed["note"],
+            "answers": answers_of(conn, [claimed["id"]]).get(str(claimed["id"]), []), "attempt": claimed["attempts"],
             "lease_until": claimed["lease_until"], "base_revision": claimed["base_revision"],
             "base_proposal": base["payload"] if base else None,
             "transcription_version": transcription[0] if transcription else None,

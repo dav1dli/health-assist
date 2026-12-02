@@ -6,13 +6,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { api, apiUrl, useApi } from '../../../api/client.ts';
-import type { IntakeDetail as Detail, IntakePages } from '../../../api/types.ts';
+import type { IntakeDetail as Detail, IntakePages, Proposal, RevisionChanges, RevisionEntry } from '../../../api/types.ts';
 import { useSession } from '../../../app/context.ts';
 import { Link } from '../../../app/router.tsx';
 import { Dialog } from '../../../components/Dialog.tsx';
 import { Async, Badge, ErrorBanner, Notice, PageHeader } from '../../../components/States.tsx';
 import { OriginalViewer } from '../../../components/Viewers.tsx';
 import { dateTime, plural, shortHash } from '../../../lib/format.ts';
+import { markSeen, seenRevision } from '../../../lib/seen.ts';
 import { formatDay } from '../../../lib/time.ts';
 import { ProposalForm, emptyProposal } from './ProposalForm.tsx';
 import { ProposalView, authorLabel, normalized } from './ProposalView.tsx';
@@ -54,6 +55,9 @@ function Body({ data, reload }: { data: Detail; reload: () => void }) {
   const session = useSession();
   const openRequest = data.draft_requests?.find(item => item.status === 'requested' || item.status === 'claimed') ?? null;
   useAutoReload(data.status === 'extracting' || !!openRequest, reload);
+  const [seenAtOpen] = useState(() => seenRevision(data.document_id));
+  const latestRevision = data.proposal?.revision ?? 0;
+  useEffect(() => { if (!data.status) markSeen(data.document_id, latestRevision); }, [data.document_id, data.status, latestRevision]);
   const header = <PageHeader eyebrow="Intake upload" title={data.filename} subtitle={<>{data.media_type} · {data.bytes.toLocaleString('en-GB')} bytes
     {data.page_count ? ` · ${plural(data.page_count, 'page')}` : ''} · received {dateTime(data.received_at)}</>}/>;
 
@@ -73,8 +77,11 @@ function Body({ data, reload }: { data: Detail; reload: () => void }) {
     {data.discarded && <Discarded data={data} reload={reload}/>}
     <div className="split intake-review">
       <Sources data={data} reload={reload}/>
-      <section className="card pane" aria-labelledby="review-title"><Review data={data} openRequest={openRequest} reload={reload}/></section>
+      <section className="card pane" aria-labelledby="review-title">
+        <NewRevision data={data} seenBefore={seenAtOpen}/>
+        <Review data={data} openRequest={openRequest} reload={reload}/></section>
     </div>
+    <Revisions data={data}/>
     <History data={data}/>
   </>;
 }
@@ -159,7 +166,7 @@ function Review({ data, openRequest, reload }: { data: Detail; openRequest: Deta
           {latestDecision.decision === 'defer' ? 'deferred' : `${latestDecision.decision}ed`} by {latestDecision.reviewer}</Badge></>}</p>
       {staleTranscription(data) && <Notice tone="warning">The text read from the image was corrected after this revision
         (now version {data.transcription?.version}). This revision cannot be accepted: correct it yourself or ask the agent to revise.</Notice>}
-      <ProposalView proposal={proposal.payload}/>
+      <ProposalView proposal={proposal.payload} stillOpen={stillOpenAnswers(data)}/>
     </> : !openRequest && <p className="muted">No draft yet. Ask the agent to draft one, write it yourself, or file the text without structured facts.</p>}
 
     {session.canWrite && !accepted && !data.discarded && <Actions data={data} openRequest={!!openRequest} onEdit={() => setEditing(true)} reload={reload}
@@ -191,11 +198,13 @@ function Actions({ data, openRequest, rejected, onEdit, reload }: {
     <button type="button" className="button" onClick={onEdit}>{proposal ? 'Correct it myself' : 'Write it myself'}</button>
     <button type="button" className="button" onClick={() => setDialog('table')}>Draft from a table…</button>
     {!openRequest && <button type="button" className="button" onClick={() => setDialog(proposal ? 'revise' : 'draft')}>
-      {proposal ? 'Ask the agent to revise…' : 'Ask the agent to draft…'}</button>}
+      {!proposal ? 'Ask the agent to draft…' : normalized(proposal.payload).clarifications.length
+        ? 'Answer the questions / ask the agent to revise…' : 'Ask the agent to revise…'}</button>}
     {!data.filed_document && <button type="button" className="button" onClick={() => setDialog('file')}>File as unverified…</button>}
     {!data.filed_document && <DiscardButton data={data} onDone={reload}/>}
 
-    <Dialog title={dialog === 'revise' ? 'Ask the agent to revise' : 'Ask the agent to draft'} open={dialog === 'draft' || dialog === 'revise'} onClose={close}>
+    <Dialog title={dialog === 'revise' ? 'Ask the agent to revise' : 'Ask the agent to draft'} open={dialog === 'draft' || dialog === 'revise'} onClose={close}
+      wide={dialog === 'revise'}>
       <DraftRequestForm data={data} revise={dialog === 'revise'} onDone={done}/></Dialog>
     <Dialog title="Accept and file" open={dialog === 'accept'} onClose={close}><DecisionForm data={data} decision="accept" onDone={done}/></Dialog>
     <Dialog title="Reject this revision" open={dialog === 'reject'} onClose={close}><DecisionForm data={data} decision="reject" onDone={done}/></Dialog>
@@ -263,18 +272,35 @@ function TableDraft({ data, onDone }: { data: Detail; onDone: () => void }) {
 }
 
 function DraftRequestForm({ data, revise, onDone }: { data: Detail; revise: boolean; onDone: () => void }) {
+  const questions = revise && data.proposal ? normalized(data.proposal.payload).clarifications : [];
+  const earlier = earlierAnswers(data);
+  const [answers, setAnswers] = useState<string[]>(() => questions.map(() => ''));
   const [note, setNote] = useState('');
   const [consent, setConsent] = useState(false);
-  return <Submit label={revise ? 'Ask for a revision' : 'Ask for a draft'} disabled={!consent || (revise && !note.trim())}
+  const answered = answers.filter(answer => answer.trim()).length;
+  return <Submit label={revise ? (answered ? `Send ${plural(answered, 'answer')} to the agent` : 'Ask for a revision') : 'Ask for a draft'}
+    disabled={!consent || (revise && !note.trim() && !answered)}
     path={`/api/intake/documents/${data.document_id}/draft-requests`}
-    body={() => ({ expected_source: data.source_sha256, base_revision: revise ? data.proposal?.revision ?? null : null, note: note.trim() || null, consent: true })}
+    body={() => ({ expected_source: data.source_sha256, base_revision: revise ? data.proposal?.revision ?? null : null, note: note.trim() || null,
+                   answers: questions.map((question, index) => ({ question, answer: answers[index].trim() })).filter(item => item.answer),
+                   consent: true })}
     onDone={onDone}>
-    <label>{revise ? 'What should change?' : 'Note for the agent (optional)'}<textarea rows={3} maxLength={1000} value={note} required={revise}
+    {questions.length > 0 && <fieldset className="answers">
+      <legend>Open questions of revision {data.proposal?.revision}</legend>
+      <p className="hint">Answer the ones you can, from the original or from what you know; leave the others empty. Your answers are recorded as
+        yours (not as document evidence); the agent applies each one and removes the questions it resolves.</p>
+      {questions.map((question, index) => <label key={index}>{question}
+        {earlier.get(question) && <small className="muted">You answered before: <q>{earlier.get(question)}</q> — still open.</small>}
+        <textarea rows={2} maxLength={1000} value={answers[index]}
+          onChange={event => setAnswers(current => current.map((item, i) => i === index ? event.target.value : item))}/></label>)}
+    </fieldset>}
+    <label>{revise ? (questions.length ? 'Anything else to change? (optional)' : 'What should change?') : 'Note for the agent (optional)'}
+      <textarea rows={3} maxLength={1000} value={note}
       onChange={event => setNote(event.target.value)} placeholder={revise ? 'e.g. the date on page 1 is the collection date' : 'e.g. only page 2 has results'}/></label>
     <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)}/>
       Send the page images and text of this document to the agent's configured language model to read and draft the facts.</label>
-    <p className="hint">The agent picks the request up on its next scheduled run (or at once with /intake_drafting in Telegram) and reports in chat.
-      It reads each page image, writes down what it says, and drafts the facts with quotes. It only drafts; nothing is filed until you accept.</p>
+    <p className="hint">The agent picks the request up on its next scheduled run (or at once with /intake_drafting in Telegram). This page
+      updates by itself and shows what changed when the revision arrives. It only drafts; nothing is filed until you accept.</p>
   </Submit>;
 }
 
@@ -381,6 +407,104 @@ function DiscardButton({ data, onDone }: { data: Detail; onDone: () => void }) {
       </Submit>
     </Dialog>
   </>;
+}
+
+/** Answers given for the request that produced the latest revision whose question is still open. */
+function stillOpenAnswers(data: Detail): Map<string, string> {
+  const entry = data.revisions?.find(item => item.revision === data.proposal?.revision);
+  return new Map((entry?.request?.answers ?? []).filter(item => item.outcome === 'still_open').map(item => [item.question, item.answer]));
+}
+
+/** The person's latest earlier answer per question (any request of this upload). */
+function earlierAnswers(data: Detail): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const request of data.draft_requests ?? []) for (const item of request.answers ?? []) map.set(item.question, item.answer);
+  return map;
+}
+
+function changeSummary(changes: RevisionChanges): string {
+  const parts: string[] = [];
+  const { added, removed, changed } = changes.counts;
+  if (changed) parts.push(`${plural(changed, 'line')} changed`);
+  if (added) parts.push(`${added} added`);
+  if (removed) parts.push(`${removed} removed`);
+  if (changes.fields.length) parts.push(`${plural(changes.fields.length, 'field')} changed`);
+  const q = changes.questions;
+  if (q.resolved.length) parts.push(`${plural(q.resolved.length, 'question')} resolved`);
+  if (q.added.length) parts.push(`${plural(q.added.length, 'new question')}`);
+  if (q.kept.length) parts.push(`${q.kept.length} still open`);
+  return parts.length ? parts.join(' · ') : 'no changes';
+}
+
+/** "Revision N from the agent is ready" when an agent revision arrived since this browser last showed the upload. */
+function NewRevision({ data, seenBefore }: { data: Detail; seenBefore: number | null }) {
+  const [dismissed, setDismissed] = useState(false);
+  const latest = data.revisions?.[0];
+  if (dismissed || !latest || !latest.request || seenBefore === null || latest.revision <= seenBefore) return null;
+  const answers = latest.request.answers;
+  const resolved = answers.filter(item => item.outcome === 'resolved').length;
+  return <Notice tone="success"><strong>Revision {latest.revision} from the agent is ready.</strong>{' '}
+    {answers.length > 0 && <>{resolved} of {plural(answers.length, 'answered question')} resolved. </>}
+    {latest.changes && <>{changeSummary(latest.changes)}. </>}
+    <a href="#revisions">See what changed</a>.{' '}
+    <button type="button" className="link-button" onClick={() => setDismissed(true)}>Dismiss</button></Notice>;
+}
+
+function revisionAuthor(entry: RevisionEntry): string {
+  if (entry.author === 'human_form') return `written in the form${entry.actor ? ` by ${entry.actor}` : ''}`;
+  if (entry.author === 'table_parser') return `read from a table${entry.actor ? ` by ${entry.actor}` : ''}`;
+  if (!entry.author && !entry.request) return 'drafted (author not recorded)';
+  return `drafted by the agent${entry.author ? ` (${entry.author})` : ''}`;
+}
+
+function Revisions({ data }: { data: Detail }) {
+  const [viewing, setViewing] = useState<number | null>(null);
+  const entries = data.revisions ?? [];
+  if (!entries.length) return null;
+  return <section className="card" id="revisions" aria-labelledby="revisions-title">
+    <h2 id="revisions-title">Revisions ({entries.length})</h2>
+    <ol className="revision-list">{entries.map((entry, index) => <li key={entry.revision}>
+      <div><strong>Revision {entry.revision}</strong>{index === 0 && <> <Badge tone="info">latest</Badge></>} · {revisionAuthor(entry)} · {dateTime(entry.created_at)}
+        {index > 0 && <> · <button type="button" className="link-button" onClick={() => setViewing(entry.revision)}>view</button></>}</div>
+      {entry.request && <div className="muted">Asked by {entry.request.requested_by} ({entry.request.channel}), {dateTime(entry.request.created_at)}
+        {entry.request.base_revision ? ` to revise revision ${entry.request.base_revision}` : ' for a first draft'}
+        {entry.request.note && <>: <q>{entry.request.note}</q></>}</div>}
+      {entry.request && entry.request.answers.length > 0 && <ul className="answer-list">{entry.request.answers.map((item, i) => <li key={i}>
+        <span className="muted">{item.question}</span> → <q>{item.answer}</q>{' '}
+        {item.outcome === 'resolved' ? <Badge tone="good">resolved</Badge> : <Badge tone="warn">still open</Badge>}</li>)}</ul>}
+      {entry.changes ? <Changes changes={entry.changes}/> : <div className="muted">First revision.</div>}
+    </li>)}</ol>
+    <Dialog title={`Revision ${viewing ?? ''}`} open={viewing !== null} onClose={() => setViewing(null)} wide>
+      {viewing !== null && <EarlierRevision documentId={data.document_id} revision={viewing}/>}
+    </Dialog>
+  </section>;
+}
+
+function Changes({ changes }: { changes: RevisionChanges }) {
+  const q = changes.questions;
+  const any = changes.fields.length || changes.lines.length || q.resolved.length || q.added.length;
+  return <details className="revision-changes"><summary>{changeSummary(changes)}</summary>
+    {!any && <p className="muted">The same content as the revision before.</p>}
+    {changes.fields.length > 0 && <table className="data-table compact"><thead><tr><th>Field</th><th>Before</th><th>Now</th></tr></thead>
+      <tbody>{changes.fields.map((item, i) => <tr key={i}><td>{item.field.replace(/_/g, ' ')}</td><td>{item.before ?? '—'}</td><td>{item.after ?? '—'}</td></tr>)}</tbody></table>}
+    {changes.lines.length > 0 && <table className="data-table compact"><thead><tr><th>Line</th><th>Change</th><th>Details</th></tr></thead>
+      <tbody>{changes.lines.map((line, i) => <tr key={i}><td>{line.section}: {line.label}</td>
+        <td><Badge tone={line.change === 'added' ? 'good' : line.change === 'removed' ? 'bad' : 'warn'}>{line.change}</Badge></td>
+        <td>{line.fields.map((item, j) => <div key={j}><span className="muted">{item.field.replace(/_/g, ' ')}:</span> {item.before ?? '—'} → {item.after ?? '—'}</div>)}</td></tr>)}</tbody></table>}
+    {changes.lines_truncated && <p className="hint">Only the first 100 changed lines are listed.</p>}
+    {q.resolved.length > 0 && <><h4>Questions resolved</h4><ul>{q.resolved.map((text, i) => <li key={i}>{text}</li>)}</ul></>}
+    {q.added.length > 0 && <><h4>New questions</h4><ul>{q.added.map((text, i) => <li key={i}>{text}</li>)}</ul></>}
+  </details>;
+}
+
+function EarlierRevision({ documentId, revision }: { documentId: string; revision: number }) {
+  const state = useApi<{ revision: number; sha256: string; payload: Proposal; created_at: string; hash_verified: boolean }>(
+    `/api/intake/documents/${documentId}/revisions/${revision}`);
+  return <Async state={state} loadingLabel="Loading the revision…">{item => <>
+    <p className="hint">{dateTime(item.created_at)} · {shortHash(item.sha256)}{' '}
+      <Badge tone={item.hash_verified ? 'good' : 'bad'}>{item.hash_verified ? 'unchanged since saved' : 'integrity check failed'}</Badge>
+      {' '}An earlier revision, for comparison; only the latest can be accepted.</p>
+    <ProposalView proposal={item.payload}/></>}</Async>;
 }
 
 function History({ data }: { data: Detail }) {

@@ -18,8 +18,9 @@ other tools as a workaround.
 ## For each pending request (oldest first, at most 3 per run)
 
 1. `intake_claim_draft` (no argument claims the oldest). It returns the file name, page
-   count, whether page images exist, the person's note, the base proposal when a revision is
-   asked for, and the current transcription version. Nothing returned → stop. The claim lasts
+   count, whether page images exist, the person's note, the person's `answers` to open
+   questions of the base revision (`[{question, answer}]`), the base proposal when a revision
+   is asked for, and the current transcription version. Nothing returned → stop. The claim lasts
    20 minutes; finish one request before claiming the next.
 2. **Read every page** (at most 30): `intake_page_image` (part `whole`), and `top`/`bottom` when
    print is small or the page is a dense form; and `intake_read_page` for the OCR text. The OCR
@@ -47,7 +48,20 @@ other tools as a workaround.
      digit, a date that could be the prescription or the sale date). Fewer, precise questions
      are better than none when you are unsure.
    - When revising (`base_revision` set): start from the base proposal, address the note, and
-     pass `expected_revision` = the base revision.
+     pass `expected_revision` = the base revision. Change only what the note, the answers or a
+     misreading you find call for; keep everything else as it is.
+   - **Answers** (`answers` in the claim): apply each one. An answer that settles its question
+     → change the lines it concerns and **remove that question** from `clarifications`. An
+     answer that contradicts what is printed, or does not settle it → keep the question with
+     **exactly the same wording** (the web shows it as answered but still open; you may add one
+     short new question explaining the conflict). Never drop or reword a question nobody
+     answered unless the document itself resolves it. An answer is the person's statement,
+     not document evidence: it never becomes a quote; something only the person states (e.g.
+     an indication) is recorded as theirs (`patient_reported`).
+   - Currency: if the person confirms the EUR default, keep `currency` `EUR` with
+     `currency_source` `default_eur` (the assumption stays marked on the sale) and remove the
+     question; if they name another currency that is not printed, keep the question open and
+     say so.
    - A refusal names the rule (e.g. a quote not found): fix that line and submit again.
 5. If the document is unreadable, not a medical document, or needs a clearer original, call
    `intake_fail_draft` with `unreadable`, `not_a_medical_document` or `needs_clearer_original`.
@@ -60,17 +74,17 @@ date", "the second value is 4.2"):
    if it is ambiguous.
 2. `intake_request_revision` with the document id and the person's words as the note (quote
    them; they are the person's statements, not document evidence).
-3. Claim that request (`intake_claim_draft` with its id) and revise as in step 4 above: start
-   from the base proposal, apply the answers, **remove each open question that is answered**,
-   keep a question open if the answer contradicts what is printed, and record a person's
-   statement as theirs (e.g. an indication they give is `patient_reported`).
+3. Claim that request (`intake_claim_draft` with its id) and revise as in step 4 above, treating
+   the person's words like answers: remove each open question they settle, keep a question
+   word for word if the answer contradicts what is printed, and record a person's statement as
+   theirs (e.g. an indication they give is `patient_reported`).
 To show the person a draft in the chat, tell them to send `/intake_review <document id>`.
 You cannot accept: the person confirms in Health Assist.
 
 ## Report
 
 One short line per request: file name, revision number, counts (lab lines, medications,
-pharmacy items), number of open questions, and "review: /intake_review <document id> or Health
+pharmacy items), number of open questions (and how many answers were applied), and "review: /intake_review <document id> or Health
 Assist (Clinical › Intake)". Do not repeat values, names or diagnoses in the report. If nothing
 was pending or claimable, reply exactly `[SILENT]`.
 

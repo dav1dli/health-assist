@@ -175,7 +175,7 @@ A new reviewed skill (read-only mount like the others) replaces the drafting hal
 > clarifications, "review in the web app". Say nothing about values beyond that.
 
 Triggers, both running the same skill:
-- **Scheduled:** `hermes cron create "every 10m" … --skill intake-drafting --monitor-script
+- **Scheduled:** `hermes cron create "every 1m" … --skill intake-drafting --monitor-script
   <check>` where the check script prints the open request ids (from the intake service), so
   the agent runs only when they change; the result is delivered to the operator's Telegram
   chat (`--deliver telegram:<chat id>`, entered by the operator, never in the repository).
@@ -183,6 +183,27 @@ Triggers, both running the same skill:
 
 The web shows the request status live, so whichever trigger runs it, the user sees
 `draft_requested` → `drafting` → a new revision or `draft_failed`.
+
+### 6.5 Answers to open questions and the revision history
+
+The open questions of a revision (`clarifications`) are answered one by one in the web, not in
+a free-text note. **Answer the questions / ask the agent to revise…** shows one box per open
+question of the latest revision and an optional note. The answers are stored with the
+revision request in `intake.draft_answers` (013; question text exactly as in the base proposal,
+answer ≤ 1000 characters, empty boxes left out) by `intake.request_revision()`, which refuses an
+answer to a question that is not open in the base revision (409 stale view) and a request
+with neither an answer nor a note. The agent gets them with its claim (`answers`); the skill
+applies each, removes the questions it settles and keeps an unsettled question word for word.
+
+The detail API returns the revision history (`revisions`, computed, nothing stored): per
+revision its author (`extraction_model`, actor of the `proposed` event), the request it answers
+(note; answers with `outcome` `resolved` when the question is gone, else `still_open`) and the
+changes against the revision before (`intake/revisions.py`: top-level and pharmacy fields,
+lines paired by name and date and listed as added, removed or changed with old → new values,
+questions resolved, added and kept). `GET …/revisions/{n}` returns an earlier revision. The
+page announces an agent revision that arrived since the browser last showed the upload
+(revision number kept in the browser's local storage, no content), marks it in the queue and
+shows answered-but-open questions under the question.
 
 ## 7. Delivery
 

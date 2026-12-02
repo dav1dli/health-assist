@@ -262,6 +262,16 @@ td .badge, p .badge { margin-left: 4px; }
 .draft-summary { font-size: 13px; }
 td.quote { font-size: 12px; max-width: 260px; overflow-wrap: anywhere; }
 .intake-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; padding-top: 12px; border-top: 1px solid var(--line); }
+.answers { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin: 0 0 12px; display: grid; gap: 10px; }
+.answers legend { font-weight: 600; padding: 0 4px; }
+.answers label { display: grid; gap: 5px; }
+.answers label small { display: block; font-weight: normal; }
+.revision-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 14px; }
+.revision-list > li { padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.revision-list > li:last-child { border-bottom: 0; }
+.answer-list { margin: 4px 0; }
+.revision-changes summary { cursor: pointer; margin-top: 4px; }
+.revision-changes h4 { margin: 10px 0 4px; font-size: 0.9rem; }
 .proposal-form { display: grid; gap: 10px; }
 .proposal-form > label { display: grid; gap: 5px; }
 .form-row { position: relative; display: grid; gap: 8px; margin: 0; padding: 12px 40px 12px 12px; border: 1px solid var(--line); border-radius: 8px; }
