@@ -142,33 +142,112 @@ docker compose restart proxy
 
 ## 7. Google sign-in
 
-1. In the Google Cloud console create an OAuth client of type "Web application" with the
-   authorized redirect URI `https://HEALTH_PUBLIC_HOST:HEALTH_HTTPS_PORT/oauth2/callback`
-   (exactly as browsers reach the main listener; Google requires a real domain name for
-   non-localhost redirect URIs).
-2. Store the secret and the allowed accounts:
+The main listener with Google sign-in, reached from your devices over a private network. The
+steps below use [Tailscale](https://tailscale.com/) (the host and every device in the same
+tailnet); a LAN name with your own certificate works the same way. Google never needs to reach
+the host: the browser carries the redirect, so a name that resolves only inside the tailnet is
+fine. Placeholders: `HOST.TAILNET.ts.net` is the host's MagicDNS name, `you@example.com` your
+Google account.
+
+### 7.1 Host name and certificate (Tailscale)
+
+1. Install Tailscale on the host and on each device, sign them in to the same tailnet. In the
+   Tailscale admin console › DNS enable **MagicDNS** and **HTTPS certificates**. The host's
+   full name is shown there (`HOST.TAILNET.ts.net`); `tailscale status` lists it too.
+2. Fetch a certificate (Let's Encrypt, valid 90 days) into the secrets directory and give it to
+   the operator account like the other secrets:
+
+   ```sh
+   # host, repository root
+   sudo tailscale cert --cert-file private/secrets/tls.crt --key-file private/secrets/tls.key HOST.TAILNET.ts.net
+   sudo chown "$(id -u):$(id -g)" private/secrets/tls.crt private/secrets/tls.key
+   chmod 600 private/secrets/tls.crt private/secrets/tls.key
+   docker compose restart proxy
+   ```
+
+   Renew it the same way before it expires (e.g. monthly from the host crontab; `tailscale
+   cert` only fetches a new one when the current one is near expiry). The local-admin listener
+   uses the same pair; on `localhost` the browser then warns about the name, which is expected.
+
+### 7.2 Google Cloud project
+
+In the [Google Cloud console](https://console.cloud.google.com/) create (or pick) a project,
+then open **Google Auth Platform**:
+
+1. **Branding:** app name (e.g. "Health Assist"), user support email and developer contact
+   email. No logo or app domain is needed while the app stays in testing.
+2. **Audience:** user type **External**, publishing status **Testing**. Under **Test users**
+   add every Google account that may sign in (at most 100). In testing only these accounts can
+   pass Google's consent screen; there is no Google verification and nothing to publish.
+3. **Data access:** no scopes need to be added; Health Assist asks only for `openid` and
+   `email`, which need no verification.
+4. **Clients › Create client:** type **Web application**, any name. **Authorized JavaScript
+   origins:** none. **Authorized redirect URIs:** exactly
+   `https://HOST.TAILNET.ts.net:HEALTH_HTTPS_PORT/oauth2/callback` (the name and port the
+   browser uses; a port other than 443 is part of the URI). Create, then copy the **client ID**
+   and the **client secret** (`GOCSPX-…`). Download the JSON if offered; keep it only outside the
+   repository or under `private/`, and delete it once the secret is stored.
+
+A changed redirect URI takes a few minutes at Google to take effect.
+
+### 7.3 Secrets, settings, accounts
+
+1. Store the client secret **without a trailing newline** and the allowed accounts (one per
+   line). These are the outer gate: an account must be a Google test user, be in this file and
+   have a role in Health Assist.
 
    ```sh
    # host
    ( umask 077
-     printf '%s\n' '<client secret>' > private/secrets/oauth2_client_secret
+     printf '%s' '<client secret>' > private/secrets/oauth2_client_secret
      printf '%s\n' you@example.com partner@example.com > private/secrets/oauth2_allowed_emails )
+   docker compose run --rm tools secrets status     # every file: present (0600)
    ```
 
-3. In `.env`: `HEALTH_GOOGLE_SIGNIN=on`, `HEALTH_GOOGLE_CLIENT_ID=<client id>`,
-   `COMPOSE_PROFILES=google` (add `,agent` if Hermes runs).
-4. Give each account a role (the allowlist only lets them sign in; without a principal they
-   get "no access"):
+2. In `.env`:
+
+   ```sh
+   HEALTH_PUBLIC_HOST=HOST.TAILNET.ts.net
+   HEALTH_ADMIN_HOST=HOST.TAILNET.ts.net
+   HEALTH_HTTPS_PORT=8444                         # or the default 8443; must match the redirect URI
+   HEALTH_HTTPS_ALLOW_CIDRS=100.64.0.0/10         # Tailscale addresses; add your LAN, e.g. ,192.168.1.0/24
+   HEALTH_GOOGLE_SIGNIN=on
+   HEALTH_GOOGLE_CLIENT_ID=<client id>.apps.googleusercontent.com
+   COMPOSE_PROFILES=google                        # google,agent if Hermes runs
+   ```
+
+   `HEALTH_PUBLIC_HOST` and `HEALTH_ADMIN_HOST` also set the host names the backend accepts;
+   requests under another name are refused.
+3. Give each account a role (the allowlist only lets them sign in; without a principal they
+   get "no access"), then recreate the front door so it picks up `.env`:
 
    ```sh
    # host
    docker compose run --rm tools access grant you@example.com --role admin
    docker compose run --rm tools access grant partner@example.com --role user --subject default
-   docker compose up -d proxy oauth2-proxy
+   docker compose up -d
    ```
 
-Sign in at `https://HEALTH_PUBLIC_HOST:HEALTH_HTTPS_PORT/`. A role change applies within 30
-seconds; `access revoke EMAIL` disables an account (kept for the audit).
+Sign in at `https://HOST.TAILNET.ts.net:HEALTH_HTTPS_PORT/` from a device in the tailnet, on Wi-Fi
+or mobile data. A role change applies within 30 seconds; `access revoke EMAIL` disables an
+account (kept for the audit). oauth2-proxy reads its secret files only at start: after
+changing one, `docker compose restart oauth2-proxy`.
+
+### 7.4 Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Google: "Error 400: redirect_uri_mismatch" | The redirect URI in the client differs from the URL used (name, port, `https`). Fix it in Clients, wait a few minutes. |
+| Google: "Access blocked … has not completed the Google verification process" | The account is not a test user (Audience). |
+| 500 at `/oauth2/callback` | Google refused the token exchange: the client secret file has a trailing newline, quotes or `\r`, or belongs to another client. Rewrite it with `printf '%s'`, `docker compose restart oauth2-proxy`, retry in a private window. |
+| 403 from oauth2-proxy after Google | The account is not in `oauth2_allowed_emails` (exact spelling, lower case). |
+| Signed in, "no access" | No role in Health Assist: `access grant`. |
+| Connection refused or times out | The device is not in the tailnet, or its address is outside `HEALTH_HTTPS_ALLOW_CIDRS`. |
+| Certificate warning | The name used is not `HOST.TAILNET.ts.net`, or the certificate expired (renew, §7.1). |
+
+oauth2-proxy logs no request or account details by design; to see the error of a failing
+callback, look at `docker compose logs oauth2-proxy` right after it, and check the steps above
+before changing any logging.
 
 ## 8. Hermes agent
 

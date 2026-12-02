@@ -147,8 +147,8 @@ basic-auth or user headers passed; request and auth logging off. Redirect URL:
 | `oauth2_client_secret`, `oauth2_allowed_emails` | `private/secrets` | Written by the operator (Google sign-in only) |
 
 Backups carry the TLS pair, the htpasswd and the three `oauth2_*` files; proxy tokens are
-generated per host ([bundles-and-backups.md](bundles-and-backups.md)). Setup steps for Google:
-[../deployment-local.md](../deployment-local.md).
+generated per host ([bundles-and-backups.md](bundles-and-backups.md)). Setup steps for Google (Google Auth Platform, Tailscale certificate, troubleshooting):
+[../deployment-local.md](../deployment-local.md) §7.
 
 ## 4. How to run and test it
 
