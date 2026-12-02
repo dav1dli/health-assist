@@ -27,17 +27,30 @@ type Overview = {
 
 const day = (value: string | null) => (value ? formatDay(value) : '—');
 
+/** The comparable form of a printed unit (same rules as the backend's normalize_unit). */
+function normalUnit(unit: string | null | undefined): string {
+  return (unit ?? '').toLowerCase().replace(/\s/g, '').replace(/,/g, '.').replace(/²/g, '2')
+    .replace(/(krea|creat|kreatinin|creatinine)$/, '').replace(/^mg\/100ml$/, 'mg/dl');
+}
+
+/** Whether every one of the units can be converted by the panel metric (unknown metrics: yes). */
+function unitsFit(panel: Overview['panel'], key: string, units: (string | null)[]): boolean {
+  const metric = panel.find(p => p.key === key);
+  return !metric || units.every(unit => metric.accepted_units.includes(normalUnit(unit)));
+}
+
 function contextDetail(context: Context): string {
   return [context.laboratory, context.specimen, context.method, context.reference_text && `ref. ${context.reference_text}`]
     .filter(Boolean).join(' · ');
 }
 
-function MetricPicker({ panel, value, onChange }: { panel: Overview['panel']; value: string; onChange: (value: string) => void }) {
+function MetricPicker({ panel, value, onChange, units = [] }: { panel: Overview['panel']; value: string; onChange: (value: string) => void;
+  units?: (string | null)[] }) {
   const known = panel.some(p => p.key === value);
   return <span className="inline-controls">
     <select value={known ? value : value ? 'other' : ''} onChange={e => onChange(e.target.value === 'other' ? 'lab.' : e.target.value)} aria-label="Metric">
       <option value="">choose a metric…</option>
-      {panel.map(p => <option key={p.key} value={p.key}>{p.label} ({p.display_unit})</option>)}
+      {panel.map(p => <option key={p.key} value={p.key}>{p.label} ({p.accepted_units.join(' or ')}){units.length && !unitsFit(panel, p.key, units) ? ' — unit does not match' : ''}</option>)}
       <option value="other">another metric (key)…</option>
     </select>
     {!known && value && <input aria-label="Metric key" value={value} pattern="[a-z][a-z0-9_.]*" onChange={e => onChange(e.target.value.trim())}/>}
@@ -55,11 +68,7 @@ export default function Mapping() {
 }
 
 function Body({ data, canWrite, reload }: { data: Overview; canWrite: boolean; reload: () => void }) {
-  const unitFit = (group: Group, key: string) => {
-    const metric = data.panel.find(p => p.key === key);
-    const unit = (group.context.unit ?? '').toLowerCase().replace(/\s/g, '').replace(',', '.').replace('²', '2');
-    return !metric || metric.accepted_units.some(u => unit.startsWith(u));
-  };
+  const unitFit = (group: Group, key: string) => unitsFit(data.panel, key, [group.context.unit]);
   return <>
     <section className="card" aria-labelledby="unmapped-title">
       <h2 id="unmapped-title">Lab names from your documents ({data.unmapped.length})</h2>
@@ -71,7 +80,9 @@ function Body({ data, canWrite, reload }: { data: Overview; canWrite: boolean; r
     </section>
     <section className="card" aria-labelledby="imported-title">
       <h2 id="imported-title">Imported report metrics ({data.observation_metrics.length})</h2>
-      <p className="hint">Metrics from imported reports whose name is not one of the panel metrics. Link one to a panel metric to combine it.</p>
+      <p className="hint">Tests from imported reports that are not panel metrics. Most are simply other tests (e.g. serum creatinine,
+        which is not the urine albumin/creatinine ratio) and need no link. Link one only when it is the same measurement as a panel metric,
+        under another name; the unit must match.</p>
       {data.observation_metrics.length ? <table className="data-table compact">
         <thead><tr><th>Metric</th><th>Units</th><th>Values</th><th>Dates</th>{canWrite && <th>Link to</th>}</tr></thead>
         <tbody>{data.observation_metrics.map(row => <ObservationRow key={row.metric} row={row} panel={data.panel} canWrite={canWrite} reload={reload}/>)}</tbody>
@@ -131,10 +142,12 @@ function UnmappedTable({ data, canWrite, reload, unitFit }: { data: Overview; ca
     </table></div>
     {canWrite && <form className="inline-form mapping-form" onSubmit={submit}>
       <span>{selected.length} selected → </span>
-      <MetricPicker panel={data.panel} value={metric} onChange={setMetric}/>
+      <MetricPicker panel={data.panel} value={metric} onChange={setMetric} units={selected.map(g => g.context.unit)}/>
       <button type="submit" className="button primary" disabled={busy || !selected.length || !/^[a-z][a-z0-9_.]*$/.test(metric)}>{busy ? 'Assigning…' : 'Assign'}</button>
     </form>}
-    {misfit.length > 0 && <p className="hint">Unit {misfit.map(g => `“${g.context.unit ?? 'none'}”`).join(', ')} is not one the metric converts; those values would be listed as “unit not accepted”, not drawn.</p>}
+    {misfit.length > 0 && <p className="banner banner-warning">Unit {misfit.map(g => `“${g.context.unit ?? 'none'}”`).join(', ')} does not match this metric
+      ({data.panel.find(p => p.key === metric)?.accepted_units.join(' or ')}). A different unit usually means a different test (e.g. creatinine in
+      mg/dL is not the albumin/creatinine ratio in mg/g); those values would be left out as “unit not accepted”.</p>}
     {error !== null && <ErrorBanner error={error} title="Not assigned."/>}
   </>;
 }
@@ -150,10 +163,15 @@ function ObservationRow({ row, panel, canWrite, reload }: { row: Overview['obser
       reload();
     } catch (caught) { setError(caught); }
   };
-  return <tr><td><code>{row.metric}</code></td><td>{row.units.filter(Boolean).join(', ') || '—'}</td><td>{row.count}</td>
+  const units = row.units.filter(Boolean);
+  const misfit = !!metric && !unitsFit(panel, metric, units.length ? units : [null]);
+  return <tr><td><code>{row.metric}</code></td><td>{units.join(', ') || '—'}</td><td>{row.count}</td>
     <td>{day(row.first_date)} – {day(row.last_date)}</td>
-    {canWrite && <td><MetricPicker panel={panel} value={metric} onChange={setMetric}/>{' '}
-      <button type="button" className="button small" disabled={!/^[a-z][a-z0-9_.]*$/.test(metric) || metric === row.metric} onClick={() => void link()}>Link</button>
+    {canWrite && <td><MetricPicker panel={panel} value={metric} onChange={setMetric} units={units.length ? units : [null]}/>{' '}
+      <button type="button" className="button small" disabled={!/^[a-z][a-z0-9_.]*$/.test(metric) || metric === row.metric || misfit}
+        onClick={() => void link()}>Link</button>
+      {misfit && <p className="hint">Unit {units.join(', ') || 'none'} does not match this metric
+        ({panel.find(p => p.key === metric)?.accepted_units.join(' or ')}): probably a different test. Not linked.</p>}
       {error !== null && <ErrorBanner error={error}/>}</td>}</tr>;
 }
 
