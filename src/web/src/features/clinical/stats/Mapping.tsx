@@ -1,7 +1,9 @@
 // Clinical › Clinical stats › Lab name assignments (docs/spec/clinical-stats.md §3). Lab lines of
 // accepted intake documents join a metric through a mapping of their exact context (test name,
 // unit, specimen, method, laboratory, reference text); imported reports through a link of their
-// metric key. Assign once; later documents with the same lab name join on acceptance.
+// metric key. Known panel test names with a fitting unit, and names assigned before with the same
+// unit, are assigned automatically when a document is accepted (§3.1); the rest is listed here
+// with the reason, and what needs a decision is marked.
 
 import { useMemo, useState, type FormEvent } from 'react';
 import { ArrowLeft } from 'lucide-react';
@@ -9,23 +11,35 @@ import { api, useApi } from '../../../api/client.ts';
 import { useSession } from '../../../app/context.ts';
 import { Link } from '../../../app/router.tsx';
 import { Dialog } from '../../../components/Dialog.tsx';
-import { Async, Badge, ErrorBanner, PageHeader } from '../../../components/States.tsx';
-import { dateTime } from '../../../lib/format.ts';
+import { Async, Badge, ErrorBanner, Notice, PageHeader } from '../../../components/States.tsx';
+import { dateTime, plural } from '../../../lib/format.ts';
 import { formatDay } from '../../../lib/time.ts';
 
 type Context = { alias: string; unit: string | null; specimen: string | null; method: string | null; laboratory: string | null; reference_text: string | null };
+export type GroupStatus = 'assign' | 'needs_decision' | 'revoked' | 'other';
 type Group = { context: Context; count: number; first_date: string | null; last_date: string | null;
+  status: GroupStatus; suggested: string | null; hint: string;
   examples: { result_text: string; date: string | null; filename: string; document_id: string }[];
   existing: { mapping_id: string; version: number; canonical_metric: string }[] };
 type Overview = {
   unmapped: Group[];
+  needs_decision: number;
   observation_metrics: { metric: string; units: string[]; count: number; first_date: string | null; last_date: string | null }[];
-  mappings: { mapping_id: string; version: number; canonical_metric: string; context: Context; reviewer: string; decided_at: string; applied_count: number }[];
+  mappings: { mapping_id: string; version: number; canonical_metric: string; context: Context; reviewer: string; decided_at: string; applied_count: number;
+    created_in: string | null; basis: string | null }[];
   links: { id: number; observation_metric: string; canonical_metric: string; created_by: string; created_at: string }[];
   panel: { key: string; label: string; display_unit: string; accepted_units: string[] }[];
 };
 
 const day = (value: string | null) => (value ? formatDay(value) : '—');
+
+const STATUS: Record<GroupStatus, { label: string; tone: 'warn' | 'info' | 'neutral' }> = {
+  needs_decision: { label: 'needs your decision', tone: 'warn' },
+  assign: { label: 'can be assigned automatically', tone: 'info' },
+  revoked: { label: 'assignment revoked', tone: 'neutral' },
+  other: { label: 'no graph', tone: 'neutral' },
+};
+const ORDER: Record<GroupStatus, number> = { needs_decision: 0, assign: 1, revoked: 2, other: 3 };
 
 /** The comparable form of a printed unit (same rules as the backend's normalize_unit). */
 function normalUnit(unit: string | null | undefined): string {
@@ -69,12 +83,19 @@ export default function Mapping() {
 
 function Body({ data, canWrite, reload }: { data: Overview; canWrite: boolean; reload: () => void }) {
   const unitFit = (group: Group, key: string) => unitsFit(data.panel, key, [group.context.unit]);
+  const automatic = data.unmapped.filter(g => g.status === 'assign').reduce((sum, g) => sum + g.count, 0);
   return <>
+    {data.needs_decision > 0 && <Notice tone="warning">{plural(data.needs_decision, 'lab value')} from your documents could not be assigned
+      automatically and {data.needs_decision === 1 ? 'needs' : 'need'} your decision (marked below), e.g. a name that does not say which
+      assay it is, or a unit the metric does not accept.</Notice>}
+    {canWrite && automatic > 0 && <AutoAssign count={automatic} reload={reload}/>}
     <section className="card" aria-labelledby="unmapped-title">
       <h2 id="unmapped-title">Lab names from your documents ({data.unmapped.length})</h2>
       <p className="hint">Each row is one exact way a lab reported a test: name, unit and, when printed, laboratory, specimen, method and
-        reference range. Assign the rows that measure the same thing to one metric. Only the same unit family is combined; values are
-        read exactly as written (&lt; and &gt; stay limits; text that is not a plain number is left out).</p>
+        reference range. Known names of the Clinical stats metrics with a fitting unit, and names you assigned before with the same unit,
+        are assigned automatically when a document is accepted. What is left is listed here with the reason. Assign the rows that
+        measure the same thing to one metric; tests without a graph (e.g. ferritin) need nothing. Values are read exactly as written
+        (&lt; and &gt; stay limits; text that is not a plain number is left out).</p>
       {data.unmapped.length ? <UnmappedTable data={data} canWrite={canWrite} reload={reload} unitFit={unitFit}/>
         : <p className="muted">Every lab name from your accepted documents is assigned.</p>}
     </section>
@@ -95,7 +116,9 @@ function Body({ data, canWrite, reload }: { data: Overview; canWrite: boolean; r
         <tbody>
           {data.mappings.map(m => <tr key={m.mapping_id}><td>{data.panel.find(p => p.key === m.canonical_metric)?.label ?? m.canonical_metric}</td>
             <td><strong>{m.context.alias}</strong> {m.context.unit ?? '(no unit)'}<br/><small className="muted">{contextDetail(m.context)}</small></td>
-            <td>{m.applied_count}</td><td>{m.reviewer}<br/><small className="muted">{dateTime(m.decided_at)}</small></td>
+            <td>{m.applied_count}</td><td>{m.reviewer}{m.created_in === 'auto' && <> <Badge tone="info" title={m.basis === 'earlier_assignment'
+              ? 'The same name and unit were assigned to this metric before' : 'A known name of this metric, with a fitting unit'}>automatic</Badge></>}
+              <br/><small className="muted">{dateTime(m.decided_at)}</small></td>
             {canWrite && <td><Revoke path={`/api/clinical/mappings/${m.mapping_id}/versions/${m.version}/revoke`} reload={reload}/></td>}</tr>)}
           {data.links.map(l => <tr key={`link-${l.id}`}><td>{data.panel.find(p => p.key === l.canonical_metric)?.label ?? l.canonical_metric}</td>
             <td><code>{l.observation_metric}</code> <Badge tone="neutral">imported</Badge></td><td>—</td>
@@ -108,16 +131,17 @@ function Body({ data, canWrite, reload }: { data: Overview; canWrite: boolean; r
 
 function UnmappedTable({ data, canWrite, reload, unitFit }: { data: Overview; canWrite: boolean; reload: () => void;
   unitFit: (group: Group, key: string) => boolean }) {
+  const groups = useMemo(() => [...data.unmapped].sort((a, b) => ORDER[a.status] - ORDER[b.status]), [data.unmapped]);
   const [chosen, setChosen] = useState<Set<number>>(new Set());
   const [metric, setMetric] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const selected = useMemo(() => data.unmapped.filter((_, i) => chosen.has(i)), [data.unmapped, chosen]);
+  const selected = useMemo(() => groups.filter((_, i) => chosen.has(i)), [groups, chosen]);
   const misfit = selected.filter(g => !unitFit(g, metric));
   const toggle = (index: number) => setChosen(current => { const next = new Set(current); if (next.has(index)) next.delete(index); else next.add(index); return next; });
   const selectSameName = (index: number) => {
-    const name = data.unmapped[index].context.alias.toLowerCase();
-    setChosen(new Set(data.unmapped.flatMap((g, i) => g.context.alias.toLowerCase() === name ? [i] : [])));
+    const name = groups[index].context.alias.toLowerCase();
+    setChosen(new Set(groups.flatMap((g, i) => g.context.alias.toLowerCase() === name ? [i] : [])));
   };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -130,10 +154,12 @@ function UnmappedTable({ data, canWrite, reload, unitFit }: { data: Overview; ca
   return <>
     <div className="table-scroll"><table className="data-table compact">
       <thead><tr>{canWrite && <th/>}<th>Lab name</th><th>Unit</th><th>Lines</th><th>Dates</th><th>Examples</th></tr></thead>
-      <tbody>{data.unmapped.map((group, index) => <tr key={index}>
+      <tbody>{groups.map((group, index) => <tr key={index}>
         {canWrite && <td><input type="checkbox" aria-label={`Select ${group.context.alias}`} checked={chosen.has(index)} onChange={() => toggle(index)}/></td>}
         <td><strong>{group.context.alias}</strong>{canWrite && <> <button type="button" className="link-button small" onClick={() => selectSameName(index)}>all variants</button></>}
           {contextDetail(group.context) && <><br/><small className="muted">{contextDetail(group.context)}</small></>}
+          <br/><Badge tone={STATUS[group.status].tone} title={group.hint}>{STATUS[group.status].label}</Badge>
+          {group.status !== 'other' && <> <small className="muted">{group.hint}</small></>}
           {group.existing.length > 0 && <><br/><Badge tone="info">an assignment to {group.existing.map(e => e.canonical_metric).join(', ')} exists; assign to apply it here</Badge></>}</td>
         <td>{group.context.unit ?? <span className="muted">none</span>}</td><td>{group.count}</td>
         <td>{day(group.first_date)}{group.last_date !== group.first_date && <> – {day(group.last_date)}</>}</td>
@@ -150,6 +176,19 @@ function UnmappedTable({ data, canWrite, reload, unitFit }: { data: Overview; ca
       mg/dL is not the albumin/creatinine ratio in mg/g); those values would be left out as “unit not accepted”.</p>}
     {error !== null && <ErrorBanner error={error} title="Not assigned."/>}
   </>;
+}
+
+function AutoAssign({ count, reload }: { count: number; reload: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const run = async () => {
+    setBusy(true); setError(null);
+    try { await api.post('/api/clinical/mappings/auto', {}); reload(); } catch (caught) { setError(caught); } finally { setBusy(false); }
+  };
+  return <Notice>{plural(count, 'lab value')} from documents accepted earlier can be assigned automatically (a known name with a fitting
+    unit, or a name you assigned before).{' '}
+    <button type="button" className="button small primary" disabled={busy} onClick={() => void run()}>{busy ? 'Assigning…' : 'Assign automatically'}</button>
+    {error !== null && <ErrorBanner error={error} title="Not assigned."/>}</Notice>;
 }
 
 function ObservationRow({ row, panel, canWrite, reload }: { row: Overview['observation_metrics'][number]; panel: Overview['panel']; canWrite: boolean; reload: () => void }) {

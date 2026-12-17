@@ -3,8 +3,9 @@
 | Method | Path | Role | Purpose |
 |---|---|---|---|
 | GET | /api/clinical/stats | reader | The metabolic panel: per metric the combined, classified values, latest value, bands, goals, source, exclusions |
-| GET | /api/clinical/mappings | reader | Unmapped lab names of accepted intake documents, unlinked imported metric keys, active mappings and links, the panel metrics |
+| GET | /api/clinical/mappings | reader | Unmapped lab names of accepted intake documents (with the automatic rules' status and hint; `?document_id=` one document), the count needing a decision, unlinked imported metric keys, active mappings and links, the panel metrics |
 | POST | /api/clinical/mappings | user | `{contexts, canonical_metric, reason}`: map lab names (exact contexts) to a metric and apply to the matching lines |
+| POST | /api/clinical/mappings/auto | user | `{}`: apply the automatic rules to every unmapped accepted line (as on acceptance) |
 | POST | /api/clinical/mappings/{mapping_id}/versions/{version}/revoke | user | `{reason}` |
 | POST | /api/clinical/metric-links | user | `{observation_metric, canonical_metric, reason}` |
 | POST | /api/clinical/metric-links/{id}/revoke | user | `{reason}` |
@@ -19,7 +20,7 @@ import uuid
 from typing import Annotated
 
 import psycopg
-from fastapi import APIRouter, Depends, Path, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ... import assay_mapping, clinical_stats
@@ -91,10 +92,11 @@ def stats(request: Request, subject: str | None = Depends(resolve_subject)):
 
 
 @read_router.get("/mappings")
-def mappings(request: Request, subject: str | None = Depends(resolve_subject)):
+def mappings(request: Request, subject: str | None = Depends(resolve_subject),
+             document_id: uuid.UUID | None = Query(None)):
     """What the mapping step shows, plus the panel metrics to map to."""
     def read(conn):
-        result = assay_mapping.overview(conn, _need(subject), PANEL_KEYS)
+        result = assay_mapping.overview(conn, _need(subject), PANEL_KEYS, document_id)
         result["panel"] = [{"key": m.key, "label": m.label, "display_unit": m.display_unit,
                             "accepted_units": sorted(m.units)} for m in PANEL]
         return result
@@ -107,6 +109,18 @@ def create_mapping(body: MappingIn, request: Request, subject: str | None = Depe
     return _run(request, "web_write", lambda conn: assay_mapping.create_mappings(
         conn, _need(subject), [c.model_dump() for c in body.contexts], body.canonical_metric, body.reason,
         caller.identity.key))
+
+
+class Empty(Strict):
+    pass
+
+
+@write_router.post("/mappings/auto")
+def auto_mappings(body: Empty, request: Request, subject: str | None = Depends(resolve_subject),
+                  caller: Caller = Depends(current_caller)):
+    """Assign every unmapped accepted lab line a rule covers (docs/spec/clinical-stats.md §3.1)."""
+    return _run(request, "web_write", lambda conn: assay_mapping.auto_assign_all(conn, _need(subject),
+                                                                                 caller.identity.key))
 
 
 @write_router.post("/mappings/{mapping_id}/versions/{version}/revoke")

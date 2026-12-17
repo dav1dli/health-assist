@@ -149,6 +149,7 @@ function Review({ data, openRequest, reload }: { data: Detail; openRequest: Deta
     <h2 id="review-title">{proposal ? `Draft, revision ${proposal.revision}` : 'Draft'}</h2>
     {accepted && <Notice tone="success">Accepted (revision {data.accepted!.revision}) and filed.
       {data.filed_document && <> <Link to={`/clinical/documents/${data.filed_document.id}`}>Open the filed document</Link>.</>}</Notice>}
+    {accepted && <LabAssignments documentId={data.document_id}/>}
     {!accepted && data.filed_document && <Notice>Filed as an unverified document. <Link to={`/clinical/documents/${data.filed_document.id}`}>Open it</Link>.
       You can still draft, review and accept it; acceptance replaces the unverified text.</Notice>}
     {openRequest && <Notice>{openRequest.status === 'claimed' ? 'The agent is drafting' : 'Waiting for the agent to draft'}
@@ -323,6 +324,23 @@ function TelegramChoice({ data, reload }: { data: Detail; reload: () => void }) 
         initialReason={`Confirming the ${intent.choice} chosen in Telegram by ${who} on ${dateTime(intent.created_at)}.`}/>
     </Dialog>
   </Notice>;
+}
+
+/** For an accepted document: its lab values that did not join a Clinical stats metric. */
+function LabAssignments({ documentId }: { documentId: string }) {
+  const session = useSession();
+  const state = useApi<{ unmapped: { count: number; status: string }[]; needs_decision: number }>(
+    `/api/clinical/mappings?document_id=${encodeURIComponent(documentId)}`);
+  if (!state.data) return null;
+  const decide = state.data.needs_decision;
+  const other = state.data.unmapped.filter(g => g.status !== 'needs_decision' && g.status !== 'assign').reduce((sum, g) => sum + g.count, 0);
+  const link = <Link to="/clinical/stats/mapping">{session.canWrite ? 'Assign them' : 'See the lab names'}</Link>;
+  if (decide > 0) {
+    return <Notice tone="warning"><strong>{plural(decide, 'lab value')} of this document could not be assigned to a Clinical stats metric
+      automatically</strong> and {decide === 1 ? 'needs' : 'need'} a manual assignment. {link}.</Notice>;
+  }
+  return other > 0 ? <p className="hint">{plural(other, 'lab value')} of this document {other === 1 ? 'has' : 'have'} no Clinical stats graph
+    (other tests, or an assignment that was revoked).</p> : null;
 }
 
 function DecisionForm({ data, decision, onDone, initialReason }: {

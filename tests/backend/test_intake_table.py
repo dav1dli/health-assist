@@ -141,12 +141,10 @@ def test_imported_transcription_to_clinical_stats(env, tmp_path):
             "decision": "accept", "reason": "Checked against the table", "acknowledge_clarifications": True})
         assert accepted.status_code == 200, accepted.text
 
-        names = {(g["context"]["alias"], g["context"]["unit"]): g for g in web.get("/api/clinical/mappings", headers=USER).json()["unmapped"]}
-        assigned = web.post("/api/clinical/mappings", headers=USER, json={
-            "contexts": [names[("Hba1C", "%")]["context"]], "canonical_metric": "lab.hba1c"})
-        assert assigned.json()["lines_applied"] == 6
-        web.post("/api/clinical/mappings", headers=USER, json={
-            "contexts": [names[("LDL-Cholesterin", "mg/dl")]["context"]], "canonical_metric": "lab.cholesterol_ldl"})
+        # HbA1c and LDL are known names of Clinical stats metrics with fitting units: assigned on acceptance.
+        assert accepted.json()["auto_assigned"] == 10 and accepted.json()["needs_decision"] == 0
+        unmapped = web.get("/api/clinical/mappings", headers=USER).json()["unmapped"]
+        assert [(g["context"]["alias"], g["status"]) for g in unmapped] == [("Urin-Status", "other")]
         stats = {m["key"]: m for m in web.get("/api/clinical/stats", headers=USER).json()["metrics"]}
         hba1c = stats["lab.hba1c"]
         assert [p["date"] for p in hba1c["points"]] == ["2020-04-30", "2022-05-04", "2022-08-26", "2024-06-17",

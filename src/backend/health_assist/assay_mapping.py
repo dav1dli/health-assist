@@ -23,6 +23,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import clinical
+from .clinical_reference import (BY_KEY, URINE_METRICS, URINE_WORDS, name_rule, normalize_name, normalize_unit,
+                                 unit_fits)
 
 CONTEXT_FIELDS = ("alias", "unit", "specimen", "method", "laboratory", "reference_text")
 LINE_FIELDS = ("test_name", "unit", "specimen", "method", "laboratory", "reference_text")
@@ -70,11 +72,16 @@ def _active_versions(conn) -> list[dict]:
     return conn.execute(_ACTIVE_VERSIONS).fetchall()
 
 
-def overview(conn: psycopg.Connection, subject_key: str, panel_keys: tuple[str, ...]) -> dict:
-    """What the mapping step shows: unmapped line groups, imported metric keys without a link,
-    the active mappings with their applied counts, and the active links."""
+def overview(conn: psycopg.Connection, subject_key: str, panel_keys: tuple[str, ...], document_id=None) -> dict:
+    """What the mapping step shows: unmapped line groups (each with the automatic rules'
+    ``status``, ``suggested`` metric and ``hint``), imported metric keys without a link, the
+    active mappings with their applied counts, and the active links. ``needs_decision`` counts
+    the unmapped lines a person has to look at (status ``needs_decision`` or ``assign``, the
+    latter for lines accepted before the rules ran). With ``document_id`` only that document's
+    unmapped lines are grouped."""
     lines = conn.execute(_LINES, {"subject": subject_key}).fetchall()
-    versions = _active_versions(conn)
+    rules = _Rules(conn)
+    versions = rules.versions
     by_context = {}
     for version in versions:
         context = version["payload"].get("context") if isinstance(version["payload"], dict) else None
@@ -88,12 +95,17 @@ def overview(conn: psycopg.Connection, subject_key: str, panel_keys: tuple[str, 
             for version in by_context.get(key, []):
                 applied[str(version["mapping_id"])] = applied.get(str(version["mapping_id"]), 0) + 1
             continue
+        if document_id is not None and str(line["document_id"]) != str(document_id):
+            continue
         day = line["collection_date"].isoformat() if line["collection_date"] else line["document_date"]
         group = groups.setdefault(key, {"context": context_of(line), "count": 0, "first_date": None,
                                         "last_date": None, "examples": [],
                                         "existing": [{"mapping_id": str(v["mapping_id"]), "version": v["version"],
                                                       "canonical_metric": v["payload"].get("canonical_metric")}
                                                      for v in by_context.get(key, [])]})
+        if "status" not in group:
+            decision = rules.decide(group["context"])
+            group.update(status=decision["status"], suggested=decision["metric"], hint=decision["hint"])
         group["count"] += 1
         if day:
             group["first_date"] = min(filter(None, (group["first_date"], day)))
@@ -115,8 +127,11 @@ def overview(conn: psycopg.Connection, subject_key: str, panel_keys: tuple[str, 
     mappings = [{"mapping_id": str(v["mapping_id"]), "version": v["version"],
                  "canonical_metric": v["payload"].get("canonical_metric"), "context": v["payload"].get("context"),
                  "reviewer": v["reviewer"], "decided_at": v["decided_at"],
+                 "created_in": v["payload"].get("created_in"), "basis": v["payload"].get("basis"),
                  "applied_count": applied.get(str(v["mapping_id"]), 0)} for v in versions]
-    return {"unmapped": sorted(groups.values(), key=lambda g: (str(g["context"]["alias"]).lower(), -g["count"])),
+    unmapped = sorted(groups.values(), key=lambda g: (str(g["context"]["alias"]).lower(), -g["count"]))
+    return {"unmapped": unmapped,
+            "needs_decision": sum(g["count"] for g in unmapped if g["status"] in ("needs_decision", "assign")),
             "observation_metrics": observation_metrics, "mappings": mappings, "links": links}
 
 
@@ -181,23 +196,26 @@ def create_mappings(conn: psycopg.Connection, subject_key: str, contexts: list[d
     return {"canonical_metric": canonical_metric, "mappings_created": mapped, "lines_applied": applied}
 
 
-def apply_for_document(conn: psycopg.Connection, subject_key: str, document_id, actor: str) -> int:
-    """After an intake document is accepted: apply the active mappings that match its lines."""
-    versions = _active_versions(conn)
-    if not versions:
-        return 0
+def apply_for_document(conn: psycopg.Connection, subject_key: str, document_id, actor: str) -> dict:
+    """After an intake document is accepted: apply the active mappings that match its lines
+    exactly, then the automatic rules to the rest. ``{lines_mapped, auto_assigned,
+    needs_decision, unmapped}`` (``lines_mapped`` counts both)."""
+    rules = _Rules(conn)
     rows = conn.execute("SELECT id FROM health.intake_laboratory_results WHERE document_id = %s AND subject_key = %s",
                         (document_id, subject_key)).fetchall()
     lines = clinical._intake_results(conn, subject_key, [row["id"] for row in rows])
-    count = 0
+    exact = 0
     for line in lines.values():
-        for version in versions:
+        for version in rules.versions:
             context = version["payload"].get("context")
             if isinstance(context, dict) and clinical._context_matches(context, line):
                 _apply(conn, subject_key, line, version["mapping_id"], version["version"],
                        "Applied on acceptance: the line matches an approved mapping.", actor)
-                count += 1
-    return count
+                exact += 1
+    auto = _auto_assign(conn, subject_key, _unmapped_lines(conn, subject_key, document_id), actor, rules)
+    unmapped = len(_unmapped_lines(conn, subject_key, document_id))
+    return {"lines_mapped": exact + auto["auto_assigned"], "auto_assigned": auto["auto_assigned"],
+            "needs_decision": auto["needs_decision"], "unmapped": unmapped}
 
 
 def revoke_mapping(conn: psycopg.Connection, mapping_id: uuid.UUID, version: int, reason: str, actor: str) -> dict:
@@ -218,3 +236,139 @@ def link_metric(conn: psycopg.Connection, observation_metric: str, canonical_met
 def unlink_metric(conn: psycopg.Connection, link_id: int, reason: str, actor: str) -> dict:
     done = _call(conn, "SELECT assay.unlink_metric(%s, %s, %s) AS done", (link_id, reason, actor))[0]["done"]
     return {"id": link_id, "revoked": bool(done)}
+
+
+# ---- Automatic assignment (docs/spec/clinical-stats.md §3.1) --------------------------------
+#
+# Best effort for the lines no approved mapping matches exactly. A line is assigned when
+# (1) an active mapping exists for the same test name and unit (compared after normalize_name
+# and normalize_unit; laboratory, method, specimen and reference text may differ) and all such
+# mappings name one metric, or else (2) its name is one of the panel's known lab names
+# (clinical_reference.LAB_NAMES) and was not revoked for that metric before. The unit must fit
+# the metric, and urine and blood are not mixed. Each assignment is a new approved mapping of
+# the line's exact context, recorded with its basis and the person whose action triggered it,
+# so it shows, verifies and can be revoked like one made by hand. Everything else stays
+# unmapped with the reason (``_Rules.decide``), and pages warn about what needs a decision.
+
+AUTO_EARLIER = "earlier_assignment"
+AUTO_NAME = "lab_name_list"
+_REVOKED_VERSIONS = """
+SELECT v.payload FROM assay.mapping_versions v
+ WHERE EXISTS (SELECT 1 FROM assay.mapping_revocations r WHERE r.mapping_id = v.mapping_id AND r.version = v.version)
+"""
+
+
+def _name_unit(context: dict) -> tuple[str, str]:
+    name, _ = normalize_name(context.get("alias"))
+    return name, normalize_unit(context.get("unit")) or ""
+
+
+def _is_urine(context: dict) -> bool:
+    _, removed = normalize_name(context.get("alias"))
+    specimen = (context.get("specimen") or "").casefold()
+    return bool(removed & URINE_WORDS) or "urin" in specimen
+
+
+class _Rules:
+    """The active and revoked mappings, indexed by normalized name and unit."""
+
+    def __init__(self, conn):
+        self.versions = _active_versions(conn)
+        self.exact: dict[tuple, list[dict]] = {}
+        self.earlier: dict[tuple, set[str]] = {}
+        for version in self.versions:
+            payload = version["payload"] if isinstance(version["payload"], dict) else {}
+            context = payload.get("context")
+            if isinstance(context, dict):
+                self.exact.setdefault(_context_key(context), []).append(version)
+                self.earlier.setdefault(_name_unit(context), set()).add(payload.get("canonical_metric"))
+        self.revoked: set[tuple] = set()
+        for row in conn.execute(_REVOKED_VERSIONS).fetchall():
+            payload = row["payload"] if isinstance(row["payload"], dict) else {}
+            if isinstance(payload.get("context"), dict):
+                self.revoked.add((*_name_unit(payload["context"]), payload.get("canonical_metric")))
+
+    def decide(self, context: dict) -> dict:
+        """``{status, metric, basis, hint}``; status ``assign`` (metric and basis set),
+        ``needs_decision``, ``revoked`` or ``other``."""
+        name_unit = _name_unit(context)
+        earlier = self.earlier.get(name_unit, set())
+        if len(earlier) > 1:
+            return {"status": "needs_decision", "metric": None, "basis": None,
+                    "hint": f"Earlier assignments of this name and unit disagree ({', '.join(sorted(earlier))})."}
+        if earlier:
+            metric = next(iter(earlier))
+            return self._checked(context, metric, AUTO_EARLIER, "assigned before under the same name and unit")
+        metric, why = name_rule(context.get("alias"))
+        if metric is None:
+            return {"status": "other", "metric": None, "basis": None,
+                    "hint": "Not a known name of a Clinical stats metric; most such tests have no graph."}
+        if why:
+            return {"status": "needs_decision", "metric": metric, "basis": None, "hint": why}
+        if (*name_unit, metric) in self.revoked:
+            return {"status": "revoked", "metric": metric, "basis": None,
+                    "hint": "An assignment of this name to this metric was revoked; it is not made again automatically."}
+        return self._checked(context, metric, AUTO_NAME, "a known name of this metric")
+
+    @staticmethod
+    def _checked(context: dict, metric: str, basis: str, why: str) -> dict:
+        label = BY_KEY[metric].label if metric in BY_KEY else metric
+        if not unit_fits(metric, context.get("unit")):
+            accepted = " or ".join(sorted(BY_KEY[metric].units))
+            return {"status": "needs_decision", "metric": metric, "basis": None,
+                    "hint": f"Looks like {label} ({why}), but the unit {context.get('unit') or '(none)'} is not one it "
+                            f"accepts ({accepted}); probably a different test."}
+        if metric in BY_KEY and metric not in URINE_METRICS and _is_urine(context):
+            return {"status": "needs_decision", "metric": metric, "basis": None,
+                    "hint": f"Looks like {label} ({why}), but it was measured in urine; the graph is a blood value."}
+        return {"status": "assign", "metric": metric, "basis": basis, "hint": f"{label}: {why}."}
+
+
+def _auto_assign(conn, subject_key: str, lines: list[dict], actor: str, rules: _Rules) -> dict:
+    """Assign the given unmapped, fingerprint-ready lines where a rule applies."""
+    groups: dict[tuple, list[dict]] = {}
+    for line in lines:
+        groups.setdefault(_context_key(context_of(line)), []).append(line)
+    assigned, needs_decision, created = 0, 0, 0
+    for key, members in groups.items():
+        context = dict(zip(CONTEXT_FIELDS, key))
+        decision = rules.decide(context)
+        if decision["status"] == "needs_decision":
+            needs_decision += len(members)
+        if decision["status"] != "assign":
+            continue
+        metric, basis = decision["metric"], decision["basis"]
+        existing = next((v for v in rules.exact.get(key, []) if v["payload"].get("canonical_metric") == metric), None)
+        reason = ("Assigned automatically: "
+                  + ("the same test name and unit were assigned to this metric before."
+                     if basis == AUTO_EARLIER else "the test name is a known name of this metric and the unit fits."))
+        if existing:
+            mapping_id, version = existing["mapping_id"], existing["version"]
+        else:
+            payload = {"canonical_metric": metric, "context": context,
+                       "evidence_result_sha256": clinical.result_fingerprint(members[0]),
+                       "created_in": "auto", "basis": basis}
+            proposal = hashlib.sha256(_canonical(payload).encode()).hexdigest()
+            mapping_id, version = uuid.uuid4(), 1
+            _call(conn, "SELECT assay.create_mapping(%s, %s, %s, %s, %s, %s, %s)",
+                  (mapping_id, subject_key, Jsonb(payload), proposal, members[0]["id"], reason, actor))
+            created += 1
+            rules.exact.setdefault(key, []).append({"mapping_id": mapping_id, "version": version, "payload": payload})
+            rules.earlier.setdefault(_name_unit(context), set()).add(metric)
+        for line in members:
+            _apply(conn, subject_key, line, mapping_id, version, reason, actor)
+            assigned += 1
+    return {"auto_assigned": assigned, "mappings_created": created, "needs_decision": needs_decision}
+
+
+def _unmapped_lines(conn, subject_key: str, document_id=None) -> list[dict]:
+    rows = conn.execute(_LINES, {"subject": subject_key}).fetchall()
+    ids = [row["id"] for row in rows if not row["mapped"]
+           and (document_id is None or str(row["document_id"]) == str(document_id))]
+    full = clinical._intake_results(conn, subject_key, ids)
+    return [full[i] for i in ids if i in full]
+
+
+def auto_assign_all(conn: psycopg.Connection, subject_key: str, actor: str) -> dict:
+    """Apply the automatic rules to every unmapped accepted line of the subject."""
+    return _auto_assign(conn, subject_key, _unmapped_lines(conn, subject_key), actor, _Rules(conn))

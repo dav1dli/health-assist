@@ -23,7 +23,7 @@ export type StatMetric = { key: string; label: string; display_unit: string; dec
 type Criterion = { key: string; label: string; rule: string; value: string | null; unit: string | null; date: string | null; met: boolean | null };
 type Mets = { criteria: Criterion[]; met: number; known: number; threshold: number; source: { name: string; detail: string; url: string }; note: string };
 type Panel = { sex: string | null; metrics: StatMetric[]; metabolic_syndrome: Mets; disclaimer: string };
-type MappingSummary = { unmapped: unknown[]; observation_metrics: unknown[] };
+type MappingSummary = { unmapped: { count: number; status: string }[]; needs_decision: number; observation_metrics: unknown[] };
 
 const BAND_FILL: Record<Tone, string> = { good: 'rgb(35 103 75 / 9%)', warn: 'rgb(139 94 0 / 11%)', bad: 'rgb(164 61 53 / 10%)', info: 'rgb(47 93 134 / 9%)' };
 const POINT: Record<Tone | 'none', string> = { good: '#23674b', warn: '#b07800', bad: '#a43d35', info: '#2f5d86', none: '#65736e' };
@@ -57,13 +57,18 @@ export default function ClinicalStats() {
   const session = useSession();
   const panel = useApi<Panel>('/api/clinical/stats');
   const mapping = useApi<MappingSummary>('/api/clinical/mappings');
-  const open = mapping.data ? mapping.data.unmapped.length + mapping.data.observation_metrics.length : 0;
+  const decide = mapping.data?.needs_decision ?? 0;
+  const other = mapping.data ? mapping.data.unmapped.filter(g => g.status === 'other').length + mapping.data.observation_metrics.length : 0;
+  const assignLink = <Link to="/clinical/stats/mapping">{session.canWrite ? 'Assign lab names' : 'See the lab names'}</Link>;
   return <div className="page">
     <PageHeader eyebrow="Clinical" title="Clinical stats" subtitle="Metabolic health lab values from all your reports, with the classification thresholds of current guidelines."/>
     <Notice tone="warning">Classification thresholds from the cited sources; <strong>not a diagnosis</strong>. A single value does not establish a
       condition: guidelines require confirmation, and results need a clinician's interpretation.</Notice>
-    {open > 0 && <Notice>{open} lab {open === 1 ? 'name is' : 'names are'} not assigned to a metric yet, so {open === 1 ? 'its values are' : 'their values are'} not shown.
-      {' '}<Link to="/clinical/stats/mapping">{session.canWrite ? 'Assign lab names' : 'See the lab names'}</Link>.</Notice>}
+    {decide > 0 && <Notice tone="warning"><strong>{decide} lab {decide === 1 ? 'value needs' : 'values need'} a manual assignment.</strong>{' '}
+      {decide === 1 ? 'It' : 'They'} could not be assigned to a metric automatically (an ambiguous name such as plain “Glukose” or “CRP”,
+      or a unit the metric does not accept), so {decide === 1 ? 'it is' : 'they are'} not shown yet. {assignLink}.</Notice>}
+    {other > 0 && <p className="hint">{other} other lab {other === 1 ? 'name has' : 'names have'} no graph here (tests outside this panel).
+      {' '}If one of them is a panel test under another name: {assignLink}.</p>}
     <Async state={panel} loadingLabel="Loading lab values…">{data => {
       const shown = data.metrics.filter(m => m.points.length);
       const empty = data.metrics.filter(m => !m.points.length);

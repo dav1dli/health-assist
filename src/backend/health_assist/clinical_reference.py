@@ -222,3 +222,116 @@ def reference(metric: Metric) -> dict:
             "source": {"name": metric.source.name, "detail": metric.source.detail, "url": metric.source.url},
             "note": metric.note, "accepted_units": sorted(metric.units),
             "disclaimer": "Classification thresholds from the cited source; not a diagnosis."}
+
+
+# ---- Lab names of the panel metrics (automatic assignment on acceptance) --------------------
+#
+# The names under which German and English laboratories print the panel tests, compared after
+# normalize_name(). A whole-name match only (no substring: "LDL/HDL-Quotient" is not LDL), and
+# the line's unit must be one the metric accepts. Names that do not say which of two assays
+# they are (plain glucose is not necessarily fasting; plain CRP is not hs-CRP) are never
+# assigned automatically: the person decides (AMBIGUOUS_NAMES).
+
+LAB_NAMES: dict[str, tuple[str, ...]] = {
+    "lab.hba1c": (
+        "hba1c", "hb a1c", "hba1c ifcc", "hba1c ngsp", "hba1c dcct", "hba1c dcct ngsp", "hba1c hplc",
+        "haemoglobin a1c", "hemoglobin a1c", "haemoglobin a1c ifcc", "glykohaemoglobin", "glykohaemoglobin a1c",
+        "glykiertes haemoglobin", "glykiertes haemoglobin a1c", "glycated haemoglobin", "glycated hemoglobin",
+        "glycohemoglobin", "glycosylated hemoglobin", "a1c"),
+    "lab.glucose_fasting": (
+        "glukose nuechtern", "glucose nuechtern", "nuechternglukose", "nuechternglucose", "nuechtern glukose",
+        "nuechtern glucose", "nuechternblutzucker", "blutzucker nuechtern", "nuechtern blutzucker",
+        "glukose nuechtern venoes", "glucose nuechtern venoes", "fasting glucose", "glucose fasting",
+        "fasting plasma glucose", "fasting blood glucose", "fasting blood sugar", "fpg"),
+    "lab.cholesterol_ldl": (
+        "ldl", "ldl c", "ldl chol", "ldl cholesterin", "ldl cholesterol", "ldl cholesterin berechnet",
+        "ldl cholesterin direkt", "ldl cholesterin gemessen", "ldl cholesterin friedewald", "ldl cholesterin sampson",
+        "ldl cholesterin martin hopkins", "ldl cholesterol calculated", "ldl cholesterol direct",
+        "ldl cholesterol measured", "ldl friedewald", "ldl berechnet", "ldl direkt", "berechnetes ldl cholesterin",
+        "low density lipoprotein cholesterol"),
+    "lab.cholesterol_total": (
+        "cholesterin", "cholesterin gesamt", "gesamtcholesterin", "gesamt cholesterin", "chol gesamt",
+        "gesamt chol", "cholesterol", "cholesterol total", "total cholesterol", "cholesterol gesamt",
+        "serum cholesterol"),
+    "lab.cholesterol_hdl": (
+        "hdl", "hdl c", "hdl chol", "hdl cholesterin", "hdl cholesterol", "hdl cholesterin direkt",
+        "high density lipoprotein cholesterol"),
+    "lab.cholesterol_non_hdl": (
+        "non hdl", "non hdl c", "non hdl cholesterin", "non hdl cholesterol", "nicht hdl cholesterin",
+        "nicht hdl", "non hdl chol"),
+    "lab.triglycerides": (
+        "triglyceride", "triglyzeride", "triglyceride gesamt", "triglycerides", "triglyceride nuechtern",
+        "triglyzeride nuechtern", "tg", "trigl", "triacylglyceride"),
+    "lab.egfr": (
+        "egfr", "gfr", "egfr ckd epi", "gfr ckd epi", "egfr ckd epi 2009", "egfr ckd epi 2021", "egfr nach ckd epi",
+        "gfr nach ckd epi", "gfr ckd epi 2021", "gfr ckd epi 2009", "egfr kreatinin", "egfr krea", "egfr creatinine",
+        "egfr cr", "ckd epi egfr", "egfr mdrd", "gfr mdrd", "egfr nach mdrd", "gfr geschaetzt", "geschaetzte gfr",
+        "glomerulaere filtrationsrate", "glomerulaere filtrationsrate geschaetzt", "estimated gfr",
+        "estimated glomerular filtration rate"),
+    "lab.uacr": (
+        "uacr", "acr", "albumin kreatinin quotient", "albumin kreatinin ratio", "albumin creatinine ratio",
+        "albumin kreatinin verhaeltnis", "albumin krea quotient", "albumin kreatinin quotient im urin",
+        "mikroalbumin kreatinin quotient", "mikroalbumin kreatinin ratio", "microalbumin creatinine ratio",
+        "urine albumin creatinine ratio", "albumin kreatinin"),
+    "lab.crp_hs": (
+        "hs crp", "hscrp", "crp hs", "crp hochsensitiv", "hochsensitives crp", "crp high sensitive",
+        "high sensitivity crp", "high sensitive crp", "crp ultrasensitiv", "us crp", "crp us", "crp hochsensitiv cardio",
+        "cardio crp", "hs c reaktives protein", "c reaktives protein hochsensitiv"),
+}
+
+# Names a person must decide: (the panel metric it may be, why it is not assigned automatically).
+AMBIGUOUS_NAMES: dict[str, tuple[str, str]] = {
+    **{name: ("lab.glucose_fasting", "The name does not say the sample was taken fasting; the graph is fasting glucose.")
+       for name in ("glukose", "glucose", "blutzucker", "blutglukose", "blood glucose", "plasma glucose", "glukose venoes",
+                    "glucose venoes", "glukose kapillaer", "glukose plasma", "glucose plasma")},
+    **{name: ("lab.crp_hs", "Standard CRP is a different assay from hs-CRP; the graph is hs-CRP.")
+       for name in ("crp", "c reaktives protein", "c reactive protein", "crp quantitativ")},
+}
+
+# Specimen words a lab may append or prepend to a name ("Cholesterin i.S.", "Glukose (Plasma)").
+_SPECIMEN_WORDS = ("im serum", "i s", "serum", "s", "im plasma", "i p", "plasma", "p", "edta", "edta blut", "vollblut",
+                   "im urin", "i u", "urin", "spontanurin", "u", "urine")
+URINE_WORDS = frozenset({"im urin", "i u", "urin", "spontanurin", "u", "urine"})
+URINE_METRICS = frozenset({"lab.uacr"})
+
+
+def normalize_name(name: str | None) -> tuple[str, frozenset[str]]:
+    """A comparable form of a printed test name, and the specimen words removed from it:
+    case folded, umlauts as ae/oe/ue, punctuation as spaces, specimen words at either end dropped."""
+    text = (name or "").casefold()
+    for umlaut, plain in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        text = text.replace(umlaut, plain)
+    text = re.sub(r"[^a-z0-9]+", " ", text).strip()
+    removed: set[str] = set()
+    changed = True
+    while changed and text:
+        changed = False
+        for word in sorted(_SPECIMEN_WORDS, key=len, reverse=True):
+            if text.endswith(" " + word):
+                text, changed = text[: -len(word) - 1].strip(), True
+            elif text.startswith(word + " "):
+                text, changed = text[len(word) + 1:].strip(), True
+            if changed:
+                removed.add(word)
+                break
+    return text, frozenset(removed)
+
+
+_BY_NAME = {name: key for key, names in LAB_NAMES.items() for name in names}
+
+
+def name_rule(name: str | None) -> tuple[str | None, str | None]:
+    """``(metric, None)`` for a known panel test name, ``(candidate, why)`` for an ambiguous
+    one, ``(None, None)`` otherwise (compared after normalize_name)."""
+    normalized, _ = normalize_name(name)
+    if normalized in _BY_NAME:
+        return _BY_NAME[normalized], None
+    if normalized in AMBIGUOUS_NAMES:
+        return AMBIGUOUS_NAMES[normalized]
+    return None, None
+
+
+def unit_fits(metric_key: str, unit: str | None) -> bool:
+    """Whether a printed unit is one the panel metric accepts (metrics outside the panel: yes)."""
+    metric = BY_KEY.get(metric_key)
+    return metric is None or (normalize_unit(unit) or "") in metric.units

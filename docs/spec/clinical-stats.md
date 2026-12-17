@@ -18,7 +18,7 @@ imported (bundle) observations join by their metric key.
 
 | Topic | Decision |
 |---|---|
-| Combining | A mapping step in the web app: a person maps each test name (with its unit and context) once to a metric; every matching accepted line, now and later, joins the metric. Hermes may suggest mappings later; a person approves |
+| Combining | A mapping step in the web app: a person maps each test name (with its unit and context) once to a metric; every matching accepted line, now and later, joins the metric. Accepting a document also assigns its lines automatically where a rule is certain (§3.1, decided December 2026); a warning names what still needs a person. Hermes may suggest mappings later; a person approves |
 | Display units | Conventional: HbA1c `%`, glucose and lipids `mg/dL`. Other units are converted for display only, with the factor shown and the point marked "converted"; stored values never change |
 | Extras this round | Biological sex in the profile (sex-specific thresholds), waist circumference as a body measurement, a metabolic syndrome criteria checklist |
 
@@ -31,13 +31,42 @@ used as designed; only writers are added (new migration, `health_web_write` func
 |---|---|
 | Unmapped names | `GET /api/clinical/mappings/candidates`: accepted intake lab lines without an active application, grouped by context (`test_name`, `unit`, `specimen`, `method`, `laboratory`, `reference_text`) with count, date range and one example line (value and document) |
 | Map | `POST /api/clinical/mappings`: context + canonical metric (one of the known metrics, §4, or another `lab.*` key) + reason. Creates a mapping version (payload `canonical_metric`, `context`, the evidence line and its fingerprint), approves it in the same transaction (the person who maps is the reviewer; the proposer is recorded as the same actor), and applies it to every accepted line with exactly that context |
-| Later documents | Accepting an intake proposal applies every active mapping whose context matches a new line (inside `intake.decide`) |
+| Later documents | Accepting an intake proposal applies every active mapping whose context matches a new line exactly, then the automatic rules (§3.1) to the rest (`assay_mapping.apply_for_document`); the decision returns `lines_mapped`, `auto_assigned`, `needs_decision`, `unmapped` |
+| Automatic | `POST /api/clinical/mappings/auto` (`{}`): the automatic rules for every unmapped accepted line, e.g. for documents accepted before the rules existed |
 | Imported metrics | The same step lists the metric keys of imported observations that are not yet linked (key, units, count, date range). Linking one to a panel metric (`assay.metric_links`: observation key → canonical metric, actor, reason; revocable) lets its observations join that metric. Keys already equal to a panel key need no link |
 | Revoke | `POST /api/clinical/mappings/{id}/revoke` (or `…/metric-links/{id}/revoke`) with a reason: the mapping and its applications stop counting; nothing is deleted |
 | Roles | List: `reader`; map and revoke: `user` (own subject) and `admin` |
 
-Context matching stays exact (`null` is not a wildcard); a lab that changes its unit or name
-needs its own mapping, so values measured differently never merge silently.
+Context matching stays exact (`null` is not a wildcard): every mapping, automatic or not,
+names one exact context, so values measured differently never merge silently.
+
+### 3.1 Automatic assignment
+
+For each unmapped line (grouped by exact context), first rule that applies:
+
+| Rule | Assigned when | Basis |
+|---|---|---|
+| Earlier assignment | An active mapping has the same test name and unit (after `normalize_name`/`normalize_unit`; laboratory, method, specimen and reference text may differ) and all such mappings name one metric | `earlier_assignment` |
+| Known name | The test name is one of the panel metric's lab names (`clinical_reference.LAB_NAMES`, German and English, whole name after normalization, specimen words such as "i.S." or "im Urin" dropped) and no revoked mapping assigned this name and unit to this metric | `lab_name_list` |
+
+and in both cases the unit is one the metric accepts and a blood metric is not given a urine
+value (urine named in the test name or the specimen). The result is a new approved mapping of
+the line's exact context (payload `created_in: "auto"`, `basis`), reviewer the person whose
+action ran the rules (accepting the document, or the button), applied like one made by hand and
+revocable. A revoked automatic assignment is not made again.
+
+Not assigned, with the reason shown per row on the mapping page (`status`, `hint`):
+
+| Status | Meaning | Warning |
+|---|---|---|
+| `needs_decision` | Ambiguous name (`AMBIGUOUS_NAMES`: plain glucose is not necessarily fasting, plain CRP is not hs-CRP), unit or specimen does not fit, or earlier assignments disagree | yes |
+| `assign` | A rule applies, but the line was accepted before the rules ran ("Assign automatically") | yes |
+| `revoked` | Known name whose assignment to this metric was revoked | no |
+| `other` | Not a known name; usually a test without a graph | no (a hint) |
+
+`GET /api/clinical/mappings` returns `needs_decision` (lines with a warning) and takes
+`?document_id=` for one document. Clinical stats shows a warning with that count, the
+accepted intake document one for its own lines.
 
 ## 4. Metrics, values and units
 

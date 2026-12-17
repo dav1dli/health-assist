@@ -205,7 +205,7 @@ def test_every_registered_route_declares_a_requirement(settings):
         ("POST", "/api/intake/from-document/{document_id}"): {"user"},
         # Clinical stats and assay mapping: reads reader, writes user (test_clinical_stats.py).
         ("GET", "/api/clinical/stats"): {"reader"}, ("GET", "/api/clinical/mappings"): {"reader"},
-        ("POST", "/api/clinical/mappings"): {"user"},
+        ("POST", "/api/clinical/mappings"): {"user"}, ("POST", "/api/clinical/mappings/auto"): {"user"},
         ("POST", "/api/clinical/mappings/{mapping_id}/versions/{version}/revoke"): {"user"},
         ("POST", "/api/clinical/metric-links"): {"user"}, ("POST", "/api/clinical/metric-links/{link_id}/revoke"): {"user"},
         # Every /api/admin route requires admin (listed in test_admin_unit.py).

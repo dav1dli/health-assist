@@ -183,7 +183,13 @@ or undetermined (no value, or a value between the two sex-specific cut-points wh
 unknown). The page shows "n of 5 met" and whether the definition's three are reached, as a count
 of criteria, not a diagnosis; drug treatment, which also counts, is not taken into account.
 
-Entry points: `GET /api/clinical/stats`, `GET/POST /api/clinical/mappings`,
+Accepting a document assigns its lab lines to panel metrics automatically where a rule is
+certain (an earlier assignment of the same name and unit, or a known lab name with a fitting
+unit; never an ambiguous name such as plain glucose or CRP); each is an ordinary, revocable
+mapping of the exact context. What is left is listed with its reason, and a warning names the
+lines that need a person ([../spec/clinical-stats.md](../spec/clinical-stats.md) §3.1).
+
+Entry points: `GET /api/clinical/stats`, `GET/POST /api/clinical/mappings`, `POST /api/clinical/mappings/auto`,
 `POST /api/clinical/mappings/{id}/versions/{version}/revoke`, `POST /api/clinical/metric-links`,
 `POST /api/clinical/metric-links/{id}/revoke` ([web-app.md](web-app.md) §4.12).
 
