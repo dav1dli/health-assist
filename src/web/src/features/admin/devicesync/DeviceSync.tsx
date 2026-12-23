@@ -4,7 +4,7 @@
 // token is never shown again because only its hash is stored. Connections are revoked, never
 // deleted.
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, useApi } from '../../../api/client.ts';
 import type { DeviceConnection, DevicePairing, DeviceSyncOverview, DeviceSyncTier, Subject } from '../../../api/types.ts';
 import { useSession } from '../../../app/context.ts';
@@ -149,11 +149,23 @@ function CopyValue({ label, value }: { label: string; value: string }) {
     <button type="button" className="button small" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button></div>;
 }
 
+// The QR code arrives as SVG markup; shown as an <img> from a blob: URL (allowed by the
+// Content-Security-Policy, unlike data: URLs), so the SVG never becomes part of the page.
+function QrImage({ svg }: { svg: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [svg]);
+  return url ? <img className="pairing-qr" src={url} alt="PulsHealth pairing code"/> : null;
+}
+
 function PairingCode({ pairing, onDone }: { pairing: DevicePairing; onDone: () => void }) {
   return <div className="pairing">
     <Notice tone="warning">This token is shown only now. Pair the phone before closing; if it gets lost, make a new token.</Notice>
     <div className="pairing-grid">
-      <img className="pairing-qr" src={pairing.qr_svg} alt="PulsHealth pairing code"/>
+      <QrImage svg={pairing.qr_svg}/>
       <ol>
         <li>On the iPhone, connect to the tailnet (Tailscale).</li>
         <li>In PulsHealth: Connections › Add a connection › your own server › <strong>Scan Pairing Code</strong>, and scan this code.

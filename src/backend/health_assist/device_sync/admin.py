@@ -6,13 +6,14 @@ reads use ``health_web_read`` (which cannot see token hashes or batch bodies).
 A token is 43 URL-safe characters (256 bits) made here; only its SHA-256 and its last four
 characters are stored, so it is shown once: in the answer that creates the connection or
 regenerates its token. The same answer carries the PulsHealth pairing code
-``puls://pair?url=…&token=…&user=…&types=…`` and that code as a QR image (SVG data URI), which
+``puls://pair?url=…&token=…&user=…&types=…`` and that code as a QR image (SVG markup), which
 the app's Scan Pairing Code reads.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import ipaddress
 import re
 import secrets
@@ -115,9 +116,13 @@ def pairing_code(public_url: str, token: str, user_id: str, tier: str) -> str:
     return "puls://pair?" + "&".join(f"{name}={quote(value, safe='')}" for name, value in items)
 
 
-def qr_data_uri(text: str) -> str:
-    """An SVG QR code of ``text`` as a data URI (for an <img>; carries no script)."""
-    return segno.make_qr(text, error="m").svg_data_uri(scale=6, border=2)
+def qr_svg(text: str) -> str:
+    """A standalone SVG document of the QR code of ``text`` (no script). The page shows it as an
+    <img> through a blob: URL, which the Content-Security-Policy allows (data: is not)."""
+    out = io.BytesIO()
+    segno.make_qr(text, error="m").save(out, kind="svg", scale=6, border=2, light="#fff", xmldecl=False, svgclass=None,
+                                        lineclass=None)
+    return out.getvalue().decode("utf-8")
 
 
 # ---- Reads (health_web_read) ----------------------------------------------------------------------
@@ -170,7 +175,7 @@ def _pairing(conn: psycopg.Connection, row: dict, token: str) -> dict:
     code = pairing_code(settings["public_url"], token, str(row["user_id"]), settings["tier"])
     return {"connection": _public(row), "token": token, "user_id": str(row["user_id"]),
             "public_url": settings["public_url"], "tier": settings["tier"], "pairing_code": code,
-            "qr_svg": qr_data_uri(code)}
+            "qr_svg": qr_svg(code)}
 
 
 def create_connection(conn: psycopg.Connection, subject_key: str, label: str, actor: str) -> dict:

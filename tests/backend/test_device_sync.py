@@ -137,10 +137,10 @@ def test_pairing_code_round_trips_through_percent_encoding():
     assert set(admin.FREE_TYPES) < set(admin.FULL_TYPES)
 
 
-def test_qr_is_an_svg_data_uri_without_script():
-    uri = admin.qr_data_uri(admin.pairing_code("https://host.example.ts.net:8445", TOKEN, USER, "full"))
-    assert uri.startswith("data:image/svg+xml")
-    assert "script" not in uri.lower()
+def test_qr_is_a_standalone_svg_without_script():
+    svg = admin.qr_svg(admin.pairing_code("https://host.example.ts.net:8445", TOKEN, USER, "full"))
+    assert svg.startswith("<svg") and 'xmlns="http://www.w3.org/2000/svg"' in svg
+    assert "script" not in svg.lower() and "href" not in svg.lower()
 
 
 # ---- Ingest service with a fake store ------------------------------------------------------------
@@ -321,7 +321,7 @@ def test_admin_flow_and_real_ingest(env, web, device):
     token, user, conn_id = paired["token"], paired["user_id"], paired["connection"]["id"]
     values = dict(parse_qsl(urlsplit(paired["pairing_code"]).query))
     assert values["token"] == token and values["user"] == user and values["url"] == "https://host.example.ts.net:8445"
-    assert paired["qr_svg"].startswith("data:image/svg+xml")
+    assert paired["qr_svg"].startswith("<svg")
     # Only the hash is stored; the overview never carries a token or its hash.
     stored = superuser_query(env, "SELECT token_sha256 FROM device_sync.connections WHERE id = %s", (conn_id,))
     assert stored[0][0] == admin.token_sha256(token)

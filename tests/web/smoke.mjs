@@ -343,7 +343,9 @@ async function interactions(browser) {
   await admin2.page.getByRole('button', { name: 'Create connection' }).click();
   const pairing = admin2.page.getByRole('dialog', { name: 'Pair the phone' });
   await pairing.waitFor({ timeout: 10000 }).catch(() => fail('admin device sync', 'no pairing dialog'));
-  if (!(await pairing.locator('img[src^="data:image/svg+xml"]').count())) fail('admin device sync', 'no QR code');
+  const qr = pairing.locator('img.pairing-qr');
+  await qr.waitFor({ timeout: 5000 }).catch(() => {});
+  if (!(await qr.evaluate(img => img.complete && img.naturalWidth > 0).catch(() => false))) fail('admin device sync', 'QR code not rendered');
   if (!(await pairing.locator('a[href^="puls://pair?"]').count())) fail('admin device sync', 'no pairing link');
   if (SHOTS) await admin2.page.screenshot({ path: 'screenshots/admin--device-sync-pairing.png' });
   await pairing.getByRole('button', { name: 'Done' }).click();

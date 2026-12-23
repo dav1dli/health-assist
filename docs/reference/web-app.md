@@ -410,7 +410,7 @@ Errors: 409 `mapping_refused` (the message says why), 400 `invalid_metric`.
 |---|---|---|---|
 | GET | `/api/admin/device-sync` | admin | `{settings, tiers, connections}`; `settings` is null until saved; connections carry batch and sample counts, never tokens or hashes |
 | PUT | `/api/admin/device-sync/settings` | admin (write) | `{public_url, tier}`; https, or http only for a local-network host (400 `invalid_settings`) |
-| POST | `/api/admin/device-sync/connections` | admin (write) | `{subject_key, label}` → 201 `{connection, token, user_id, public_url, tier, pairing_code, qr_svg}`; 409 `settings_missing`, 400 `invalid_connection` |
+| POST | `/api/admin/device-sync/connections` | admin (write) | `{subject_key, label}` → 201 `{connection, token, user_id, public_url, tier, pairing_code, qr_svg}` (`qr_svg`: SVG markup of the QR code; the page shows it through a `blob:` URL); 409 `settings_missing`, 400 `invalid_connection` |
 | GET | `/api/admin/device-sync/connections/{id}/types` | admin | `{types: {identifier: samples}}` received so far |
 | POST | `/api/admin/device-sync/connections/{id}/token` | admin (write) | Body `{}`; new token, same answer shape as create; 404 `connection_not_found` when revoked or unknown |
 | POST | `/api/admin/device-sync/connections/{id}/revoke` | admin (write) | Body `{}`; 404 `connection_not_found` when already revoked |
