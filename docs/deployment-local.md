@@ -168,6 +168,16 @@ Google account.
    Renew it the same way before it expires (e.g. monthly from the host crontab; `tailscale
    cert` only fetches a new one when the current one is near expiry). The local-admin listener
    uses the same pair; under its LAN name the browser then warns, which is expected (§7.3).
+3. Optional, iPhone or iPad: let iOS start Tailscale when needed instead of keeping it on. In
+   the Tailscale app tap your profile picture › **VPN On Demand**, set the Wi‑Fi and Cellular
+   rules to **Do Nothing** (the domain trigger works only then) and turn on **Detect MagicDNS
+   hostnames**. iOS then brings Tailscale up whenever an app connects to a `*.ts.net` name, for
+   example the browser opening `https://HOST.TAILNET.ts.net:HEALTH_HTTPS_PORT/`. Use the
+   `ts.net` name: the `100.x` address and custom domains do not trigger it. Any other rule
+   (Always, Only On, Except On) turns the domain trigger off; **Never** blocks Tailscale even
+   when started by hand. If the trigger does not fire, open the Tailscale app once and retry;
+   Tailscale has open reports of the trigger being ignored on some versions
+   ([docs](https://tailscale.com/docs/features/client/ios-vpn-on-demand)).
 
 ### 7.2 Google Cloud project
 
