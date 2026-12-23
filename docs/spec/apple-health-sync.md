@@ -1,6 +1,8 @@
 # Spec: Apple Health sync through PulsHealth
 
-Status: planned, nothing implemented. Proof of concept first, then full sync. Backlog items:
+Status: proof of concept done (§4, §6); the ingest service, pairing in Admin › Device sync and
+batch storage are implemented (§7, [../components/device-ingest.md](../components/device-ingest.md));
+the import into observations is not. Backlog items:
 "Apple Health sync via PulsHealth: proof of concept", "… transport over Tailscale", "… full
 sync", "Device data from several channels", "Device data storage size"
 ([../backlog.md](../backlog.md)).
@@ -21,12 +23,12 @@ other apps ────┘                                   (*.ts.net, bearer t
 
 ## 2. Tiers
 
-A setting selects the tier; the app enforces its own limits, so the setting only tells the
-server which types to expect. Switching needs no migration.
+A setting (Admin › Device sync) selects the tier; the app enforces its own limits, so the
+setting only decides which types a new pairing code asks for and which the server expects. Switching needs no migration.
 
 | Tier | PulsHealth | Types | History |
 |---|---|---|---|
-| `free` | Free | 5, chosen in the app: blood pressure, heart rate, SpO₂, sleep, weight (drop weight if systolic and diastolic count as two) | last 30 days |
+| `free` | Free | 5: heart rate, sleep, weight, steps, active energy (§4) | last 30 days |
 | `full` | Pro | every type in [../reference/wellbeing.md](../reference/wellbeing.md) §2.2 plus activity | from the last Huawei export date (no backfill of exported periods) |
 
 A type outside the tier is reported as "not synced", never as missing data.
@@ -40,10 +42,9 @@ same tailnet.
 | Rule | Detail |
 |---|---|
 | HTTPS | Required. The app accepts plain `http` only for LAN addresses (`localhost`, `*.local`, `10.x`, `172.16–31.x`, `192.168.x`, `169.254.x`); Tailscale's `100.x` is not one of them. The `HOST.TAILNET.ts.net` certificate covers it. |
-| Listener | `device-ingest` publishes its port on `127.0.0.1` only. It is not behind the Google sign-in: the app sends `Authorization: Bearer <token>`, which the receiver checks. |
+| Listener | A dedicated proxy listener (`HEALTH_DEVICE_SYNC=on`, port 8445, same certificate, no sign-in, only `/healthz` and `/v1/` paths) forwards to `device-ingest`, which publishes no port. The app sends `Authorization: Bearer <token>`, which the service checks. |
 | Proof of concept | `tailscale serve --bg --https=INGEST_TLS_PORT http://127.0.0.1:INGEST_PORT` on the host. Never `tailscale funnel` (public). |
-| Full sync | A dedicated proxy listener (same certificate, no sign-in, only `/v1/` paths) so the route is part of Compose and the deployment test; decide when implementing. |
-| Access | Bearer token per person, read from a file, bound to one subject (`X-User-ID` must match, else 403). Optionally a tailnet access rule limiting the port to the household's devices. |
+| Access | One connection per phone, made in Admin › Device sync and bound to one subject: a random user id and token (only its SHA-256 stored; `X-User-ID` must match, else 403). Optionally the listener's CIDR allowlist or a tailnet access rule limiting the port to the household's devices. |
 | Offline phone | Uploads fail and the app retries on later wakes; Apple Health keeps the data. The receiver is idempotent (batch ID and hash, sample UUID). On the free tier data older than 30 days is no longer sent. |
 
 Host names, tailnet names and tokens stay in `private/`.
@@ -136,3 +137,32 @@ measured values. Stop with
 | Are time zones present? | Summary "time zone context" |
 | Samples per type and day | Summary "per day avg / max", for the storage estimate |
 | Blood pressure pairing (full sync) | Not linked in the protocol; summary "blood pressure pairing by (source, start, end)" checks pairing by time once the types are synced |
+
+## 6. Findings (first backfill, December 2026)
+
+30 days, five types, about 1,150 samples per day (active energy about 560, heart rate about
+340, steps about 200, sleep about 40 intervals per night, weight about one every few days).
+
+| Finding | Consequence for the design |
+|---|---|
+| Huawei Health writes as `com.aspiegel.health` ("HUAWEI Health: Europe"), the scale app as its own bundle; every sample of both carries `HKMetadataKeySyncIdentifier` and `HKMetadataKeySyncVersion` | Apple Health replaces a sample with the same source and sync identifier and a higher version: the old UUID is deleted, a new one written. Identity of a measurement is (source bundle, sync identifier); the highest version wins; the Apple Health UUID is not stable. The backfill carried many deletions of samples never received (earlier replacements) |
+| Huawei samples have no device | Series and stream mapping key on the source bundle; rows without a device must be kept (backlog "Keep rows without device or source") |
+| The iPhone writes steps and active energy as `com.apple.health.<device uuid>`; its source name contains the owner's name | Stream mapping needs a pattern rule for the iPhone; source names are personal data (never in fixtures or logs beyond the host) |
+| Steps and active energy overlap in time between iPhone and Huawei (about 16 % and 9 % of the covered time) | Never sum across streams. Decided: the watch (Huawei Health) wins every day it has data; the iPhone only fills a day without watch data, marked as fallback; never mixed within a day |
+| Weight from the scale app and from Huawei Health, no identical instants | Near-time check pending; mapping decides whether they are one stream |
+| Sleep: stage codes core, deep, REM, awake only; intervals 1–107 min | Apple "core" ↔ Huawei "light" as a recorded mapping, not a rename |
+| Time zone context is always the phone's zone at sync time (`device_current`) | Treat as assumed: `offset_assumed` on derived rows |
+| All backfill uploads ran as `backgroundContinued` after a foreground start | Background delivery with Tailscale off still to be tested |
+
+## 7. Ingest service
+
+Implemented after the proof of concept; operator steps in
+[../deployment-local.md](../deployment-local.md) §7.5.
+
+| Part | Decision |
+|---|---|
+| Pairing | Admin › Device sync makes a connection (subject, label) with a random user id and a 256-bit token and shows the PulsHealth pairing code `puls://pair?url=…&token=…&user=…&types=…` once, as a QR code (the app's Scan Pairing Code), a link and copyable values. The types are the tier's. "New token" re-pairs; "Revoke" stops a phone |
+| Storage | `device_sync.batches`: each non-empty batch verbatim (gzip) with header facts and per-type counts, unique per connection and batch id, committed before the 200. Carried in bundles and backups |
+| Login | `health_device_ingest` may only call `device_sync.authenticate` and `store_batch` |
+| Proof-of-concept archive | `device-sync import-archive` stores the archived files for a connection, so the phone need not resend |
+| Next | Import of the stored batches into wellbeing observations with source streams and per-day precedence (backlog "Device data from several channels") |

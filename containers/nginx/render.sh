@@ -4,12 +4,15 @@
 #
 # Inputs (environment, see .env.example): HEALTH_PUBLIC_HOST, HEALTH_ADMIN_HOST,
 # HEALTH_GOOGLE_SIGNIN (on|off), HEALTH_HTTPS_ALLOW_CIDRS, HEALTH_ADMIN_ALLOW_CIDRS,
-# WEB_UPSTREAM, OAUTH2_UPSTREAM; secrets /run/secrets/health_proxy_token,
+# HEALTH_DEVICE_SYNC (on|off), HEALTH_DEVICE_SYNC_ALLOW_CIDRS, WEB_UPSTREAM, OAUTH2_UPSTREAM,
+# DEVICE_INGEST_UPSTREAM; secrets /run/secrets/health_proxy_token,
 # health_local_proxy_token, local_admin_htpasswd, tls_crt, tls_key.
 #
 # The proxy tokens end up in the rendered files under /tmp/nginx (tmpfs, mode 0700); they
 # are never printed. HEALTH_GOOGLE_SIGNIN=off renders a main listener that answers 503 and
 # never proxies: without Google sign-in only the local-admin listener reaches the app.
+# HEALTH_DEVICE_SYNC=on adds the device-sync listener (8445), which forwards only the PulsHealth
+# upload paths to device-ingest; off renders no listener on that port.
 set -eu
 
 die() { echo "proxy: $*" >&2; exit 1; }
@@ -60,13 +63,16 @@ HEALTH_PUBLIC_HOST=$(host HEALTH_PUBLIC_HOST "${HEALTH_PUBLIC_HOST:-localhost}")
 HEALTH_ADMIN_HOST=$(host HEALTH_ADMIN_HOST "${HEALTH_ADMIN_HOST:-localhost}")
 WEB_UPSTREAM=$(host WEB_UPSTREAM "${WEB_UPSTREAM:-web:8600}")
 OAUTH2_UPSTREAM=$(host OAUTH2_UPSTREAM "${OAUTH2_UPSTREAM:-oauth2-proxy:4180}")
-export HEALTH_PROXY_TOKEN HEALTH_LOCAL_PROXY_TOKEN HEALTH_PUBLIC_HOST HEALTH_ADMIN_HOST WEB_UPSTREAM OAUTH2_UPSTREAM
+DEVICE_INGEST_UPSTREAM=$(host DEVICE_INGEST_UPSTREAM "${DEVICE_INGEST_UPSTREAM:-device-ingest:8450}")
+export HEALTH_PROXY_TOKEN HEALTH_LOCAL_PROXY_TOKEN HEALTH_PUBLIC_HOST HEALTH_ADMIN_HOST WEB_UPSTREAM OAUTH2_UPSTREAM \
+    DEVICE_INGEST_UPSTREAM
 
 allow_list HEALTH_HTTPS_ALLOW_CIDRS "${HEALTH_HTTPS_ALLOW_CIDRS:-all}" > "$OUT/snippets/https-allow.conf"
 allow_list HEALTH_ADMIN_ALLOW_CIDRS "${HEALTH_ADMIN_ALLOW_CIDRS:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}" \
     > "$OUT/snippets/admin-allow.conf"
+allow_list HEALTH_DEVICE_SYNC_ALLOW_CIDRS "${HEALTH_DEVICE_SYNC_ALLOW_CIDRS:-all}" > "$OUT/snippets/device-sync-allow.conf"
 
-VARS='${HEALTH_PROXY_TOKEN} ${HEALTH_LOCAL_PROXY_TOKEN} ${HEALTH_PUBLIC_HOST} ${HEALTH_ADMIN_HOST} ${WEB_UPSTREAM} ${OAUTH2_UPSTREAM}'
+VARS='${HEALTH_PROXY_TOKEN} ${HEALTH_LOCAL_PROXY_TOKEN} ${HEALTH_PUBLIC_HOST} ${HEALTH_ADMIN_HOST} ${WEB_UPSTREAM} ${OAUTH2_UPSTREAM} ${DEVICE_INGEST_UPSTREAM}'
 render() { envsubst "$VARS" < "$SRC/$1" > "$2"; }
 
 render nginx.conf.template "$OUT/nginx.conf"
@@ -77,6 +83,11 @@ case "${HEALTH_GOOGLE_SIGNIN:-off}" in
     *) die "HEALTH_GOOGLE_SIGNIN must be on or off" ;;
 esac
 render local-admin.conf.template "$OUT/conf.d/local-admin.conf"
+case "${HEALTH_DEVICE_SYNC:-off}" in
+    on) render device-sync.conf.template "$OUT/conf.d/device-sync.conf" ;;
+    off) ;;
+    *) die "HEALTH_DEVICE_SYNC must be on or off" ;;
+esac
 render health.conf.template "$OUT/conf.d/health.conf"
 unset HEALTH_PROXY_TOKEN HEALTH_LOCAL_PROXY_TOKEN
 

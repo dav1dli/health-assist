@@ -42,7 +42,9 @@ TABLE_REMOVING_MIGRATIONS = {
 # 007_intake_write adds intake.uploads, intake.draft_requests and intake.events and widens
 # the ops.jobs kind check ('intake_extract'). 009_intake_transcriptions adds intake.transcriptions,
 # 010_intake_chat access.chat_links (loaded with the access tables), 011_assay_write
-# assay.metric_links, 012_profile_sex_waist profile.attributes, 013_intake_answers intake.draft_answers.
+# assay.metric_links, 012_profile_sex_waist profile.attributes, 013_intake_answers intake.draft_answers,
+# 014_device_sync the device_sync tables (settings, connections with token hashes, their events,
+# received batches).
 TABLE_ADDING_MIGRATIONS = {
     "007_intake_write": ("intake.uploads", "intake.draft_requests", "intake.events"),
     "009_intake_transcriptions": ("intake.transcriptions",),
@@ -50,6 +52,8 @@ TABLE_ADDING_MIGRATIONS = {
     "011_assay_write": ("assay.metric_links",),
     "012_profile_sex_waist": ("profile.attributes",),
     "013_intake_answers": ("intake.draft_answers",),
+    "014_device_sync": ("device_sync.settings", "device_sync.connections", "device_sync.connection_events",
+                        "device_sync.batches"),
 }
 # Every schema file a SCHEMA bundle can be exported from or loaded into.
 BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)

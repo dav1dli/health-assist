@@ -4,7 +4,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   Activity, BarChart3, ClipboardList, Database, FileText, FlaskConical, HeartPulse, LayoutDashboard, Menu, Moon,
-  ServerCog, ShieldCheck, UserRound, X,
+  ServerCog, ShieldCheck, Smartphone, UserRound, X,
 } from 'lucide-react';
 import { ErrorBoundary } from '../components/ErrorBoundary.tsx';
 import { Empty, Loading, Notice } from '../components/States.tsx';
@@ -15,7 +15,7 @@ import { Link, navigate, useLocation } from './router.tsx';
 const ICONS: Record<Icon, ComponentType<{ size?: number; 'aria-hidden'?: boolean }>> = {
   overview: LayoutDashboard, labs: FlaskConical, documents: FileText, 'clinical-stats': BarChart3, activity: Activity,
   sleep: Moon, body: HeartPulse, profile: UserRound, intake: ClipboardList, data: Database, operations: ServerCog,
-  access: ShieldCheck,
+  access: ShieldCheck, 'device-sync': Smartphone,
 };
 
 const PAGES: Record<Page, ComponentType<{ params: Record<string, string> }>> = {
@@ -36,6 +36,7 @@ const PAGES: Record<Page, ComponentType<{ params: Record<string, string> }>> = {
   operations: lazy(() => import('../features/admin/operations/Operations.tsx')),
   job: lazy(() => import('../features/admin/operations/JobDetail.tsx')),
   access: lazy(() => import('../features/admin/access/Access.tsx')),
+  'device-sync': lazy(() => import('../features/admin/devicesync/DeviceSync.tsx')),
 };
 
 function NavItem({ item, active, onNavigate }: { item: MenuItem; active: boolean; onNavigate: () => void }) {

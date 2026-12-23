@@ -30,6 +30,7 @@ agent query them through a bounded, read-only interface.
 | Web UI | `src/web/` (React, built into the image) | served by `web` | [components/web-ui.md](components/web-ui.md) |
 | Agent API | `src/backend/health_assist/agent_api/` | `agent-api` (`health-assist agent serve`) | [components/agent-api.md](components/agent-api.md) |
 | Intake service | `src/backend/health_assist/intake_service/` | `intake` (`health-assist intake serve`) | [components/intake-service.md](components/intake-service.md) |
+| Device ingest | `src/backend/health_assist/device_sync/` | `device-ingest` (profile `device-sync`, `health-assist device-sync serve`) | [components/device-ingest.md](components/device-ingest.md) |
 | Job worker | `src/backend/health_assist/jobs.py` | `worker` (`health-assist jobs worker`) | [components/worker-and-jobs.md](components/worker-and-jobs.md) |
 | Proxy and sign-in | `containers/nginx/`, oauth2-proxy | `proxy`, `oauth2-proxy` (profile `google`) | [components/proxy-and-sign-in.md](components/proxy-and-sign-in.md) |
 | CLI, bundles, backups | `src/backend/health_assist/{cli,bundle}/`, `backup.py` | `tools` (profile `tools`, one-off runs) | [components/bundles-and-backups.md](components/bundles-and-backups.md), [cli.md](cli.md) |
@@ -46,6 +47,8 @@ backend setting is an environment variable, listed in [configuration.md](configu
                          ingress network (published ports)
  Browser ──HTTPS :8443──► proxy (nginx) main listener ──auth_request──► oauth2-proxy ──► Google
          ──HTTPS :9443──► proxy (nginx) local-admin listener (Basic Auth, CIDR allowlist)
+ Phone (PulsHealth, over Tailscale)
+         ──HTTPS :8445──► proxy (nginx) device-sync listener ──► device-ingest (bearer token per phone)
                                │
                                │ proxy network (internal): HTTP, proxy token, identity headers
                                ▼
@@ -74,6 +77,9 @@ backend setting is an environment variable, listed in [configuration.md](configu
 | agent-api | PostgreSQL | PostgreSQL | password | `health_agent` (read-only) |
 | hermes | intake (`8001`) | HTTP: MCP (`/mcp`), REST `/v1/pending` | bearer token (`medical_intake_token`) | — |
 | intake | PostgreSQL | PostgreSQL | password | `health_intake_agent` (drafting only) |
+| Phone (PulsHealth) | proxy device-sync listener (`8445`, `HEALTH_DEVICE_SYNC=on`) | HTTPS (Puls Sync Protocol v1) | bearer token per paired phone (SHA-256 stored) and client CIDR allowlist | — |
+| proxy | device-ingest (`8450`) | HTTP | the phone's bearer token, passed through | — |
+| device-ingest | PostgreSQL | PostgreSQL | password | `health_device_ingest` (authenticate, store batches) |
 | worker | PostgreSQL | PostgreSQL | password | `health_stats_writer` |
 | tools (CLI) | PostgreSQL | PostgreSQL | password | per command: `health_migrator`, `health_web_read`, `health_web_write`, `health_stats_writer` |
 | tools (`agent smoke`) | agent-api | HTTP | bearer token | — |
@@ -84,8 +90,8 @@ Networks:
 
 | Network | Members | Internet |
 |---|---|---|
-| `database` (internal) | postgres, web, agent-api, intake, worker, tools | none |
-| `proxy` (internal) | proxy, web, oauth2-proxy | none |
+| `database` (internal) | postgres, web, agent-api, intake, device-ingest, worker, tools | none |
+| `proxy` (internal) | proxy, web, oauth2-proxy, device-ingest | none |
 | `agent` (internal) | hermes, agent-api, intake | none |
 | `ingress` | proxy, oauth2-proxy | published proxy ports; oauth2-proxy reaches Google |
 | `model_egress` | hermes | outbound to the LLM provider and Telegram |
@@ -105,6 +111,7 @@ and only on the host loopback. The web backend and the agent API are never publi
 | `wellbeing` | activity sources, days, hours, workouts, workout heart rate (primary); per-metric daily stats and samples for sleep, weight, blood pressure, heart rate, SpO₂ (derived) | primary and derived |
 | `profile` | per-subject profile entries, activity goals | primary |
 | `access` | principals (Google accounts with role and subject) and their change events; Telegram users linked for intake | primary |
+| `device_sync` | phone sync settings, paired connections (token hashes), their events, received batches stored verbatim (not yet imported into observations) | primary |
 | `ops` | jobs, job events, job results, backup history, advisory lock ids | operational |
 
 Rules that hold across schemas:
@@ -166,6 +173,7 @@ Routes per role: [reference/web-app.md](reference/web-app.md).
 | `health_agent` | agent API | read-only, 15 s |
 | `health_stats_writer` | job worker and stats refresh | 120 s |
 | `health_intake_agent` | intake service: claims draft requests, writes transcriptions and proposals for its claims; cannot decide or file | 30 s |
+| `health_device_ingest` | device ingest: checks a phone's token, stores its batches; reads nothing | 30 s |
 | `postgres` (superuser) | the `postgres` container; bootstrap applying `roles.sql` | not used by any app service |
 
 `src/db/roles.sql` creates the logins with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
@@ -310,6 +318,7 @@ Open work: [backlog.md](backlog.md).
 | [components/web-ui.md](components/web-ui.md) | React web app |
 | [components/agent-api.md](components/agent-api.md) | Read-only REST and MCP API for the agent |
 | [components/intake-service.md](components/intake-service.md) | Intake drafting service for the agent |
+| [components/device-ingest.md](components/device-ingest.md) | Phone uploads (PulsHealth) and pairing |
 | [components/worker-and-jobs.md](components/worker-and-jobs.md) | Job queue and worker |
 | [components/proxy-and-sign-in.md](components/proxy-and-sign-in.md) | Nginx, oauth2-proxy, local admin |
 | [components/bundles-and-backups.md](components/bundles-and-backups.md) | Bundles, backups, secrets commands |

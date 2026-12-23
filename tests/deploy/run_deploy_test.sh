@@ -57,7 +57,7 @@ tools2() { c2 run --rm -T --no-deps tools "$@" 2>>"$TMP/tools.err"; }
 
 remove_project() {  # remove_project <project name> <project dir>
     if [ -f "$2/env" ]; then
-        (cd "$ROOT" && docker compose --env-file "$2/env" -f containers/compose.yaml --profile google --profile tools \
+        (cd "$ROOT" && docker compose --env-file "$2/env" -f containers/compose.yaml --profile google --profile tools --profile device-sync \
             down -v --remove-orphans --timeout 5 >/dev/null 2>&1) || true
     fi
     # Anything left with the project label (one-off run containers), then its volumes and networks.
@@ -89,6 +89,7 @@ make_env() {  # make_env <dir> <project> <https port> <admin port>
         -e "s|^HEALTH_IMAGE=.*|HEALTH_IMAGE=$IMAGE|" \
         -e "s|^HEALTH_HTTPS_BIND=.*|HEALTH_HTTPS_BIND=127.0.0.1|" -e "s|^HEALTH_HTTPS_PORT=.*|HEALTH_HTTPS_PORT=$3|" \
         -e "s|^HEALTH_ADMIN_PORT=.*|HEALTH_ADMIN_PORT=$4|" \
+        -e "s|^HEALTH_DEVICE_SYNC_PORT=.*|HEALTH_DEVICE_SYNC_PORT=$(free_port)|" \
         -e "s|^HEALTH_BACKUP_MIN_FREE_MB=.*|HEALTH_BACKUP_MIN_FREE_MB=1|" \
         -e "s|^HEALTH_WORKER_POLL_SECONDS=.*|HEALTH_WORKER_POLL_SECONDS=1|" \
         "$ROOT/.env.example" > "$1/env"
@@ -273,6 +274,56 @@ set_env "$TMP/p1" HEALTH_GOOGLE_SIGNIN off
 set_env "$TMP/p1" COMPOSE_PROFILES ""
 c1 up -d --wait proxy >/dev/null 2>&1 || fail "proxy back without Google"
 
+# ---- 5b. Device sync (PulsHealth uploads) -------------------------------------------------------------
+step "device sync: pairing, listener and ingest"
+SYNC1=$(free_port)
+DEVICE=https://localhost:$SYNC1
+set_env "$TMP/p1" HEALTH_DEVICE_SYNC on
+set_env "$TMP/p1" HEALTH_DEVICE_SYNC_PORT "$SYNC1"
+set_env "$TMP/p1" COMPOSE_PROFILES device-sync
+c1 up -d --wait proxy device-ingest >/dev/null 2>&1 || { c1 logs proxy device-ingest | tail -20; fail "device-sync profile"; }
+c1 port device-ingest 8450 > /dev/null 2>&1 && fail "the device ingest service is published"
+ok "device ingest service not published"
+expect "device listener healthz" '{"ok": true}' "$("${CURL[@]}" "$DEVICE/healthz")"
+expect "device listener serves nothing else" 404 "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$DEVICE/api/me")"
+expect "pairing needs the settings first" 409 "$("${CURL[@]}" -o /dev/null -w '%{http_code}' -u "admin:$ADMIN_PASSWORD" \
+    -H 'Content-Type: application/json' -d '{"subject_key": "alex", "label": "Phone"}' "$ADMIN/api/admin/device-sync/connections")"
+"${CURL[@]}" -o /dev/null -u "admin:$ADMIN_PASSWORD" -X PUT -H 'Content-Type: application/json' \
+    -d "{\"public_url\": \"$DEVICE\", \"tier\": \"free\"}" "$ADMIN/api/admin/device-sync/settings"
+"${CURL[@]}" -u "admin:$ADMIN_PASSWORD" -H 'Content-Type: application/json' -d '{"subject_key": "alex", "label": "Phone"}' \
+    "$ADMIN/api/admin/device-sync/connections" > "$TMP/pairing.json"
+( umask 077; json 'd["token"]' < "$TMP/pairing.json" > "$TMP/device.token" )
+DEVICE_USER=$(json 'd["user_id"]' < "$TMP/pairing.json")
+expect_contains "pairing code" "puls://pair?url=https%3A%2F%2Flocalhost%3A$SYNC1&token=" "$(json 'd["pairing_code"]' < "$TMP/pairing.json")"
+rm -f "$TMP/pairing.json"
+DAUTH=(-H "Authorization: Bearer $(cat "$TMP/device.token")" -H "X-User-ID: $DEVICE_USER" -H 'X-Puls-Protocol: 1')
+expect "capabilities without a token" 401 "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "$DEVICE/v1/capabilities")"
+expect "capabilities with the token" "[1]" "$("${CURL[@]}" "${DAUTH[@]}" "$DEVICE/v1/capabilities" | json 'd["protocolVersions"]')"
+python3 - "$TMP/batch.gz" <<'PY'
+import gzip, json, sys, uuid
+head = {"schemaVersion": 1, "batchID": str(uuid.uuid4()), "deviceID": "synthetic", "type": "samples",
+        "reason": "incremental", "exportedAt": 1.7e9, "sampleCount": 1}
+sample = {"kind": "quantity", "uuid": str(uuid.uuid4()), "type": "HKQuantityTypeIdentifierStepCount",
+          "start": 1.7e9, "end": 1.7e9 + 60, "value": 42, "unit": "count"}
+open(sys.argv[1], "wb").write(gzip.compress((json.dumps(head) + "\n" + json.dumps(sample) + "\n").encode()))
+PY
+for attempt in first replay; do
+    expect "batch upload ($attempt)" 200 "$("${CURL[@]}" -o /dev/null -w '%{http_code}' "${DAUTH[@]}" \
+        -H 'Content-Encoding: gzip' -H 'Content-Type: application/x-ndjson' --data-binary "@$TMP/batch.gz" "$DEVICE/v1/batches")"
+done
+expect "batch from another user id" 403 "$("${CURL[@]}" -o /dev/null -w '%{http_code}' \
+    -H "Authorization: Bearer $(cat "$TMP/device.token")" -H "X-User-ID: $(python3 -c 'import uuid; print(uuid.uuid4())')" \
+    -H 'Content-Encoding: gzip' --data-binary "@$TMP/batch.gz" "$DEVICE/v1/batches")"
+expect "one batch stored, one sample" "1:1" "$("${CURL[@]}" -u "admin:$ADMIN_PASSWORD" "$ADMIN/api/admin/device-sync" \
+    | json 'str(d["connections"][0]["batches"]) + ":" + str(d["connections"][0]["samples"])')"
+rm -f "$TMP/device.token"
+set_env "$TMP/p1" HEALTH_DEVICE_SYNC off
+set_env "$TMP/p1" COMPOSE_PROFILES ""
+c1 stop device-ingest >/dev/null 2>&1
+c1 up -d --wait proxy >/dev/null 2>&1 || fail "proxy back without device sync"
+"${CURL[@]}" -o /dev/null "$DEVICE/healthz" && fail "device listener still answers when off"
+ok "device listener off"
+
 # ---- 6. Agent API and worker ----------------------------------------------------------------------
 step "agent API and worker"
 code=$(c1 run --rm -T --no-deps --entrypoint python tools -c '
@@ -347,6 +398,8 @@ ok "documents restored"
 expect_contains "subjects restored" "alex" "$(tools2 subjects list)"
 expect_contains "principals restored" "reader@example.com" "$(tools2 access list)"
 expect_contains "profile restored" "172.5" "$(tools2 profile show --subject alex)"
+expect "device sync connection and batch restored" "1:1" "$("${CURL[@]}" -u "admin:$ADMIN_PASSWORD" "$ADMIN_R/api/admin/device-sync" \
+    | json 'str(len(d["connections"])) + ":" + str(d["connections"][0]["batches"])')"
 tools2 agent smoke > "$TMP/smoke2.txt" || { tail -20 "$TMP/smoke2.txt"; fail "agent smoke after restore"; }
 ok "agent smoke after restore"
 grep -q "already holds data" "$TMP/bootstrap2.log" && fail "restore skipped the load"

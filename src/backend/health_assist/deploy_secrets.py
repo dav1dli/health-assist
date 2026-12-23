@@ -41,7 +41,7 @@ class Spec:
 
 DB_PASSWORDS = tuple(f"postgres_{login}_password"
                      for login in ("superuser", "migrator", "agent", "web_read", "web_write", "stats_writer",
-                                   "intake_agent"))
+                                   "intake_agent", "device_ingest"))
 
 SPECS: tuple[Spec, ...] = (
     Spec("postgres_superuser_password", "PostgreSQL superuser (init, roles.sql)", "postgres", "random"),
@@ -51,6 +51,8 @@ SPECS: tuple[Spec, ...] = (
     Spec("postgres_web_write_password", "health_web_write", "postgres, web, tools", "random"),
     Spec("postgres_stats_writer_password", "health_stats_writer", "postgres, worker, tools", "random"),
     Spec("postgres_intake_agent_password", "health_intake_agent (drafts only)", "postgres, intake", "random"),
+    Spec("postgres_device_ingest_password", "health_device_ingest (PulsHealth uploads only)", "postgres, device-ingest",
+         "random"),
     Spec("health_proxy_token", "token of the main (Google) listener", "proxy, web", "random"),
     Spec("health_local_proxy_token", "token of the local-admin listener", "proxy, web", "random"),
     Spec("medical_api_token", "bearer token of the agent API", "agent-api, hermes, tools", "random"),

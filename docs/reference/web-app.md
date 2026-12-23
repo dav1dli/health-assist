@@ -74,6 +74,7 @@ role. The sidebar and the route guard both read it.
 | ADMIN | – | Data | `/admin/data` | admin |
 | ADMIN | – | Operations | `/admin/operations` | admin |
 | ADMIN | – | Access | `/admin/access` | admin |
+| ADMIN | – | Device sync | `/admin/device-sync` | admin |
 
 ### 2.2 Routes
 
@@ -165,6 +166,7 @@ Wellbeing screen rules:
 | Data | Job requests for the selected subject (`refresh_wellbeing` with metric and optional range, `validate_clinical`); document deletion: plan, protected reason, exact filename typed (button disabled otherwise), reason and confirmation | `POST /api/admin/jobs`, `…/documents/{id}/deletion`, `…/delete` |
 | Operations | Status tiles (database, schema, migrations, worker, backups, app version); job request form (all requestable kinds; `database_check` sent without a subject); job history with cursor paging | `GET /api/admin/system-status`, `GET/POST /api/admin/jobs` |
 | Job detail | Job, audit events, result JSON; cancel for queued jobs (reason required) | `…/jobs/{id}`, `…/jobs/{id}/cancel` |
+| Device sync | Settings (public URL phones upload to, tier `free`/`full` and the types it asks for); phones with subject, label, token hint, last seen, batches and samples, received types per phone, New token, Revoke; Add phone. Creating a phone or a new token opens the pairing dialog: QR code of the PulsHealth pairing code, "Open in PulsHealth" link, copyable URL, token and user id, shown once | `/api/admin/device-sync*` |
 | Access | Principals with grant and edit (role, subject, enabled), their audit (filter by principal); subjects with create, rename, time zone and "make default". The subject switcher refreshes after a change | `/api/admin/access/*`, `/api/admin/subjects*` |
 
 Every job request id is a fresh `crypto.randomUUID()`.
@@ -401,6 +403,21 @@ Errors: 409 `mapping_refused` (the message says why), 400 `invalid_metric`.
 - There is no DELETE; disable with `enabled: false`.
 - After a change this process clears its principal cache; other processes follow within
   `HEALTH_PRINCIPAL_CACHE_SECONDS`.
+
+### 4.13 Admin › Device sync (`routers/admin_device_sync.py`)
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/api/admin/device-sync` | admin | `{settings, tiers, connections}`; `settings` is null until saved; connections carry batch and sample counts, never tokens or hashes |
+| PUT | `/api/admin/device-sync/settings` | admin (write) | `{public_url, tier}`; https, or http only for a local-network host (400 `invalid_settings`) |
+| POST | `/api/admin/device-sync/connections` | admin (write) | `{subject_key, label}` → 201 `{connection, token, user_id, public_url, tier, pairing_code, qr_svg}`; 409 `settings_missing`, 400 `invalid_connection` |
+| GET | `/api/admin/device-sync/connections/{id}/types` | admin | `{types: {identifier: samples}}` received so far |
+| POST | `/api/admin/device-sync/connections/{id}/token` | admin (write) | Body `{}`; new token, same answer shape as create; 404 `connection_not_found` when revoked or unknown |
+| POST | `/api/admin/device-sync/connections/{id}/revoke` | admin (write) | Body `{}`; 404 `connection_not_found` when already revoked |
+
+- The token appears only in the create and new-token answers (`Cache-Control: no-store`);
+  the database keeps its SHA-256 and last four characters.
+- The service that receives the uploads: [../components/device-ingest.md](../components/device-ingest.md).
 
 ### 4.12 Common error codes
 

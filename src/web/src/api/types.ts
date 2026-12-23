@@ -293,3 +293,19 @@ export type RevisionEntry = {
 export type TranscriptionMeta = { version: number; source: 'model_image' | 'person'; model: string | null; actor: string; created_at: string };
 export type IntakePages = { source_sha256: string; extraction_method: string; pages: string[]; transcription: (TranscriptionMeta & { pages: string[] }) | null };
 export type UploadResult = { document_id: string; sha256: string; status: string; duplicate: boolean; media_type: string; filename: string };
+
+// ---- Admin › Device sync ----------------------------------------------------------------------
+export type DeviceSyncTier = 'free' | 'full';
+export type DeviceSyncSettings = { public_url: string; tier: DeviceSyncTier; updated_at: string; updated_by: string };
+export type DeviceConnection = {
+  id: number; subject_key: string; label: string; app: string; user_id: string; token_hint: string; token_created_at: string;
+  created_by: string; created_at: string; revoked_by: string | null; revoked_at: string | null; last_seen_at: string | null;
+  batches?: number; last_batch_at?: string | null; samples?: number;
+};
+export type DeviceSyncOverview = {
+  settings: DeviceSyncSettings | null; tiers: Record<DeviceSyncTier, string[]>; connections: DeviceConnection[];
+};
+export type DevicePairing = {
+  connection: DeviceConnection; token: string; user_id: string; public_url: string; tier: DeviceSyncTier;
+  pairing_code: string; qr_svg: string;
+};

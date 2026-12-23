@@ -19,6 +19,8 @@ dependencies = [
     "pillow==13.0.0",
     # MCP server for the agent API and the MCP client of `agent smoke` (same SDK as the legacy medical API).
     "mcp==2.3.0",
+    # QR code of the PulsHealth pairing link (Admin › Device sync); pure Python, no dependencies.
+    "segno==1.6.6",
 ]
 
 [project.optional-dependencies]

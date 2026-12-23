@@ -52,7 +52,7 @@ BEGIN
 END $$;
 
 CREATE TEMP TABLE app_schemas(name) AS
-    VALUES ('health'), ('intake'), ('assay'), ('wellbeing'), ('profile'), ('access'), ('ops');
+    VALUES ('health'), ('intake'), ('assay'), ('wellbeing'), ('profile'), ('access'), ('ops'), ('device_sync');
 GRANT SELECT ON app_schemas TO PUBLIC;
 
 -- =========================================================================================

@@ -23,6 +23,7 @@ Authentication happens here; authorization (role and subject) happens in the bac
 |---|---|---|---|---|
 | Main | 8443 (TLS, HTTP/2 with sign-in) | `HEALTH_HTTPS_BIND:HEALTH_HTTPS_PORT` (`0.0.0.0:8443`) | Google via oauth2-proxy, or none: answers 503 | `HEALTH_HTTPS_ALLOW_CIDRS` (`all`) |
 | Local admin | 9443 (TLS, HTTP/2) | `HEALTH_ADMIN_BIND:HEALTH_ADMIN_PORT` (`127.0.0.1:9443`) | Basic Auth, `private/secrets/local_admin.htpasswd` | `HEALTH_ADMIN_ALLOW_CIDRS` (private ranges) |
+| Device sync | 8445 (TLS), only with `HEALTH_DEVICE_SYNC=on` | `HEALTH_DEVICE_SYNC_BIND:HEALTH_DEVICE_SYNC_PORT` (`127.0.0.1:8445`) | none in nginx: the phone's bearer token is passed to `device-ingest`; only `/healthz`, `/v1/capabilities`, `/v1/batches`, body ≤ 64 MiB ([device-ingest.md](device-ingest.md)) | `HEALTH_DEVICE_SYNC_ALLOW_CIDRS` (`all`) |
 | Health check | `127.0.0.1:8081`, plain HTTP | not published | none; `GET /healthz` returns 204 | loopback only |
 
 Bind the local-admin listener to loopback or a LAN address, never a public one. The bind

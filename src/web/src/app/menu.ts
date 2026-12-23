@@ -10,7 +10,7 @@ export function hasRole(role: Role | null | undefined, minimum: Role): boolean {
 }
 
 export type Icon = 'overview' | 'labs' | 'documents' | 'clinical-stats' | 'activity' | 'sleep' | 'body' | 'profile'
-  | 'intake' | 'data' | 'operations' | 'access';
+  | 'intake' | 'data' | 'operations' | 'access' | 'device-sync';
 
 export type MenuItem = {
   id: string;
@@ -36,6 +36,7 @@ export const MENU: MenuItem[] = [
   { id: 'data', label: 'Data', path: '/admin/data', group: 'admin', section: null, minRole: 'admin', icon: 'data' },
   { id: 'operations', label: 'Operations', path: '/admin/operations', group: 'admin', section: null, minRole: 'admin', icon: 'operations' },
   { id: 'access', label: 'Access', path: '/admin/access', group: 'admin', section: null, minRole: 'admin', icon: 'access' },
+  { id: 'device-sync', label: 'Device sync', path: '/admin/device-sync', group: 'admin', section: null, minRole: 'admin', icon: 'device-sync' },
 ];
 
 export const MENU_GROUP_LABELS = { app: 'APP USAGE', admin: 'ADMIN' } as const;
@@ -45,7 +46,8 @@ export function visibleMenu(role: Role | null | undefined): MenuItem[] {
 }
 
 export type Page = 'overview' | 'labs' | 'lab' | 'documents' | 'document' | 'clinical-stats' | 'activity' | 'sleep'
-  | 'body' | 'profile' | 'intake' | 'intake-detail' | 'data' | 'operations' | 'job' | 'access' | 'clinical-mapping';
+  | 'body' | 'profile' | 'intake' | 'intake-detail' | 'data' | 'operations' | 'job' | 'access' | 'clinical-mapping'
+  | 'device-sync';
 
 type RouteDef = { pattern: string; page: Page; menu: string };
 
@@ -73,6 +75,7 @@ export const ROUTES: RouteDef[] = [
   { pattern: '/admin/operations', page: 'operations', menu: 'operations' },
   { pattern: '/admin/operations/jobs/:id', page: 'job', menu: 'operations' },
   { pattern: '/admin/access', page: 'access', menu: 'access' },
+  { pattern: '/admin/device-sync', page: 'device-sync', menu: 'device-sync' },
 ];
 
 export type RouteMatch = { page: Page; params: Record<string, string>; item: MenuItem };

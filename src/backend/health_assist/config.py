@@ -129,7 +129,7 @@ def _dev_identity(value: str, name: str) -> tuple[str, str] | None:
 
 # ---- The settings table ---------------------------------------------------------------------
 
-DB_LOGINS = ("migrator", "agent", "web_read", "web_write", "stats_writer", "intake_agent")
+DB_LOGINS = ("migrator", "agent", "web_read", "web_write", "stats_writer", "intake_agent", "device_ingest")
 
 _LOGIN_PURPOSE = {
     "migrator": "migrations, bundle load/export, `db status`",
@@ -138,6 +138,7 @@ _LOGIN_PURPOSE = {
     "web_write": "web writes through SQL functions; CLI subject and access changes",
     "stats_writer": "stats refresh and the job worker",
     "intake_agent": "intake service for the agent: claims draft requests, writes transcriptions and proposals",
+    "device_ingest": "device ingest service for PulsHealth uploads: authenticates connections, stores batches",
 }
 
 SETTINGS: tuple[Setting, ...] = (
@@ -222,6 +223,11 @@ SETTINGS: tuple[Setting, ...] = (
             "intake_allowed_hosts", _list),
     Setting("HEALTH_INTAKE_RATE_LIMIT", "240",
             "Intake service requests per client address per minute (429 beyond).", "intake_rate_limit", _positive),
+    Setting("HEALTH_DEVICE_INGEST_BIND_HOST", "127.0.0.1",
+            "Address `device-sync serve` binds to (a container sets 0.0.0.0 on its internal network).",
+            "device_ingest_bind_host", _text),
+    Setting("HEALTH_DEVICE_INGEST_BIND_PORT", "8450", "Port `device-sync serve` listens on.",
+            "device_ingest_bind_port", _port),
     Setting("HEALTH_WORKER_POLL_SECONDS", "5",
             "Seconds the job worker (`jobs worker`) waits between queue checks when idle, while another worker "
             "holds the lock, and after a lost database connection.", "worker_poll_seconds", _positive),
@@ -265,6 +271,7 @@ class Settings:
     web_write_password_file: Path | None
     stats_writer_password_file: Path | None
     intake_agent_password_file: Path | None
+    device_ingest_password_file: Path | None
     schema_dir: Path | None
     proxy_token_file: Path | None
     local_proxy_token_file: Path | None
@@ -291,6 +298,8 @@ class Settings:
     intake_bind_port: int
     intake_allowed_hosts: tuple[str, ...]
     intake_rate_limit: int
+    device_ingest_bind_host: str
+    device_ingest_bind_port: int
     worker_poll_seconds: int
     secrets_dir: Path | None
     backup_dir: Path | None

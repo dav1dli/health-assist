@@ -80,6 +80,8 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`web serve`](#web-serve) | Run the web backend (API and built UI) on HEALTH_BIND_HOST:HEALTH_BIND_PORT. | health_web_read, health_web_write | yes |
 | [`agent serve`](#agent-serve) | Run the agent API for Hermes (token-authenticated REST and MCP, read-only). | health_agent | no |
 | [`agent smoke`](#agent-smoke) | Call every agent API endpoint and MCP tool once and report status and shape only. | none | no |
+| [`device-sync serve`](#device-sync-serve) | Run the device ingest service for PulsHealth uploads (token-authenticated). | health_device_ingest | yes |
+| [`device-sync import-archive`](#device-sync-import-archive) | Store batches the proof-of-concept receiver archived as files for one connection. | health_migrator | yes |
 | [`docs cli`](#docs-cli) | Print Markdown documentation of every command (docs/cli.md). | none | no |
 | [`docs config`](#docs-config) | Print Markdown documentation of every setting (docs/configuration.md). | none | no |
 
@@ -1422,6 +1424,49 @@ Examples:
 ```sh
 health-assist agent smoke
 HEALTH_AGENT_URL=http://127.0.0.1:8000 health-assist agent smoke
+```
+
+### `device-sync serve`
+
+Run the device ingest service for PulsHealth uploads (token-authenticated).
+
+Listens on HEALTH_DEVICE_INGEST_BIND_HOST:HEALTH_DEVICE_INGEST_BIND_PORT and accepts the Puls Sync Protocol v1: POST /v1/batches, GET /v1/capabilities and GET /healthz. Each phone sends the bearer token and X-User-ID of its connection (made in Admin › Device sync); the token is checked by its SHA-256. Valid batches are stored verbatim in device_sync.batches and committed before the answer; they are not yet imported into observations. It runs as health_device_ingest, which can only authenticate connections and store batches. One worker, no proxy headers, no access log; logs never contain values.
+
+- Login: health_device_ingest
+- Changes data: yes
+
+```text
+health-assist device-sync serve
+```
+
+Examples:
+
+```sh
+health-assist device-sync serve
+```
+
+### `device-sync import-archive`
+
+Store batches the proof-of-concept receiver archived as files for one connection.
+
+Reads <dir>/*.ndjson.gz with their *.meta.json (the layout of poc/pulshealth/receiver.py), validates each batch like an upload and stores it in device_sync.batches for the given connection with its original receive time. Batch IDs already stored for the connection are skipped, header-only probes are not stored. One transaction: an invalid file stores nothing.
+
+- Login: health_migrator
+- Changes data: yes
+
+```text
+health-assist device-sync import-archive [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--dir DIR` | one user's archive directory (<archive>/<user-id>) with *.ndjson.gz and *.meta.json (required) |
+| `--connection CONNECTION` | connection id (Admin › Device sync) the batches belong to (required) |
+
+Examples:
+
+```sh
+health-assist device-sync import-archive --dir /archive/<user-id> --connection 1
 ```
 
 ### `docs cli`

@@ -35,7 +35,7 @@ every request ([web-backend.md](web-backend.md)).
 | `src/features/clinical/{labs,documents,stats}/` | Lab results, Documents, Clinical stats placeholder |
 | `src/features/wellbeing/{activity,sleep,body}/`, `shared.tsx` | Wellbeing screens; period state, controls, source picker, flag hints |
 | `src/features/profile/` | Profile view, edit, history, conflict handling |
-| `src/features/admin/{intake,data,operations,access}/` | Admin screens; `operations/JobRequestForm.tsx` is shared by Data and Operations |
+| `src/features/admin/{intake,data,operations,access,devicesync}/` | Admin screens; `operations/JobRequestForm.tsx` is shared by Data and Operations |
 | `src/components/` | `Chart.tsx` (SVG charts and `Axes`), `States.tsx` (loading, empty, error, notice, badges, page header, `Async`), `Viewers.tsx` and `PdfViewer.tsx` (PDF, image, Markdown, text), `DatePicker.tsx`, `Dialog.tsx`, `ErrorBoundary.tsx` |
 | `src/lib/` | Pure helpers: `ticks.ts` (axes), `plot.ts` (point series, blood-pressure bars, scales), `sleep-plot.ts`, `time.ts` (calendar windows and slots), `format.ts` (decimal strings, durations, labels) |
 | `src/style.css` | Light theme, layout |

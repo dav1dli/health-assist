@@ -18,7 +18,7 @@ const day = offset => { const date = new Date(); date.setUTCDate(date.getUTCDate
 const YESTERDAY = day(-1);
 const LAST_WEEK = day(-6);
 const APP_MENU = ['overview', 'labs', 'documents', 'intake', 'clinical-stats', 'activity', 'sleep', 'body', 'profile'];
-const ADMIN_MENU = [...APP_MENU, 'data', 'operations', 'access'];
+const ADMIN_MENU = [...APP_MENU, 'data', 'operations', 'access', 'device-sync'];
 
 const APP_ROUTES = [
   ['overview', '/'],
@@ -69,6 +69,7 @@ const ADMIN_ROUTES = [
   ['admin-operations', '/admin/operations'],
   ['admin-job', 'JOB'],
   ['admin-access', '/admin/access'],
+  ['admin-device-sync', '/admin/device-sync'],
   ['admin-subject-alex', '/overview?subject=alex'],
 ];
 
@@ -335,6 +336,19 @@ async function interactions(browser) {
   if (SHOTS) await admin2.page.screenshot({ path: 'screenshots/admin--access-edit-dialog.png' });
   await admin2.page.keyboard.press('Escape');
   console.log('  ✓ admin access dialog');
+  // Device sync: save the address, connect a phone, the pairing dialog shows the QR code once.
+  await visit(admin2, 'admin', 'device-sync-pair', '/admin/device-sync');
+  await admin2.page.getByLabel('Address phones upload to').fill('https://host.example.ts.net:8445');
+  await admin2.page.getByRole('button', { name: 'Save' }).click();
+  await admin2.page.getByRole('button', { name: 'Create connection' }).click();
+  const pairing = admin2.page.getByRole('dialog', { name: 'Pair the phone' });
+  await pairing.waitFor({ timeout: 10000 }).catch(() => fail('admin device sync', 'no pairing dialog'));
+  if (!(await pairing.locator('img[src^="data:image/svg+xml"]').count())) fail('admin device sync', 'no QR code');
+  if (!(await pairing.locator('a[href^="puls://pair?"]').count())) fail('admin device sync', 'no pairing link');
+  if (SHOTS) await admin2.page.screenshot({ path: 'screenshots/admin--device-sync-pairing.png' });
+  await pairing.getByRole('button', { name: 'Done' }).click();
+  await admin2.page.getByRole('row', { name: /iPhone/ }).waitFor({ timeout: 10000 }).catch(() => fail('admin device sync', 'phone not listed'));
+  console.log('  ✓ admin device sync pairing');
   await admin2.context.close();
 }
 

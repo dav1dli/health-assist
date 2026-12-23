@@ -448,3 +448,11 @@ td.quote { font-size: 12px; max-width: 260px; overflow-wrap: anywhere; }
   .workout-head button { margin-left: 0; }
 }
 .data-table small { overflow-wrap: anywhere; }
+
+/* Admin › Device sync: pairing code */
+.pairing-grid { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 20px; align-items: start; margin: 12px 0; }
+.pairing-qr { width: 100%; height: auto; background: #fff; border: 1px solid var(--line, #ddd); border-radius: 8px; image-rendering: pixelated; }
+.pairing ol { margin: 0; padding-left: 20px; line-height: 1.6; }
+.copy-value { display: grid; grid-template-columns: 90px 1fr auto; gap: 8px; align-items: center; margin: 8px 0; }
+.copy-value code { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .pairing-grid { grid-template-columns: 1fr; } .copy-value { grid-template-columns: 1fr auto; } .copy-value > span { grid-column: 1 / -1; } }

@@ -15,6 +15,7 @@
 -- | health_web_write    | web writes through SECURITY DEFINER functions   | 30 s timeout                |
 -- | health_stats_writer | wellbeing stats refresh and the job worker      | 120 s timeout               |
 -- | health_intake_agent | intake service for the agent: drafts only       | 30 s timeout                |
+-- | health_device_ingest| PulsHealth uploads: authenticate, store batches | 30 s timeout                |
 --
 -- Object privileges are granted by the schema files (src/db/schema/*.sql), not here.
 
@@ -29,7 +30,8 @@ DECLARE
         'web_read',     jsonb_build_object('statement_timeout', '15s', 'default_transaction_read_only', 'on'),
         'web_write',    jsonb_build_object('statement_timeout', '30s'),
         'stats_writer', jsonb_build_object('statement_timeout', '120s'),
-        'intake_agent', jsonb_build_object('statement_timeout', '30s'));
+        'intake_agent', jsonb_build_object('statement_timeout', '30s'),
+        'device_ingest', jsonb_build_object('statement_timeout', '30s'));
     setting       RECORD;
 BEGIN
     FOR login IN SELECT jsonb_object_keys(settings) LOOP
@@ -57,7 +59,7 @@ BEGIN
     -- Nobody but the listed logins may connect; only the migrator may create schemas.
     EXECUTE format('REVOKE ALL ON DATABASE %I FROM PUBLIC', current_database());
     EXECUTE format('GRANT CONNECT ON DATABASE %I TO health_migrator, health_agent, health_web_read, '
-                   'health_web_write, health_stats_writer, health_intake_agent', current_database());
+                   'health_web_write, health_stats_writer, health_intake_agent, health_device_ingest', current_database());
     EXECUTE format('GRANT CREATE ON DATABASE %I TO health_migrator', current_database());
 END
 $roles$;

@@ -120,7 +120,8 @@ Bootstrap reads `COMPOSE_FILE` from `.env`, so the overlay applies there too.
 | `HEALTH_SCHEMA_DIR` | backend | Schema files; empty means `src/db/schema` of the source tree |
 
 Each service mounts only the password files of the logins it uses: `web` gets `web_read`
-and `web_write`, `agent-api` gets `agent`, `worker` gets `stats_writer`. The `tools`
+and `web_write`, `agent-api` gets `agent`, `worker` gets `stats_writer`, `intake` gets `intake_agent`,
+`device-ingest` gets `device_ingest`. The `tools`
 container bind-mounts `private/secrets` and can use every login.
 
 ## 4. How to Run and Test

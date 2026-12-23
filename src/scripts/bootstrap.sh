@@ -126,7 +126,7 @@ fi
 
 # ---- 2. Database ------------------------------------------------------------------------------
 step "database passwords"
-DB_SECRETS=postgres_superuser_password,postgres_migrator_password,postgres_agent_password,postgres_web_read_password,postgres_web_write_password,postgres_stats_writer_password,postgres_intake_agent_password
+DB_SECRETS=postgres_superuser_password,postgres_migrator_password,postgres_agent_password,postgres_web_read_password,postgres_web_write_password,postgres_stats_writer_password,postgres_intake_agent_password,postgres_device_ingest_password
 tools secrets init --only "$DB_SECRETS" >/dev/null || die "could not create the database passwords"
 echo "ok"
 

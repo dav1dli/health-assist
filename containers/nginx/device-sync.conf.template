@@ -1,0 +1,42 @@
+# Device-sync listener (HEALTH_DEVICE_SYNC=on, Compose profile device-sync): PulsHealth uploads
+# from the phones (docs/components/device-ingest.md). No sign-in here: every request carries the
+# phone's bearer token, which device-ingest checks against device_sync.connections. Only the
+# protocol paths are forwarded; everything else is 404. Same certificate as the main listener.
+server {
+    listen 8445 ssl;
+    server_name ${HEALTH_PUBLIC_HOST};
+    include /tmp/nginx/snippets/tls.conf;
+    include /tmp/nginx/snippets/device-sync-allow.conf;
+
+    # Batches are gzipped NDJSON (tens of MiB decompressed); streamed to the upstream, never
+    # buffered to the proxy's small tmpfs.
+    client_max_body_size 64m;
+    proxy_request_buffering off;
+
+    location ~ ^/(healthz|v1/capabilities|v1/batches)$ {
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Connection "";
+        # Authorization (the phone's token), Content-Encoding and the X-Puls-*, X-User-ID,
+        # X-Batch-ID and X-Wake-* headers pass unchanged; identity and forwarding headers never.
+        proxy_set_header Cookie "";
+        proxy_set_header Forwarded "";
+        proxy_set_header X-Real-IP "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Proto "";
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header X-Health-Auth-Method "";
+        proxy_set_header X-Health-Subject "";
+        proxy_set_header X-Health-Proxy-Token "";
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 90s;
+        proxy_send_timeout 90s;
+        set $health_device_ingest http://${DEVICE_INGEST_UPSTREAM};
+        proxy_pass $health_device_ingest;
+    }
+
+    location / {
+        default_type application/json;
+        return 404 '{"error":"not found"}';
+    }
+}

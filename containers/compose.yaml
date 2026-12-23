@@ -11,6 +11,7 @@
 #   hermes                                    profile agent
 #   hermes-register                           profile agent-setup (one-off: MCP registration)
 #   tools                                     profile tools   (the CLI: docker compose run --rm tools ...)
+#   device-ingest                             profile device-sync (PulsHealth uploads, with HEALTH_DEVICE_SYNC=on)
 #
 # Networks (docs/design.md): database, proxy and agent are internal (no internet);
 # ingress carries the published proxy ports (and oauth2-proxy's calls to Google);
@@ -66,6 +67,7 @@ services:
       - postgres_web_write_password
       - postgres_stats_writer_password
       - postgres_intake_agent_password
+      - postgres_device_ingest_password
     read_only: true
     tmpfs:
       - /run/health-postgres-secrets:mode=0700
@@ -164,6 +166,27 @@ services:
       start_period: 10s
     networks: [database, agent]
 
+  # PulsHealth uploads (docs/components/device-ingest.md): authenticates each phone's token
+  # and stores the batches verbatim (health_device_ingest). Reached only through the proxy's
+  # device-sync listener.
+  device-ingest:
+    <<: *app
+    profiles: ["device-sync"]
+    command: ["device-sync", "serve"]
+    environment:
+      <<: *db-env
+      HEALTH_DEVICE_INGEST_BIND_HOST: 0.0.0.0
+      HEALTH_DEVICE_INGEST_BIND_PORT: "8450"
+    secrets:
+      - postgres_device_ingest_password
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8450/healthz', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks: [database, proxy]
+
   worker:
     <<: *app
     command: ["jobs", "worker"]
@@ -192,6 +215,9 @@ services:
       HEALTH_GOOGLE_SIGNIN: ${HEALTH_GOOGLE_SIGNIN:-off}
       HEALTH_HTTPS_ALLOW_CIDRS: ${HEALTH_HTTPS_ALLOW_CIDRS:-all}
       HEALTH_ADMIN_ALLOW_CIDRS: ${HEALTH_ADMIN_ALLOW_CIDRS:-127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      HEALTH_DEVICE_SYNC: ${HEALTH_DEVICE_SYNC:-off}
+      HEALTH_DEVICE_SYNC_ALLOW_CIDRS: ${HEALTH_DEVICE_SYNC_ALLOW_CIDRS:-all}
+      DEVICE_INGEST_UPSTREAM: device-ingest:8450
       WEB_UPSTREAM: web:8600
       OAUTH2_UPSTREAM: oauth2-proxy:4180
     volumes:
@@ -205,6 +231,7 @@ services:
     ports:
       - "${HEALTH_HTTPS_BIND:-0.0.0.0}:${HEALTH_HTTPS_PORT:-8443}:8443"
       - "${HEALTH_ADMIN_BIND:-127.0.0.1}:${HEALTH_ADMIN_PORT:-9443}:9443"
+      - "${HEALTH_DEVICE_SYNC_BIND:-127.0.0.1}:${HEALTH_DEVICE_SYNC_PORT:-8445}:8445"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/healthz"]
       interval: 10s
@@ -392,6 +419,8 @@ secrets:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_stats_writer_password
   postgres_intake_agent_password:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_intake_agent_password
+  postgres_device_ingest_password:
+    file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/postgres_device_ingest_password
   health_proxy_token:
     file: ${HEALTH_PRIVATE_DIR:-../private}/secrets/health_proxy_token
   health_local_proxy_token:

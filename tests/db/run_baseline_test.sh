@@ -13,7 +13,8 @@
 # tests/db/schema_010_checks.sql; then applies 011_assay_write.sql and runs
 # tests/db/schema_011_checks.sql; then applies 012_profile_sex_waist.sql and runs
 # tests/db/schema_012_checks.sql; then applies 013_intake_answers.sql and runs
-# tests/db/schema_013_checks.sql. Prints PASS or FAIL.
+# tests/db/schema_013_checks.sql; then applies 014_device_sync.sql and runs
+# tests/db/schema_014_checks.sql. Prints PASS or FAIL.
 # HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
 set -euo pipefail
@@ -33,7 +34,7 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
 # Dummy passwords (never used to log in; the test connects over the local socket).
-for name in migrator agent web_read web_write stats_writer intake_agent; do
+for name in migrator agent web_read web_write stats_writer intake_agent device_ingest; do
     printf 'dummy-%s-password-0123456789\n' "$name" > "$SECRETS/postgres_${name}_password"
 done
 
@@ -129,5 +130,9 @@ echo "== 013_intake_answers.sql (as health_migrator, one transaction)"
 psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/013_intake_answers.sql" || fail "013_intake_answers.sql"
 echo "== schema_013_checks.sql"
 psql_as postgres < "$ROOT/tests/db/schema_013_checks.sql" || fail "013 checks"
+echo "== 014_device_sync.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/014_device_sync.sql" || fail "014_device_sync.sql"
+echo "== schema_014_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_014_checks.sql" || fail "014 checks"
 
 echo "PASS"

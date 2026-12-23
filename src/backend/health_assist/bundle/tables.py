@@ -50,6 +50,10 @@ CARRIED_TABLES = (
     "wellbeing.activity_imports",
     "wellbeing.activity_hour_imports",
     "wellbeing.workout_heart_rate_imports",
+    "device_sync.settings",
+    "device_sync.connections",
+    "device_sync.connection_events",
+    "device_sync.batches",
     "ops.jobs",
     "ops.job_events",
 )
@@ -72,6 +76,10 @@ ADDED_TABLES = {
     "assay.metric_links": "011_assay_write",
     "profile.attributes": "012_profile_sex_waist",
     "intake.draft_answers": "013_intake_answers",
+    "device_sync.settings": "014_device_sync",
+    "device_sync.connections": "014_device_sync",
+    "device_sync.connection_events": "014_device_sync",
+    "device_sync.batches": "014_device_sync",
 }
 
 # Subjects are upserted (the baseline seeds 'default'), not required to be empty.

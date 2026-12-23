@@ -31,6 +31,7 @@ bundle format is in [bundle.md](bundle.md).
 | `profile` | Per-subject, append-only, revisioned profile: birth date, height, activity goals |
 | `wellbeing` | Derived daily stats (sleep, weight, blood pressure, heart rate, resting heart rate, SpO2) and primary activity data |
 | `access` | Web principals and their audit |
+| `device_sync` | Phone sync (PulsHealth): settings, paired connections, their audit, received batches (014) |
 | `ops` | Advisory lock registry, job queue, job audit and results, backup history |
 | `public` | Unused. All privileges are revoked from `PUBLIC`. |
 
@@ -207,7 +208,26 @@ All activity child tables cascade on delete from their parent.
 | `principals` | Web identity: `auth_method`, `identity`, `role`, `subject_key`, `enabled`, created/updated by and at | §9 |
 | `principal_events` | Append-only audit: `event` (`created`, `updated`), resulting `role`, `subject_key`, `enabled`, `actor` | FK principal |
 
-### 3.9 `ops`
+### 3.9 `device_sync` (014)
+
+| Table | Purpose and key columns | Keys and constraints |
+|---|---|---|
+| `settings` | One row (`id` = 1): `public_url` phones upload to, `tier` (`free`, `full`), updated by and at | `public_url` matches `^https?://`, no trailing slash, ≤ 300 |
+| `connections` | One paired phone: `subject_key`, `label`, `app` (`pulshealth`), `user_id` (UUID, the app's `X-User-ID`), `token_sha256`, `token_hint` (last 4 characters), `token_created_at`, created and revoked by and at, `last_seen_at` | UQ `user_id`; UQ `token_sha256` (64 hex); FK subject. Never deleted; revoked instead |
+| `connection_events` | Append-only audit: `event` (`created`, `token_regenerated`, `revoked`), `actor`, time | FK connection |
+| `batches` | One received batch, verbatim: `batch_id`, `received_at`, `reason`, `wake_trigger`, `client_version`, `line_counts` and `type_counts` (JSONB, counts only), `body_gzip`, `body_sha256` (of the decoded NDJSON), `body_bytes` | UQ (`connection_id`, `batch_id`); FK (connection, subject) |
+
+Functions (`SECURITY DEFINER`):
+
+| Function | Caller | Effect |
+|---|---|---|
+| `set_settings(public_url, tier, actor)` | `health_web_write` | Upserts the one row |
+| `create_connection(subject, label, user_id, token_sha256, hint, actor)` | `health_web_write` | New connection and its `created` event |
+| `regenerate_token(id, token_sha256, hint, actor)`, `revoke_connection(id, actor)` | `health_web_write` | Only for an active connection (else `22023`); each writes its event |
+| `authenticate(token_sha256, user_id)` | `health_device_ingest` | `status` `ok`, `unauthorized` (unknown or revoked token) or `wrong_user`; `ok` sets `last_seen_at` |
+| `store_batch(token_sha256, user_id, batch_id, …)` | `health_device_ingest` | `stored`, `replay` (batch id already stored), `unauthorized` or `wrong_user` |
+
+### 3.10 `ops`
 
 | Object | Purpose | Notes |
 |---|---|---|
@@ -265,6 +285,7 @@ and must be at least 16 characters. Session settings apply in this database only
 | `health_web_read` | Web reads, principal lookup, CLI read commands, `db check` | read-only, 15 s |
 | `health_web_write` | Web writes and CLI changes, through `SECURITY DEFINER` functions | 30 s |
 | `health_stats_writer` | Stats refresh and the job worker | 120 s |
+| `health_device_ingest` | Device ingest service (014): authenticate phones, store batches | 30 s |
 
 `roles.sql` also revokes all database privileges from `PUBLIC`, grants `CONNECT` to the five
 logins, grants `CREATE` on the database to `health_migrator` only, and revokes all on schema
@@ -280,6 +301,7 @@ read-only sessions for `agent` and `web_read` on the client side.
 | `health_web_read` | all seven | SELECT on all `health`, `intake` (including `uploads`, `draft_requests`, `events`), `assay` and `profile` tables; the same `wellbeing` tables as the agent; `ops.jobs`, `job_events`, `job_results`, `lock_ids`, `backups`; `access.principals` |
 | `health_web_write` | `health`, `intake`, `profile`, `access`, `ops`, `wellbeing` | EXECUTE on `health.delete_filed_document`, `create_subject`, `update_subject`, `set_default_subject`; `profile.add_entry`, `add_activity_goals`; `access.create_principal`, `update_principal`; `ops.request_job`, `cancel_job`; `wellbeing.add_body_measurement`; the web-side `intake` functions (§3.3). SELECT on `health.subjects`, `schema_migrations`, `documents`, `source_files`, `accepted_intakes`, `document_deletions`; `intake.documents`, `proposals`; all `profile` tables; `ops.jobs`, `job_events`, `job_results`; `access.principals`, `principal_events`. No direct DML. |
 | `health_stats_writer` | `health`, `profile`, `wellbeing`, `ops`, `intake` | SELECT on all `health`, `profile` and `wellbeing` tables; INSERT, UPDATE, DELETE on the derived `wellbeing` tables (§3.6); SELECT on `ops.lock_ids`, `ops.jobs`; on `intake.documents` only `id`, `subject_key`, `sha256`; EXECUTE on `ops.lock_id`, `recover_interrupted_jobs`, `start_next_job`, `record_job_result`, `finish_job`, `wellbeing.valid_flags`, `intake.claim_extraction`, `record_extraction`, `fail_extraction` |
+| `health_device_ingest` (014) | `device_sync` | EXECUTE on `device_sync.authenticate`, `store_batch` only; no table privileges |
 | `health_intake_agent` | `intake`, `health` | SELECT on `intake.documents`, `proposals`, `draft_requests`, `draft_answers` (013), `transcriptions`; on `health.accepted_intakes` and `document_deletions` only `document_id`; EXECUTE on `intake.claim_draft`, `fail_draft`, `agent_transcribe`, `agent_propose`, `is_discarded`, `latest_transcription`, and (010) `chat_upload`, `create_review_card`, `record_review_intent`, `agent_request_revision`. No `health` content, `access`, `ops` or `wellbeing`; cannot decide or file. |
 
 No default privileges exist for other logins. A table added by a migration stays invisible
@@ -293,6 +315,8 @@ to them until the migration grants it.
 | Intake uploads, draft requests, proposals, decisions, filed intake documents and rows | the `intake.*` functions (§3.3) via `health_web_write` and `health_stats_writer` |
 | Manual body measurements | `wellbeing.add_body_measurement()` via `health_web_write` |
 | Deletion receipts, subjects, profile, principals, job requests | `SECURITY DEFINER` functions via `health_web_write` |
+| Device sync settings, connections and their events | `device_sync.*` functions via `health_web_write` (Admin › Device sync) |
+| Device sync batches | `device_sync.store_batch` via `health_device_ingest`; `device-sync import-archive` as `health_migrator` |
 | Derived wellbeing tables | stats refresh as `health_stats_writer` |
 | Job state and results | worker functions as `health_stats_writer` |
 | `ops.backups` | `backup create` as `health_migrator` |
@@ -417,7 +441,7 @@ The list is in `src/backend/health_assist/bundle/tables.py`. Format and load are
 
 | Carried | Rebuilt after load | Not carried |
 |---|---|---|
-| `health.subjects` (upserted; a bundle without it maps its one subject to the default subject or `--target-subject`); `health` evidence, documents, filed intake tables and deletion receipts; all `intake` and `assay` tables; `profile.entries`, `activity_goal_entries`; all `wellbeing.activity_*`, `workout_heart_rate` and the three `*_imports` tables; `ops.jobs`, `job_events`; `access.principals`, `principal_events` | Every derived `wellbeing` table (§3.6), by `stats refresh` per subject | `health.schema_migrations`, `ops.lock_ids` (created by the schema), `ops.job_results`, `ops.backups` |
+| `health.subjects` (upserted; a bundle without it maps its one subject to the default subject or `--target-subject`); `health` evidence, documents, filed intake tables and deletion receipts; all `intake` and `assay` tables; `profile.entries`, `activity_goal_entries`; all `wellbeing.activity_*`, `workout_heart_rate` and the three `*_imports` tables; `ops.jobs`, `job_events`; `access.principals`, `principal_events`; all four `device_sync` tables (014; token hashes included, so paired phones keep working after a restore) | Every derived `wellbeing` table (§3.6), by `stats refresh` per subject | `health.schema_migrations`, `ops.lock_ids` (created by the schema), `ops.job_results`, `ops.backups` |
 
 - Every carried table except `health.subjects` must be empty in the target before a load.
 - Bundles use the `001_baseline` column layout. A migration that changes a carried table's
@@ -476,6 +500,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `010_intake_chat.sql` | `access.chat_links`, `link_chat`, `unlink_chat`; Telegram intake functions `intake.chat_upload`, `create_review_card`, `record_review_intent`, `agent_request_revision`; a consented chat upload gets its draft request when its text is read (`record_extraction` replaced); events `draft_consented`, `review_choice` |
 | `009_intake_transcriptions.sql` | `intake.transcriptions`; transcription and agent functions; grants of `health_intake_agent`; `add_proposal` and `decide` learn transcription versions |
 | `013_intake_answers.sql` | `intake.draft_answers`; `intake.request_revision()` (a revision request with answers to the base revision's open questions; `health_web_write`); SELECT on the answers for `health_intake_agent` |
+| `014_device_sync.sql` | Schema `device_sync` (§3.9): settings, connections, events, batches and their functions; grants of `health_device_ingest` (login added in `roles.sql`); web logins read connections without `token_sha256` and batches without `body_gzip` |
 | `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
 
 ## 11. Limits and Known Gaps

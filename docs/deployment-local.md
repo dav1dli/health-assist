@@ -16,12 +16,14 @@ always means a shell in the repository root. How the parts fit together: [design
 | `proxy` | nginx | TLS front door: main listener (Google sign-in) and local-admin listener (Basic Auth) | published ports |
 | `oauth2-proxy` | oauth2-proxy | Google sign-in (profile `google`) | `proxy`; reaches Google through `ingress` |
 | `hermes` | hermes-agent | Telegram chat agent (profile `agent`), volume `<project>_hermes_home` | `agent` + `model_egress` |
+| `device-ingest` | health-assist | Stores PulsHealth uploads from paired phones (profile `device-sync`, `health-assist device-sync serve`) | `database`, `proxy` |
 | `tools` | health-assist | The operator CLI (profile `tools`): `docker compose run --rm tools <command>` | `database` |
 
 | Listener | Default address | Authentication |
 |---|---|---|
 | Main | `https://HEALTH_PUBLIC_HOST:8443`, bound to `0.0.0.0` | Google sign-in through oauth2-proxy. **Off by default:** then it answers 503 and never forwards a request. |
 | Local admin | `https://HEALTH_ADMIN_HOST:9443`, bound to `127.0.0.1` | Basic Auth (`private/secrets/local_admin.htpasswd`), CIDR allowlist; always `admin` |
+| Device sync | `https://HEALTH_PUBLIC_HOST:8445` (`HEALTH_DEVICE_SYNC=on`), bound to `127.0.0.1` until `HEALTH_DEVICE_SYNC_BIND` is set | Bearer token per paired phone, CIDR allowlist; only the upload paths. **Off by default** (§7.5) |
 
 The web app and the agent API start even when PostgreSQL is down; the UI then shows
 "Database unavailable" and retries. Settings: [.env.example](../.env.example) (Compose) and
@@ -74,7 +76,7 @@ docker compose run --rm tools secrets status
 
 | File | Generated | Used by |
 |---|---|---|
-| `postgres_superuser_password`, `postgres_{migrator,agent,web_read,web_write,stats_writer,intake_agent}_password` | yes | postgres; each service only its own login; tools |
+| `postgres_superuser_password`, `postgres_{migrator,agent,web_read,web_write,stats_writer,intake_agent,device_ingest}_password` | yes | postgres; each service only its own login; tools |
 | `health_proxy_token`, `health_local_proxy_token` | yes | proxy, web (one per listener) |
 | `medical_api_token` | yes, or from a bundle | agent-api, hermes, tools (`agent smoke`) |
 | `medical_intake_token` | yes, or from a bundle | intake, hermes |
@@ -264,6 +266,56 @@ oauth2-proxy logs no request or account details by design; to see the error of a
 callback, look at `docker compose logs oauth2-proxy` right after it, and check the steps above
 before changing any logging.
 
+### 7.5 Phone device sync (PulsHealth)
+
+Apple Health data (heart rate, sleep, weight, steps, energy, …, written there by Huawei Health,
+scale apps and the phone) reaches Health Assist through the PulsHealth app and the
+`device-ingest` service ([components/device-ingest.md](components/device-ingest.md)). The phone
+uploads over Tailscale to a separate proxy listener; nothing new is exposed to the LAN beyond
+that listener's allowlist. Batches are stored, not yet imported into wellbeing data.
+
+1. The Tailscale certificate of §7.1 (the phone checks it). In `.env`:
+
+   ```sh
+   HEALTH_DEVICE_SYNC=on
+   HEALTH_DEVICE_SYNC_BIND=100.x.y.z           # the host's Tailscale address (tailscale ip -4), or 0.0.0.0
+                                               # (a Tailscale address must be up when Docker starts)
+   HEALTH_DEVICE_SYNC_PORT=8445                # published by the proxy
+   HEALTH_DEVICE_SYNC_ALLOW_CIDRS=all          # or 100.64.0.0/10 (tailnet only) where the proxy sees
+                                               # client addresses (Linux; not Docker Desktop)
+   COMPOSE_PROFILES=device-sync                # with others: google,agent,device-sync
+   ```
+
+2. Coming from the proof of concept ([spec/apple-health-sync.md](spec/apple-health-sync.md) §4)?
+   Free its port first: `sudo tailscale serve --https=8445 off` and `docker rm -f
+   ha-pulshealth-poc` (its archive in `private/device-inbox/` stays; import it in step 5).
+3. Apply it. The first time this needs the bootstrap (new login `health_device_ingest` and its
+   secret `postgres_device_ingest_password`, §10); later a plain `docker compose up -d`:
+
+   ```sh
+   # host
+   bash src/scripts/bootstrap.sh
+   docker compose up -d
+   curl -fsS https://HOST.TAILNET.ts.net:8445/healthz    # {"ok": true}
+   ```
+
+4. In the web app, Admin › Device sync: save the public URL `https://HOST.TAILNET.ts.net:8445`
+   and the tier (`free` unless PulsHealth Pro is bought), then **Add phone** with the subject
+   and a label. The pairing code appears once: scan the QR code in PulsHealth (Scan Pairing
+   Code), or open the link on the phone, then use the app's Test Connection. Lost the code or
+   a new phone: **New token**. A phone that should stop: **Revoke**.
+5. With VPN On Demand (§7.1 step 3) iOS starts Tailscale for each upload to the `ts.net` name.
+   The phone column "Last seen" and the batch count in Admin › Device sync show uploads.
+
+6. Batches the proof-of-concept receiver archived as files (`private/device-inbox/pulshealth/<user-id>/`)
+   are stored for a connection without asking the phone to resend:
+
+   ```sh
+   # host: <id> is the connection's id in Admin › Device sync
+   docker compose run --rm -v "$PWD/private/device-inbox/pulshealth:/archive:ro" tools \
+     device-sync import-archive --dir /archive/<user-id> --connection <id>
+   ```
+
 ## 8. Hermes agent
 
 Hermes (pinned `nousresearch/hermes-agent:v0.22.2` by digest) runs on the internal `agent`
@@ -372,7 +424,7 @@ Take a backup before migrating. `docker compose up -d` leaves unchanged services
 changed image recreates `web`, `agent-api`, `intake` and `worker` (seconds of downtime).
 
 An update that adds a database login or a secret (for example the `intake` service with
-`health_intake_agent` and `medical_intake_token`) needs the bootstrap once instead of the plain
+`health_intake_agent` and `medical_intake_token`, or `device-ingest` with `health_device_ingest`) needs the bootstrap once instead of the plain
 `db migrate`: it creates the missing secrets, recreates PostgreSQL with the new password file,
 applies `roles.sql` and migrates; existing data, secrets and volumes are kept.
 
