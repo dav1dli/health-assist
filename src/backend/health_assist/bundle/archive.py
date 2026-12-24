@@ -44,7 +44,8 @@ TABLE_REMOVING_MIGRATIONS = {
 # 010_intake_chat access.chat_links (loaded with the access tables), 011_assay_write
 # assay.metric_links, 012_profile_sex_waist profile.attributes, 013_intake_answers intake.draft_answers,
 # 014_device_sync the device_sync tables (settings, connections with token hashes, their events,
-# received batches).
+# received batches), 015_device_sync_import device_sync.batch_imports (it also widens the
+# ingest_source checks to 'apple_health_sync' and the flag vocabulary, which needs no new layout).
 TABLE_ADDING_MIGRATIONS = {
     "007_intake_write": ("intake.uploads", "intake.draft_requests", "intake.events"),
     "009_intake_transcriptions": ("intake.transcriptions",),
@@ -54,6 +55,7 @@ TABLE_ADDING_MIGRATIONS = {
     "013_intake_answers": ("intake.draft_answers",),
     "014_device_sync": ("device_sync.settings", "device_sync.connections", "device_sync.connection_events",
                         "device_sync.batches"),
+    "015_device_sync_import": ("device_sync.batch_imports",),
 }
 # Every schema file a SCHEMA bundle can be exported from or loaded into.
 BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)

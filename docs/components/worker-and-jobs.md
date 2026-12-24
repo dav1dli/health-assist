@@ -16,6 +16,11 @@ jobs; they never run them. Every transition is audited.
 | Web UI | `src/web/src/features/admin/operations/`, `features/admin/data/Data.tsx` | Admin › Operations, Admin › Data |
 | Compose service | `worker` in `containers/compose.yaml` | Runs `health-assist jobs worker` |
 
+When no job is queued, the worker also imports stored device sync batches
+(`device_sync/importer.py`, [../reference/wellbeing.md](../reference/wellbeing.md) §2.4) and
+rebuilds the days they change. That work is not a job (no queue row, no history); it uses the
+worker's login and locks, and a failure pauses it for 10 minutes without stopping the worker.
+
 ## 2. Interfaces
 
 ### 2.1 Job kinds

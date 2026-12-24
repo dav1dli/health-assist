@@ -266,7 +266,7 @@ def test_cli_refresh_reports_counts_and_flags(world, env):
     assert "tie_averaged=1" in output and "overlap_resolved=" in output and "offset_assumed=" in output
     assert "unit_not_kg=1" in output
     status = cli(env, "stats", "status")
-    assert status.returncode == 0 and "wellbeing.sleep_days" in status.stdout and "sleep-v6" in status.stdout
+    assert status.returncode == 0 and "wellbeing.sleep_days" in status.stdout and "sleep-v7" in status.stdout
     data = json.loads(cli(env, "stats", "status", "--json").stdout)
     assert data["metrics"]["weight"]["tables"][0]["rows"] == 2
     bad = cli(env, "stats", "refresh", "--start", "2024-01-02")
@@ -279,7 +279,7 @@ def test_derived_rows_follow_the_rules(env):
                       "AND source_key = %s", (SLEEP_WATCH,))[0]
     assert (night["sleep_ms"], night["nap_ms"], night["session_count"], night["conflict_count"]) == \
         (int(7.5 * HOUR), HOUR, 2, 2)
-    assert set(night["flags"]) == {"overlap_resolved", "inputs_discarded"} and night["method_version"] == "sleep-v6"
+    assert set(night["flags"]) == {"overlap_resolved", "inputs_discarded"} and night["method_version"] == "sleep-v7"
     # wellbeing.md §4.2: the main session's timing and coverage are stored on the night
     assert (night["main_session"], night["utc_offset_minutes"], str(night["stage_coverage"])) == (0, 60, "100.0")
     assert (night["sleep_onset_at"], night["final_wake_at"]) == (datetime(2024, 1, 9, 21, tzinfo=timezone.utc),
@@ -335,7 +335,7 @@ def test_refresh_is_idempotent_and_replaces_old_method_rows(env):
     assert full.returncode == 0, full.stderr
     report = json.loads(full.stdout)
     assert report["metrics"]["sleep"]["start"] <= "2010-06-01"
-    assert not rows(env, "SELECT 1 FROM wellbeing.sleep_days WHERE method_version <> 'sleep-v6' "
+    assert not rows(env, "SELECT 1 FROM wellbeing.sleep_days WHERE method_version <> 'sleep-v7' "
                          "OR 'partial' = ANY(flags)")
     assert _derived_snapshot(env) == before
 
@@ -472,7 +472,7 @@ def test_manual_measurement_roles_provenance_and_refresh(env, client):
 
 def test_sleep_reads_auto_and_explicit(client):
     auto = ok(client.get("/api/wellbeing/sleep/series?start=2024-01-08&end=2024-01-15&resolution=week", headers=LOCAL))
-    assert auto["selected_source"] == "auto" and auto["auto_rule"] and auto["method"] == "sleep-v6"
+    assert auto["selected_source"] == "auto" and auto["auto_rule"] and auto["method"] == "sleep-v7"
     assert {s["source_key"] for s in auto["sources"]} == {SLEEP_WATCH, SLEEP_BAND}
     [week] = auto["buckets"]
     assert week["mixed_sources"] is True and week["days"] == 2 and week["source_key"] in (SLEEP_WATCH, SLEEP_BAND)

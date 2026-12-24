@@ -23,6 +23,10 @@ raise ``JobFailed(error_code, result)``. Any other exception fails the job with
 
 A queued kind without a handler (e.g. ``import_clinical`` from history) also fails with
 ``not_implemented``.
+
+When no job is queued, the worker imports stored device sync batches
+(``device_sync.importer.run``, migration 015) and rebuilds the days they change; this is not a
+job, so it adds nothing to the job history.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ import re
 import signal
 import socket
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
@@ -48,6 +53,7 @@ from .config import Settings
 log = logging.getLogger(__name__)
 
 HANDLER_STATEMENT_TIMEOUT = "10min"
+IMPORT_BACKOFF = 600  # seconds the device sync import pauses after an unexpected failure
 
 
 class JobFailed(Exception):
@@ -181,6 +187,7 @@ class Worker:
         self.control: psycopg.Connection | None = None
         self.locked = False
         self.recovered = 0  # jobs recovered when the lock was taken, reported by the next run_next
+        self.import_paused_until = 0.0
 
     def __enter__(self) -> "Worker":
         self.control = db.connect(self.settings, "stats_writer", application="worker", autocommit=True)
@@ -247,6 +254,28 @@ class Worker:
             log.debug("job handler exception", exc_info=exc)
             return "failed", "operation_failed", {"exception": type(exc).__name__}
 
+    def import_device_batches(self) -> dict | None:
+        """While no job is queued: import stored device sync batches (device_sync/importer.py)
+        and rebuild the days they change. None when there is nothing to do. A failure is
+        logged and the import pauses for IMPORT_BACKOFF; it never stops the worker."""
+        from .device_sync import importer
+        if not self.locked or time.monotonic() < self.import_paused_until:
+            return None
+        has_table = self.control.execute(
+            "SELECT to_regclass('device_sync.batch_imports') IS NOT NULL AS ok").fetchone()["ok"]
+        if not has_table or not importer.pending(self.control, 1):
+            return None
+        try:
+            with self._handler_connection() as conn:
+                return importer.run(conn, self.actor)
+        except (db.DatabaseUnavailable, psycopg.OperationalError, psycopg.InterfaceError):
+            raise
+        except Exception as exc:  # noqa: BLE001 - an import failure must not stop the worker
+            log.error("device sync import raised %s; pausing for %ds", type(exc).__name__, IMPORT_BACKOFF)
+            log.debug("device sync import exception", exc_info=exc)
+            self.import_paused_until = time.monotonic() + IMPORT_BACKOFF
+            return None
+
     @contextmanager
     def _handler_connection(self) -> Iterator[psycopg.Connection]:
         conn = db.connect(self.settings, "stats_writer", application="worker-job")
@@ -298,6 +327,11 @@ def run_worker(settings: Settings, poll_seconds: float, stop: threading.Event | 
                     if outcome.recovered:
                         output(f"recovered {outcome.recovered} interrupted job(s)")
                     if outcome.state == "idle":
+                        imported = worker.import_device_batches()
+                        if imported and (imported["batches"] or imported["failed"]):
+                            output(f"device sync: imported {imported['batches']} batch(es)"
+                                   + (f", {imported['failed']} failed" if imported["failed"] else ""))
+                            continue
                         stop.wait(poll_seconds)
                         continue
                     done += 1

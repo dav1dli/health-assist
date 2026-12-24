@@ -9,13 +9,14 @@ layouts are in [data-model.md](data-model.md).
 Code: `src/backend/health_assist/wellbeing/`, `src/backend/health_assist/profile.py`,
 `src/backend/health_assist/web/routers/wellbeing.py` and `profile.py`. Schema:
 `src/db/schema/001_baseline.sql` (sections 6 and 7), `003_profile_without_muscle_mass.sql`,
-`004_wellbeing.sql`, `006_sleep_coverage.sql`.
+`004_wellbeing.sql`, `006_sleep_coverage.sql`, `015_device_sync_import.sql`; the Apple Health
+import is in `src/backend/health_assist/device_sync/` (`importer.py`, `activity.py`).
 
 ## 1. Separation from clinical evidence
 
 | Mechanism | Rule |
 |---|---|
-| `evidence_domain` | `health.source_files`, `health.observations` and `health.quality_issues` carry `evidence_domain IN ('clinical','wellbeing')`. Wellbeing rows use `ingest_source` `huawei_health_export` (device data) or `manual_entry` (manual body measurements). |
+| `evidence_domain` | `health.source_files`, `health.observations` and `health.quality_issues` carry `evidence_domain IN ('clinical','wellbeing')`. Wellbeing rows use `ingest_source` `huawei_health_export` (device export data), `apple_health_sync` (Apple Health through PulsHealth, §2.4) or `manual_entry` (manual body measurements). |
 | Clinical-only view | `health.exact_observations` keeps only `evidence_domain='clinical'`, so clinical summaries never see device values. |
 | Derived schemas | Derived stats and primary activity data live in schema `wellbeing`; the profile lives in schema `profile`. Insert triggers on derived tables (`wellbeing.validate_*`) reject evidence links to non-wellbeing observations or records. |
 | No clinical equivalence | A wellbeing value is never merged into a clinical series. BP and BMI categories are labelled as orientation, "not a diagnosis" (`wellbeing/reference.py`). |
@@ -30,9 +31,9 @@ Code: `src/backend/health_assist/wellbeing/`, `src/backend/health_assist/profile
 | Device export data (sleep sessions and stages, weight, BP, heart rate, SpO₂) | Loaded with a data bundle ([bundle.md](bundle.md)) | `health.observations` with `evidence_domain='wellbeing'`, linked through `health.observation_sources` to `health.source_records` and `health.source_files` |
 | Activity (rings, hours, workouts, workout heart rate) | Loaded with a data bundle | `wellbeing.activity_*` and `wellbeing.workout_heart_rate`, with evidence links to `health.source_records` |
 | Manual body measurements | Web app or API (§4.7) | Wellbeing observation with `origin='manual'`, `ingest_source='manual_entry'` |
+| Apple Health (Huawei Health, scale apps, the iPhone) | PulsHealth uploads, imported by the worker (§2.4) | Observations with `ingest_source='apple_health_sync'`; activity in `wellbeing.activity_*` (method `apple-health-sync-v1`) |
 
-Importing new device exports is not implemented. Bundles are the only way device data
-enters the database.
+Importing new device exports is not implemented; export data arrives through bundles.
 
 Provenance is kept as received: file hash and size; record hash, native key, type, device
 and source codes, raw payload; raw value, raw unit, unit status, quality status,
@@ -48,6 +49,7 @@ and source codes, raw payload; raw value, raw unit, unit status, quality status,
 | `blood_pressure.systolic`, `blood_pressure.diastolic` | Blood pressure |
 | `ecg.mean_heart_rate`, `heart_rate.resting`, `heart_rate.dynamic` | BP pulse; heart rate |
 | `oxygen_saturation` | SpO₂ |
+| `activity.steps` (count), `activity.move` (kcal, active energy), `activity.exercise` (min) | Apple Health activity samples, summed into the activity series (§4.8); not read directly |
 
 ### 2.3 Derived and primary tables
 
@@ -55,6 +57,26 @@ and source codes, raw payload; raw value, raw unit, unit status, quality status,
 |---|---|---|
 | Derived | `sleep_days`, `sleep_sessions`, `sleep_intervals`, `sleep_session_observations`, `sleep_interval_observations`, `weight_days`, `weight_samples`, `bp_measurements`, `heart_rate_days`, `heart_rate_samples`, `resting_heart_rate_days`, `spo2_days`, `spo2_samples` | Rebuilt by the stats refresh (§6). Never carried in bundles; refresh after a bundle load. `method_version` is part of every primary key. |
 | Primary | `activity_sources`, `activity_days`, `activity_day_evidence`, `activity_hours`, `activity_hour_evidence`, `activity_workouts`, `activity_workout_evidence`, `workout_heart_rate`, `activity_imports`, `activity_hour_imports`, `workout_heart_rate_imports` | Carried in bundles. Cannot be recomputed from observations. Never refreshed. |
+
+### 2.4 Apple Health sync import
+
+Stored PulsHealth batches ([../components/device-ingest.md](../components/device-ingest.md)) are
+imported by the job worker whenever no job is queued, oldest first, or at once with
+`device-sync import` ([cli.md](../cli.md)). Code: `device_sync/importer.py`; migration 015.
+
+| Rule | Detail |
+|---|---|
+| Provenance | One source file per batch (`device-sync/<connection>/<batch id>`, kind `PulsHealth batch`, the batch's hash and size). One source record per sample: record key = Apple Health UUID, `native_id` = `HKMetadataKeySyncIdentifier`, `record_version` = `HKMetadataKeySyncVersion`, `source_code` = the writing app's bundle id, `device_code` = `Apple Health` or `Apple Health/<model>` (never the device's name), payload = the sample without the fields kept in columns |
+| Observations | Heart rate → `heart_rate.dynamic`, resting heart rate → `heart_rate.resting`, SpO₂ → `oxygen_saturation`, body mass → `body_weight`, body fat → `body_composition.fat_percentage`, waist → `body_composition.waist_circumference`, BP → `blood_pressure.systolic`/`diastolic`, steps, active energy and exercise time → `activity.*`; sleep: in bed → `sleep.session`, stages → `sleep.stage` with the HealthKit value name. Other types (workouts, lean body mass) are kept as records only. Origin `device`, quality `valid` |
+| Units | A known raw unit (`count/min`, `kg`, `%`, `kcal`, `count`, `min`, `cm`, `mmHg`) becomes the canonical unit, confirmed; no unit → canonical, unverified; any other unit is kept as reported and the derivation excludes it. A `%` value ≤ 1 (HealthKit fractions) is multiplied by 100 and flagged `converted: fraction_to_percent` |
+| Time | UTC instants; no offset is stored because PulsHealth reports the phone's zone at sync time, so derived rows use the home time zone (`offset_assumed`) |
+| One measurement | The same Apple Health UUID is stored once per subject (semantic key), however often it is sent. Apple Health replaces a measurement by writing a new UUID with a higher sync version: per (source app, sync identifier) only the highest version stays preferred, the others get `is_preferred = false` and flag `superseded` |
+| Deletions | A deleted UUID's observation gets `is_preferred = false` and flag `deleted_in_source`; nothing is removed |
+| Rebuild | After importing, the changed days (±1) are refreshed: sleep, weight, heart rate, SpO₂, blood pressure (§6) and the Apple Health activity series (§4.8) |
+| Failures | A batch that cannot be read is recorded as failed (`invalid_batch`) and skipped; a database error leaves it pending; any other error pauses the worker's import for 10 minutes |
+
+Sources are never pooled: Huawei export data, each Apple Health source app and the iPhone are
+separate series, and the auto series chooses per day (§7.3).
 
 ## 3. Shared rules and pragmatic defaults
 
@@ -134,6 +156,7 @@ Flags are a `TEXT[]` from a fixed vocabulary (`wellbeing.valid_flags`, mirrored 
 | `tie_averaged` | Weight days |
 | `tie_resolved` | Heart-rate and SpO₂ days |
 | `low_coverage`, `inputs_discarded` | Sleep nights (§4.2) |
+| `sessions_from_stages` | Sleep nights whose sessions were built from stages (§4.1) |
 | `partial` | Activity rows (from import); sleep rows of methods before `sleep-v6` until refreshed |
 | `split_at_midnight` | Pieces of a split interval (§3.3) |
 | `unit_defaulted`, `conflicting_snapshots`, `missing_or_invalid_source_value`, `source_merged_fields`, `source_merged_steps`, `source_merged_calorie` | Activity import quality flags carried from the source data |
@@ -144,12 +167,13 @@ Flags are a `TEXT[]` from a fixed vocabulary (`wellbeing.valid_flags`, mirrored 
 
 | Metric | Method |
 |---|---|
-| Sleep | `sleep-v6` |
+| Sleep | `sleep-v7` |
 | Weight | `weight-v5` |
 | Blood pressure | `bp-v2` |
 | Heart rate (dynamic and resting) | `heart-rate-v2` |
 | SpO₂ | `spo2-v1` |
 | Activity (reported, not recomputed) | `activity-v1` (`common.ACTIVITY_METHOD`) |
+| Apple Health activity series (rebuilt by the import) | `apple-health-sync-v1` |
 
 A refresh replaces every derived row of its range whatever its method, so a method change
 leaves no old rows behind after a full refresh. Reads never filter by method.
@@ -158,12 +182,13 @@ leaves no old rows behind after a full refresh. Reads never filter by method.
 
 ### 4.1 Sleep
 
-Module `wellbeing/sleep.py`, method `sleep-v6`.
+Module `wellbeing/sleep.py`, method `sleep-v7`.
 
 | Step | Rule |
 |---|---|
 | Inputs | `sleep.session` with value text `recorded_sleep_session` and `sleep.stage`, both with unit `interval`. Series = (ingest source, device, source). |
-| Stage labels | `PROFESSIONAL_SLEEP_DEEP`→`deep`, `_SHALLOW`→`light`, `_DREAM`→`dream`, `_WAKE`→`awake`, `_NOON`→`nap`, anything else→`unknown`. `dream` is the source label and is not asserted to be REM. |
+| Stage labels | `PROFESSIONAL_SLEEP_DEEP`→`deep`, `_SHALLOW`→`light`, `_DREAM`→`dream`, `_WAKE`→`awake`, `_NOON`→`nap`, anything else→`unknown`. `dream` is the source label and is not asserted to be REM. Apple Health: `AsleepDeep`→`deep`, `AsleepCore`→`light`, `AsleepREM`→`dream`, `Awake`→`awake`, `AsleepUnspecified` and anything else→`unknown` (recorded mappings, not renames). |
+| Sessions from stages | A series with stages but no session observations (Huawei Health writes only stages to Apple Health) gets sessions built from its stages: stages less than 60 minutes apart form one session, from the first start to the last end, at most 24 h. The night carries `sessions_from_stages`. |
 | Asleep | `deep`, `light`, `dream`. `nap` is a label and is never asleep. |
 | Session merge | Sessions sharing (start, offset) merge into one; the end is the latest end. Extra distinct ends count as `boundary_variant_count`. |
 | Exclusions | End ≤ start (`invalid_interval`), longer than 24 h (`session_over_24h`), session value text other than `recorded_sleep_session` (`not_a_session`), missing device/source. |
@@ -320,6 +345,7 @@ report `method: "activity-v1"`.
 | Workouts | Workouts shorter than 2 minutes are hidden from lists and counted as `hidden_workouts`; a NULL duration counts as reported. The breakdown gives workouts, duration and duration share per activity for the period's dominant source. |
 | Workout heart rate | Stored as `[epoch_ms, bpm]` pairs. Reads return `{t, bpm}` with `t` = seconds since the workout start. Entries that are not a pair of numbers with 0 < bpm ≤ 1000 are skipped and counted in `excluded`. At most 5000 samples (`truncated`). `maximum_pulse` comes from the raw `summaryData.maxHeartRate` when it is an integer in 1..1000. |
 | Flags | Informational; never hide a value. |
+| Apple Health series | Rebuilt by the import (`device_sync/activity.py`) from the preferred `activity.*` observations, one series per (device, source app): each sample split at local hour boundaries by duration (the last piece takes the rounding remainder; steps stay whole), local time from the home time zone (`offset_assumed` on hours), hour sums in `activity_hours`, day sums in `activity_days`, every contributing record as evidence. A rebuild replaces only Apple Health series rows. No workouts. |
 
 ## 5. Profile
 
@@ -469,7 +495,7 @@ lowest key:
 | Sleep | Most recorded stage time, then the longer session time |
 | Weight, heart rate, SpO₂ | Most samples |
 | Blood pressure | Most readings |
-| Activity | A value present, then the largest value |
+| Activity | The phone's own counts (Apple Health source `com.apple.health.<device>`) last, then a value present, then the largest value. So the watch (Huawei Health, export or Apple Health) wins every day it has data and the iPhone fills days without it; sources are never mixed within a day |
 | Body measurements | Most entries |
 
 Each bucket carries `source_key` (the source that supplied most of its days) and
@@ -536,7 +562,12 @@ role matrix, manual entries and index use of the series queries. Profile tests a
 
 ## 10. Limits and known gaps
 
-- Importing new device exports is not supported; device data arrives only through bundles.
+- Importing new device exports is not supported; export data arrives only through bundles.
+- Apple Health blood pressure is stored but not paired: Apple Health sends systolic and diastolic
+  as separate samples, and pairing (§4.4) needs both in one source record. Full tier only.
+- Apple Health workouts and lean body mass are kept as source records only.
+- Huawei export data and the same watch's data through Apple Health are separate series for the
+  overlapping period; the auto series picks one per day.
 - Changing the home time zone does not queue a refresh.
 - Activity goals are not time-effective: the current goal applies to every date.
 - Activity has no refresh and no rebuild from source records; responses report the constant `activity-v1`.

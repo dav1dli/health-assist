@@ -135,11 +135,15 @@ def list_connections(conn: psycopg.Connection) -> list[dict]:
     """Every connection (active first, newest first) with its batch statistics."""
     rows = conn.execute(
         f"SELECT {', '.join('c.' + c.strip() for c in CONNECTION_COLUMNS.split(','))}, "
-        "       coalesce(b.batches, 0) AS batches, b.last_batch_at, coalesce(b.samples, 0) AS samples "
+        "       coalesce(b.batches, 0) AS batches, b.last_batch_at, coalesce(b.samples, 0) AS samples, "
+        "       coalesce(b.imported, 0) AS imported, coalesce(b.failed, 0) AS failed "
         "  FROM device_sync.connections c "
-        "  LEFT JOIN (SELECT connection_id, count(*) AS batches, max(received_at) AS last_batch_at, "
-        "                    sum((line_counts->>'sampleCount')::bigint) AS samples "
-        "               FROM device_sync.batches GROUP BY connection_id) b ON b.connection_id = c.id "
+        "  LEFT JOIN (SELECT x.connection_id, count(*) AS batches, max(x.received_at) AS last_batch_at, "
+        "                    sum((x.line_counts->>'sampleCount')::bigint) AS samples, "
+        "                    count(*) FILTER (WHERE i.status = 'imported') AS imported, "
+        "                    count(*) FILTER (WHERE i.status = 'failed') AS failed "
+        "               FROM device_sync.batches x LEFT JOIN device_sync.batch_imports i ON i.batch_pk = x.id "
+        "              GROUP BY x.connection_id) b ON b.connection_id = c.id "
         " ORDER BY c.revoked_at IS NOT NULL, c.created_at DESC, c.id DESC").fetchall()
     return rows
 

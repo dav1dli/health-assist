@@ -2,8 +2,8 @@
 
 Receives Apple Health data that the PulsHealth app on a phone uploads, and keeps every batch as
 it arrived. Design and the proof of concept: [../spec/apple-health-sync.md](../spec/apple-health-sync.md).
-Batches are not yet imported into wellbeing observations (backlog: "Device data from several
-channels").
+The job worker imports the stored batches into wellbeing data
+([../reference/wellbeing.md](../reference/wellbeing.md) §2.4).
 
 ## 1. Responsibility
 
@@ -65,7 +65,8 @@ Batches archived as files by the proof-of-concept receiver are stored with
 
 ## 6. Limits
 
-- No import into observations yet; batches only accumulate.
+- The import runs in the job worker, not here; Admin › Device sync shows imported, waiting
+  and not importable batches per phone.
 - No per-connection rate limit beyond the request size and the app's own pacing.
 - PulsHealth's identity of a sample is the HealthKit UUID; deduplication across sources will use
   `HKMetadataKeySyncIdentifier` (see the spec, §6).

@@ -1,4 +1,4 @@
-"""``device-sync`` commands: the device ingest service and the import of archived batches."""
+"""``device-sync`` commands: the ingest service, the import into wellbeing data, archived batches."""
 
 from __future__ import annotations
 
@@ -55,6 +55,29 @@ def _import(args, settings) -> int:
     return 0
 
 
+def _limit_arguments(parser):
+    parser.add_argument("--limit", type=_positive_int, default=1000,
+                        help="at most this many batches in this run (default 1000)")
+
+
+def _run_import(args, settings) -> int:
+    from ..device_sync import importer
+    from ..jobs import worker_actor
+
+    with db.connect(settings, "stats_writer", application="device-sync-import") as conn:
+        if not importer.available(conn):
+            raise CliError("the schema has no device sync import yet: run db migrate")
+        conn.rollback()
+        report = importer.run(conn, worker_actor().replace("worker:", "cli:", 1), limit=args.limit)
+    print(f"batches imported {report['batches']}, failed {report['failed']}, records {report['records']}, "
+          f"observations {report['observations']}, repeated {report['repeated']}, "
+          f"superseded {report['superseded']}, deleted {report['deleted']}")
+    for subject, rebuilt in report["rebuilt"].items():
+        for name, result in rebuilt.items():
+            print(f"rebuilt {subject} {name} {result['start']}..{result['end']}")
+    return 0
+
+
 COMMANDS = (
     Command(
         group="device-sync", name="serve",
@@ -69,6 +92,19 @@ COMMANDS = (
         login="health_device_ingest", changes_data=True,
         examples=("health-assist device-sync serve",),
         arguments=no_arguments, run=_serve,
+    ),
+    Command(
+        group="device-sync", name="import",
+        summary="Import stored device sync batches into wellbeing data now (the worker does it when idle).",
+        description="Imports every stored PulsHealth batch not yet imported, oldest first: samples become source "
+                    "records and wellbeing observations (ingest apple_health_sync), newer Apple Health versions "
+                    "of a measurement and deletions mark older observations as not preferred, then the changed "
+                    "days are rebuilt (sleep, weight, heart rate, SpO2, blood pressure refresh and the Apple "
+                    "Health activity series). A batch that cannot be read is recorded as failed and skipped. "
+                    "Safe to run while the worker runs (shared locks).",
+        login="health_stats_writer", changes_data=True,
+        examples=("health-assist device-sync import",),
+        arguments=_limit_arguments, run=_run_import,
     ),
     Command(
         group="device-sync", name="import-archive",

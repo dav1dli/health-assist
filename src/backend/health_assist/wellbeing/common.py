@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 # Method versions written by the refresh (wellbeing.md §3.8, §4). A refresh replaces every
 # row of its range whatever the method, so a bump never leaves old rows behind.
 METHODS = {
-    "sleep": "sleep-v6",
+    "sleep": "sleep-v7",
     "weight": "weight-v5",
     "blood_pressure": "bp-v2",
     "heart_rate": "heart-rate-v2",
@@ -57,7 +57,7 @@ CANONICAL_UNITS = {
 # rows (and sleep rows of methods before sleep-v6 until they are refreshed).
 FLAGS = frozenset({
     "partial", "overlap_resolved", "tie_averaged", "tie_resolved", "offset_assumed", "split_at_midnight",
-    "unit_defaulted", "low_coverage", "inputs_discarded", "conflicting_snapshots", "missing_or_invalid_source_value",
+    "unit_defaulted", "low_coverage", "inputs_discarded", "sessions_from_stages", "conflicting_snapshots", "missing_or_invalid_source_value",
     "source_merged_fields", "source_merged_steps", "source_merged_calorie",
 })
 

@@ -300,7 +300,7 @@ export type DeviceSyncSettings = { public_url: string; tier: DeviceSyncTier; upd
 export type DeviceConnection = {
   id: number; subject_key: string; label: string; app: string; user_id: string; token_hint: string; token_created_at: string;
   created_by: string; created_at: string; revoked_by: string | null; revoked_at: string | null; last_seen_at: string | null;
-  batches?: number; last_batch_at?: string | null; samples?: number;
+  batches?: number; last_batch_at?: string | null; samples?: number; imported?: number; failed?: number;
 };
 export type DeviceSyncOverview = {
   settings: DeviceSyncSettings | null; tiers: Record<DeviceSyncTier, string[]>; connections: DeviceConnection[];

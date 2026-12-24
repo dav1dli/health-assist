@@ -1,8 +1,8 @@
 # Spec: Apple Health sync through PulsHealth
 
 Status: proof of concept done (§4, §6); the ingest service, pairing in Admin › Device sync and
-batch storage are implemented (§7, [../components/device-ingest.md](../components/device-ingest.md));
-the import into observations is not. Backlog items:
+batch storage (§7, [../components/device-ingest.md](../components/device-ingest.md)) and the
+import into wellbeing data (§8) are implemented. Backlog items:
 "Apple Health sync via PulsHealth: proof of concept", "… transport over Tailscale", "… full
 sync", "Device data from several channels", "Device data storage size"
 ([../backlog.md](../backlog.md)).
@@ -165,4 +165,17 @@ Implemented after the proof of concept; operator steps in
 | Storage | `device_sync.batches`: each non-empty batch verbatim (gzip) with header facts and per-type counts, unique per connection and batch id, committed before the 200. Carried in bundles and backups |
 | Login | `health_device_ingest` may only call `device_sync.authenticate` and `store_batch` |
 | Proof-of-concept archive | `device-sync import-archive` stores the archived files for a connection, so the phone need not resend |
-| Next | Import of the stored batches into wellbeing observations with source streams and per-day precedence (backlog "Device data from several channels") |
+| Next | Import into wellbeing data (§8) |
+
+## 8. Import into wellbeing data
+
+Rules: [../reference/wellbeing.md](../reference/wellbeing.md) §2.4, §4.1, §4.8, §7.3.
+
+| Decision | Detail |
+|---|---|
+| Where | The job worker, when no job is queued (no job records); `device-sync import` runs it at once |
+| Model | One source file per batch, one source record per sample, one wellbeing observation per mapped sample (`apple_health_sync`), so the existing derivations (sleep, weight, heart rate, SpO₂) apply unchanged |
+| Identity | (source app, sync identifier); the highest sync version stays preferred; deletions and replaced versions are kept, not preferred |
+| Sleep | Huawei writes stages only: sessions built from stages (gap < 60 min), flag `sessions_from_stages`; core → light, REM → dream |
+| Activity | Steps, active energy, exercise time summed per hour and day per (device, source app); the iPhone's own counts rank last in the auto series, so the watch wins every day it has data |
+| Not yet | BP pairing of separate systolic/diastolic samples; workouts; an admin mapping of streams (the backlog item "Device data from several channels") |

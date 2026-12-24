@@ -1,4 +1,4 @@
-"""Sleep: derivation (METHOD ``sleep-v6``) and reads.
+"""Sleep: derivation (METHOD ``sleep-v7``) and reads.
 
 Derivation rules (wellbeing.md §4.1 with the §3 defaults and §4.2):
 
@@ -6,7 +6,12 @@ Derivation rules (wellbeing.md §4.1 with the §3 defaults and §4.2):
   and ``sleep.stage`` observations with unit ``interval``, any ingest source. Series =
   (ingest source, device, source); rows without device or source are excluded.
 * Stage labels: DEEP→deep, SHALLOW→light, DREAM→``dream`` (the source label, **not**
-  REM), WAKE→awake, NOON→``nap`` (a label, never asleep), anything else→unknown.
+  REM), WAKE→awake, NOON→``nap`` (a label, never asleep), anything else→unknown. Apple
+  Health (sleep-v7): AsleepDeep→deep, AsleepCore→light, AsleepREM→dream, Awake→awake,
+  AsleepUnspecified and anything else→unknown (recorded mappings, not renames).
+* A series with stages but no session observations (Apple Health: Huawei Health writes only
+  stages) gets sessions built from its stages: stages less than 60 minutes apart form one
+  session from the first start to the last end; such nights carry ``sessions_from_stages``.
 * Sessions sharing (start, offset) are merged (end = latest end; extra ends are
   ``boundary_variant_count``). Sessions longer than 24 h or with end ≤ start are excluded.
   A missing or invalid offset uses the home time zone (``offset_assumed``).
@@ -51,7 +56,12 @@ STAGES = {
     "PROFESSIONAL_SLEEP_DREAM": "dream",
     "PROFESSIONAL_SLEEP_WAKE": "awake",
     "PROFESSIONAL_SLEEP_NOON": "nap",
+    "HKCategoryValueSleepAnalysisAsleepDeep": "deep",
+    "HKCategoryValueSleepAnalysisAsleepCore": "light",
+    "HKCategoryValueSleepAnalysisAsleepREM": "dream",
+    "HKCategoryValueSleepAnalysisAwake": "awake",
 }
+STAGE_GAP = timedelta(minutes=60)  # sessions built from stages: a longer gap starts a new session
 ASLEEP = frozenset({"deep", "light", "dream"})
 MAX_SESSION = timedelta(hours=24)
 LOW_COVERAGE = Decimal(80)  # percent of the main session covered by stages
@@ -173,6 +183,9 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
         session["ends"][row["id"]] = row["end_at"]
         session["end_at"] = max(session["end_at"], row["end_at"])
 
+    for key, stages in stages_by_series.items():
+        if key not in sessions_by_series:
+            sessions_by_series[key] = sessions_from_stages(stages, home_zone)
     for key, session_map in sessions_by_series.items():
         ingest, device, source = key
         stages = stages_by_series.get(key, [])
@@ -212,6 +225,23 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
         for day, night in sorted(nights.items()):
             result.rows.append(_night(day, night, ingest, device, source))
     return result
+
+
+def sessions_from_stages(stages: list[dict], home_zone: str) -> dict:
+    """Sessions of a series that recorded stages only: stages less than STAGE_GAP apart form
+    one session (first start to last end, at most 24 h). Keyed like recorded sessions."""
+    sessions: dict[tuple, dict] = {}
+    current = None
+    for stage in sorted(stages, key=lambda s: (s["start_at"], s["end_at"])):
+        if current is not None and stage["start_at"] - current["end_at"] < STAGE_GAP \
+                and stage["end_at"] - current["start_at"] <= MAX_SESSION:
+            current["end_at"] = max(current["end_at"], stage["end_at"])
+            continue
+        offset, assumed = _offset(stage, home_zone)
+        current = {"start_at": stage["start_at"], "end_at": stage["end_at"], "offset": offset, "assumed": assumed,
+                   "ends": {}, "from_stages": True}
+        sessions[(stage["start_at"], offset)] = current
+    return sessions
 
 
 def _night(day, night, ingest, device, source) -> dict:
@@ -259,6 +289,8 @@ def _night(day, night, ingest, device, source) -> dict:
         flags.append("overlap_resolved")
     if any(s["assumed"] for s in night):
         flags.append("offset_assumed")
+    if any(s.get("from_stages") for s in night):
+        flags.append("sessions_from_stages")
     return {
         "day": day, "source_key": source_key("sleep", ingest_source=ingest, device_code=device, source_code=source),
         "device_code": device, "source_code": source,
@@ -267,7 +299,7 @@ def _night(day, night, ingest, device, source) -> dict:
         "unknown_ms": totals["unknown"], "session_count": len(night), "conflict_count": dropped + resolved_total,
         "awakening_count": sum(interruptions([i for i in intervals if i["session_ordinal"] == o])
                                for o in range(len(night))),
-        "boundary_variant_count": sum(len(set(s["ends"].values())) - 1 for s in night),
+        "boundary_variant_count": sum(max(0, len(set(s["ends"].values())) - 1) for s in night),
         "flags": flags, "sleep_onset_at": onset, "final_wake_at": final_wake, "stage_coverage": coverage,
         "main_session": main, "utc_offset_minutes": night[main]["offset"],
         "sessions": [{"start_at": s["start_at"], "end_at": s["end_at"], "offset": s["offset"],

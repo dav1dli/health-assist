@@ -81,6 +81,7 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`agent serve`](#agent-serve) | Run the agent API for Hermes (token-authenticated REST and MCP, read-only). | health_agent | no |
 | [`agent smoke`](#agent-smoke) | Call every agent API endpoint and MCP tool once and report status and shape only. | none | no |
 | [`device-sync serve`](#device-sync-serve) | Run the device ingest service for PulsHealth uploads (token-authenticated). | health_device_ingest | yes |
+| [`device-sync import`](#device-sync-import) | Import stored device sync batches into wellbeing data now (the worker does it when idle). | health_stats_writer | yes |
 | [`device-sync import-archive`](#device-sync-import-archive) | Store batches the proof-of-concept receiver archived as files for one connection. | health_migrator | yes |
 | [`docs cli`](#docs-cli) | Print Markdown documentation of every command (docs/cli.md). | none | no |
 | [`docs config`](#docs-config) | Print Markdown documentation of every setting (docs/configuration.md). | none | no |
@@ -1443,6 +1444,29 @@ Examples:
 
 ```sh
 health-assist device-sync serve
+```
+
+### `device-sync import`
+
+Import stored device sync batches into wellbeing data now (the worker does it when idle).
+
+Imports every stored PulsHealth batch not yet imported, oldest first: samples become source records and wellbeing observations (ingest apple_health_sync), newer Apple Health versions of a measurement and deletions mark older observations as not preferred, then the changed days are rebuilt (sleep, weight, heart rate, SpO2, blood pressure refresh and the Apple Health activity series). A batch that cannot be read is recorded as failed and skipped. Safe to run while the worker runs (shared locks).
+
+- Login: health_stats_writer
+- Changes data: yes
+
+```text
+health-assist device-sync import [options]
+```
+
+| Argument | Description |
+|---|---|
+| `--limit LIMIT` | at most this many batches in this run (default 1000) (default: 1000) |
+
+Examples:
+
+```sh
+health-assist device-sync import
 ```
 
 ### `device-sync import-archive`

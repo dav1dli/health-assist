@@ -486,7 +486,7 @@ def test_refresh_request_validation():
     with pytest.raises(RefreshError):
         check_range(date(2024, 1, 2), date(2024, 1, 1))
     assert check_range(None, None) == (None, None)
-    assert set(common.METHODS.values()) == {"sleep-v6", "weight-v5", "bp-v2", "heart-rate-v2", "spo2-v1"}
+    assert set(common.METHODS.values()) == {"sleep-v7", "weight-v5", "bp-v2", "heart-rate-v2", "spo2-v1"}
 
 
 def test_flag_vocabulary_matches_the_newest_schema_definition():

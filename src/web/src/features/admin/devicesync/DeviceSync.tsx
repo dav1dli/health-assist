@@ -60,7 +60,8 @@ export default function DeviceSync() {
             <td><code>…{item.token_hint}</code><br/><small className="muted">{dateTime(item.token_created_at)}</small></td>
             <td>{item.last_batch_at ? dateTime(item.last_batch_at) : <span className="muted">none yet</span>}
               {item.last_seen_at && <><br/><small className="muted">seen {dateTime(item.last_seen_at)}</small></>}</td>
-            <td>{item.batches ?? 0} batches<br/><small className="muted">{(item.samples ?? 0).toLocaleString()} samples</small></td>
+            <td>{item.batches ?? 0} batches<br/><small className="muted">{(item.samples ?? 0).toLocaleString()} samples</small>
+              <br/><small className="muted">{importText(item)}</small></td>
             <td>{item.revoked_at ? <Badge>revoked</Badge> : <Badge tone="good">active</Badge>}</td>
             <td><div className="actions">
               <button type="button" className="button small" onClick={() => setTypesOf(item)}>Types</button>
@@ -147,6 +148,17 @@ function CopyValue({ label, value }: { label: string; value: string }) {
   };
   return <div className="copy-value"><span className="muted">{label}</span><code>{value}</code>
     <button type="button" className="button small" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button></div>;
+}
+
+/** Import state of a phone's batches into wellbeing data (the worker imports when idle). */
+export function importText(item: DeviceConnection): string {
+  const batches = item.batches ?? 0;
+  const imported = item.imported ?? 0;
+  const failed = item.failed ?? 0;
+  if (!batches) return 'nothing to import';
+  const waiting = batches - imported - failed;
+  return [`${imported} imported`, waiting ? `${waiting} waiting` : '', failed ? `${failed} not importable` : '']
+    .filter(Boolean).join(', ');
 }
 
 // The QR code arrives as SVG markup; shown as an <img> from a blob: URL (allowed by the

@@ -36,4 +36,7 @@ test('labels', () => {
   assert.equal(metricLabel('heart_rate'), 'Heart rate');
   assert.equal(sourceLabel({ device_code: 'watch', source_code: 'app' }), 'watch · app');
   assert.equal(sourceLabel({ device_code: 'manual', source_code: 'manual', ingest_source: 'manual_entry' }), 'Manual entry');
+  assert.equal(sourceLabel({ device_code: 'Apple Health', source_code: 'com.aspiegel.health' }), 'Huawei Health (Apple Health)');
+  assert.equal(sourceLabel({ device_code: 'Apple Health/iPhone', source_code: 'com.apple.health.0000-synthetic' }), 'iPhone (Apple Health)');
+  assert.equal(sourceLabel({ device_code: 'Apple Health', source_code: 'com.example.scale' }), 'com.example.scale (Apple Health)');
 });

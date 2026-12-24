@@ -106,6 +106,7 @@ const FLAG_TEXT: Record<string, string> = {
   tie_resolved: 'tie resolved — the later-recorded value was used',
   offset_assumed: 'time zone assumed — the source had no offset; the home time zone was used',
   split_at_midnight: 'split at midnight — an interval was divided between two days',
+  sessions_from_stages: 'sessions from stages — the source recorded stages only; stages less than an hour apart form one session',
 };
 
 export function flagText(flag: string): string {
@@ -116,10 +117,23 @@ export function plural(count: number, word: string, many = `${word}s`): string {
   return `${count} ${count === 1 ? word : many}`;
 }
 
+// Apple Health source apps by bundle id; the phone's own counts are `com.apple.health.<device>`.
+const APPLE_HEALTH_APPS: Record<string, string> = {
+  'com.aspiegel.health': 'Huawei Health',
+  'com.huawei.iossporthealth': 'Huawei Health',
+};
+
+function appleSourceName(device: string, source: string | null | undefined): string {
+  if (!source) return 'Unknown app';
+  if (source.startsWith('com.apple.health.')) return device.split('/')[1] || 'iPhone';
+  return APPLE_HEALTH_APPS[source] ?? source;
+}
+
 /** Short source label from a series source description. */
 export function sourceLabel(source: { device_code?: string | null; source_code?: string | null; ingest_source?: string | null } | undefined, fallback = 'Unknown source'): string {
   if (!source) return fallback;
   if (source.ingest_source === 'manual_entry' || source.device_code === 'manual') return 'Manual entry';
+  if (source.device_code?.startsWith('Apple Health')) return `${appleSourceName(source.device_code, source.source_code)} (Apple Health)`;
   const parts = [source.device_code, source.source_code].filter(Boolean);
   return parts.length ? parts.join(' · ') : fallback;
 }

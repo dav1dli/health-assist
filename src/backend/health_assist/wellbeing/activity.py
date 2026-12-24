@@ -1,6 +1,7 @@
 """Activity reads (primary data, no refresh): rings per day, hours, workouts, workout HR.
 
-Activity rows are written by the (future) importer and carried in bundles; they are read
+Activity rows come from bundles (Huawei export) and from the Apple Health sync
+(``device_sync/activity.py``, method ``apple-health-sync-v1``); both are carried in bundles; they are read
 as stored with the wellbeing.md §3 defaults applied at read time:
 
 * Flags (``partial`` and the import quality flags) are informational and never hide a
@@ -36,16 +37,22 @@ HOURS_MAX = 26
 WORKOUTS_MAX = 100
 WORKOUT_HR_SAMPLES_MAX = 5000
 
+# Auto source per day: the phone's own counts (Apple Health source ``com.apple.health.<device>``)
+# only when no other source has the day (decided: the watch wins every day it has data, the
+# iPhone fills days without it; never mixed within a day); then a value present, the largest.
+PHONE_LAST = ("(SELECT count(*) FROM wellbeing.activity_sources s WHERE s.subject_key = %(subject)s "
+              "AND s.source_key = t.source_key AND s.source_code LIKE 'com.apple.health.%%')")
 SERIES = series.SeriesTable(
     name="activity", table="wellbeing.activity_days", filter="t.metric = %(metric)s",
-    weight="count(t.value_num) DESC, max(t.value_num) DESC NULLS LAST",
+    weight=f"{PHONE_LAST}, count(t.value_num) DESC, max(t.value_num) DESC NULLS LAST",
     aggregates="""sum(t.value_num) AS total, round(avg(t.value_num), 1) AS average,
                   count(t.value_num) AS observed_days, count(*) FILTER (WHERE t.value_num IS NULL) AS unavailable_days,
                   min(t.unit) AS unit""",
     device_columns="")
 DAY_SERIES = series.SeriesTable(
     name="activity_day", table="wellbeing.activity_days", filter="TRUE",
-    weight="count(t.value_num) DESC, max(t.value_num) DESC NULLS LAST", aggregates="count(*) AS n", device_columns="")
+    weight=f"{PHONE_LAST}, count(t.value_num) DESC, max(t.value_num) DESC NULLS LAST", aggregates="count(*) AS n",
+    device_columns="")
 
 
 def check_metric(metric: str) -> str:
