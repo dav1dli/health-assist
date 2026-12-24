@@ -149,7 +149,7 @@ measured values. Stop with
 | Huawei samples have no device | Series and stream mapping key on the source bundle; rows without a device must be kept (backlog "Keep rows without device or source") |
 | The iPhone writes steps and active energy as `com.apple.health.<device uuid>`; its source name contains the owner's name | Stream mapping needs a pattern rule for the iPhone; source names are personal data (never in fixtures or logs beyond the host) |
 | Steps and active energy overlap in time between iPhone and Huawei (about 16 % and 9 % of the covered time) | Never sum across streams. Decided: the watch (Huawei Health) wins every day it has data; the iPhone only fills a day without watch data, marked as fallback; never mixed within a day |
-| Weight from the scale app and from Huawei Health, no identical instants | Near-time check pending; mapping decides whether they are one stream |
+| Weight from the scale app and from Huawei Health, no identical instants | Decided: the scale app (writing to Apple Health) is the only weight source; weight is no longer added to Huawei Health, so there are no duplicates |
 | Sleep: stage codes core, deep, REM, awake only; intervals 1–107 min | Apple "core" ↔ Huawei "light" as a recorded mapping, not a rename |
 | Time zone context is always the phone's zone at sync time (`device_current`) | Treat as assumed: `offset_assumed` on derived rows |
 | All backfill uploads ran as `backgroundContinued` after a foreground start | Background delivery with Tailscale off still to be tested |
@@ -178,4 +178,4 @@ Rules: [../reference/wellbeing.md](../reference/wellbeing.md) §2.4, §4.1, §4.
 | Identity | (source app, sync identifier); the highest sync version stays preferred; deletions and replaced versions are kept, not preferred |
 | Sleep | Huawei writes stages only: sessions built from stages (gap < 60 min), flag `sessions_from_stages`; core → light, REM → dream |
 | Activity | Steps, active energy, exercise time summed per hour and day per (device, source app); the iPhone's own counts rank last in the auto series, so the watch wins every day it has data |
-| Not yet | BP pairing of separate systolic/diastolic samples; workouts; an admin mapping of streams (the backlog item "Device data from several channels") |
+| Not yet | BP pairing of separate systolic/diastolic samples (backlog "Apple Health blood pressure pairing", needed before the switch to Pro); lean body mass; workouts; an admin mapping of streams (backlog "Device data from several channels") |

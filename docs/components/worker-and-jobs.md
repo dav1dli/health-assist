@@ -187,7 +187,9 @@ docker compose run --rm tools jobs list
 docker compose run --rm tools jobs show <job id>
 ```
 
-Expected: within a few poll intervals the job is `succeeded`. Without a running worker,
+Expected: within a few poll intervals the job is `succeeded`. Log lines start with a UTC time
+stamp (`2026/12/24 18:00:52 INFO health_assist.jobs: …`); `refresh_wellbeing` jobs and the
+device sync import log one line per batch (metric names, days, counts, durations; never values). Without a running worker,
 `docker compose run --rm tools jobs run-next` runs one queued job.
 
 ```sh
