@@ -27,6 +27,8 @@ import logging
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from time import monotonic
+from typing import Callable
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -244,19 +246,30 @@ def _days(first: datetime, last: datetime) -> tuple[date, date]:
     return first.date() - timedelta(days=1), last.date() + timedelta(days=1)
 
 
-def run(conn: psycopg.Connection, actor: str, limit: int = BATCHES_PER_RUN) -> dict:
-    """Import up to ``limit`` pending batches, then rebuild what they changed. Returns counts."""
+def run(conn: psycopg.Connection, actor: str, limit: int = BATCHES_PER_RUN,
+        progress: Callable[[str], None] | None = None) -> dict:
+    """Import up to ``limit`` pending batches, then rebuild what they changed. Returns counts.
+    ``progress`` receives one line per step: batch ids, counts, metric names and days only."""
+    say = progress or (lambda line: None)
     report = {"batches": 0, "failed": 0, "records": 0, "observations": 0, "repeated": 0, "superseded": 0,
               "deleted": 0, "rebuilt": {}}
     targets: dict[str, dict[str, tuple[datetime, datetime]]] = defaultdict(dict)
-    for batch in pending(conn, limit):
+    batches = pending(conn, limit)
+    say(f"device sync import: {len(batches)} batch(es) waiting")
+    for number, batch in enumerate(batches, 1):
         conn.rollback()
+        began = monotonic()
         result = import_one(conn, batch["id"], actor)
         if result["status"] == "failed":
             report["failed"] += 1
+            say(f"batch {number}/{len(batches)} (id {batch['id']}): not importable, marked failed")
             continue
         if result["status"] != "imported":
+            say(f"batch {number}/{len(batches)} (id {batch['id']}): already imported")
             continue
+        say(f"batch {number}/{len(batches)} (id {batch['id']}): records {result.get('records') or 0}, "
+            f"observations {result.get('observations') or 0}, repeated {result.get('repeated') or 0}, "
+            f"deleted {result.get('deleted') or 0} ({monotonic() - began:.1f}s)")
         report["batches"] += 1
         for key in ("records", "observations", "repeated", "superseded", "deleted"):
             report[key] += int(result.get(key) or 0)
@@ -267,11 +280,12 @@ def run(conn: psycopg.Connection, actor: str, limit: int = BATCHES_PER_RUN) -> d
         done = report["rebuilt"].setdefault(subject, {})
         for name, (first, last) in sorted(ranges.items()):
             start, end = _days(first, last)
+            say(f"rebuilding {name} {start}..{end}")
             if name == "activity":
-                done[name] = activity.rebuild(conn, subject, start, end)
+                done[name] = activity.rebuild(conn, subject, start, end, progress)
             else:
                 spec = wellbeing_refresh.specs()[name]
-                result = wellbeing_refresh.refresh_metric(conn, subject, spec, start, end)
+                result = wellbeing_refresh.refresh_metric(conn, subject, spec, start, end, progress)
                 done[name] = {"start": start.isoformat(), "end": end.isoformat(), "rows": result["rows_written"]}
     if report["batches"] or report["failed"]:
         log.info("device sync import: %d batch(es), %d failed, %d observations", report["batches"], report["failed"],

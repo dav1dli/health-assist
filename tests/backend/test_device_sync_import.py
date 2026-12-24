@@ -258,6 +258,11 @@ def test_import_end_to_end(env, client):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "batches imported 1, failed 1, records 12, observations 12" in result.stdout
     assert "superseded 1" in result.stdout and "rebuilt alex activity" in result.stdout
+    progress = result.stderr  # timestamped steps; batch ids, counts and days only
+    assert "device sync import: 2 batch(es) waiting" in progress and "not importable, marked failed" in progress
+    assert "records 12, observations 12" in progress and "rebuilding activity 2026-" in progress
+    assert "activity: 2026-" in progress and "heart_rate: finished in" in progress
+    assert "Synthetic" not in progress and "72" not in progress.replace(":", " ").split()
     again = cli(env, "device-sync", "import")
     assert "batches imported 0, failed 0" in again.stdout
 

@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from .. import db
+from .progress import add_quiet, reporter
 from .registry import CliError, Command, no_arguments
 
 
@@ -16,7 +17,8 @@ def _serve(args, settings) -> int:
 
     app = create_app(settings)
     uvicorn.run(app, host=settings.device_ingest_bind_host, port=settings.device_ingest_bind_port, workers=1,
-                proxy_headers=False, server_header=False, access_log=False, log_level=settings.log_level.lower(),
+                proxy_headers=False, server_header=False, access_log=False, log_config=None,
+                log_level=settings.log_level.lower(),
                 timeout_keep_alive=30)
     return 0
 
@@ -58,6 +60,7 @@ def _import(args, settings) -> int:
 def _limit_arguments(parser):
     parser.add_argument("--limit", type=_positive_int, default=1000,
                         help="at most this many batches in this run (default 1000)")
+    add_quiet(parser)
 
 
 def _run_import(args, settings) -> int:
@@ -68,7 +71,8 @@ def _run_import(args, settings) -> int:
         if not importer.available(conn):
             raise CliError("the schema has no device sync import yet: run db migrate")
         conn.rollback()
-        report = importer.run(conn, worker_actor().replace("worker:", "cli:", 1), limit=args.limit)
+        report = importer.run(conn, worker_actor().replace("worker:", "cli:", 1), limit=args.limit,
+                              progress=reporter(args.quiet))
     print(f"batches imported {report['batches']}, failed {report['failed']}, records {report['records']}, "
           f"observations {report['observations']}, repeated {report['repeated']}, "
           f"superseded {report['superseded']}, deleted {report['deleted']}")
@@ -101,7 +105,8 @@ COMMANDS = (
                     "of a measurement and deletions mark older observations as not preferred, then the changed "
                     "days are rebuilt (sleep, weight, heart rate, SpO2, blood pressure refresh and the Apple "
                     "Health activity series). A batch that cannot be read is recorded as failed and skipped. "
-                    "Safe to run while the worker runs (shared locks).",
+                    "Safe to run while the worker runs (shared locks). Progress goes to stderr, one timestamped "
+                    "line per batch and rebuild step (batch ids, counts, days; never values); --quiet turns it off.",
         login="health_stats_writer", changes_data=True,
         examples=("health-assist device-sync import",),
         arguments=_limit_arguments, run=_run_import,

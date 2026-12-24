@@ -12,7 +12,7 @@ def _serve(args, settings) -> int:
 
     app = create_app(settings)  # fails here (before binding) on bad settings
     uvicorn.run(app, host=settings.bind_host, port=settings.bind_port, workers=1,
-                proxy_headers=False, server_header=False, access_log=False,
+                proxy_headers=False, server_header=False, access_log=False, log_config=None,
                 log_level=settings.log_level.lower())
     return 0
 

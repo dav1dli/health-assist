@@ -8,13 +8,14 @@ import sys
 
 from .. import backup, db
 from .actor import local_actor
+from .progress import add_quiet, reporter
 from .registry import CliError, Command
 
 
 def _create(args, settings) -> int:
     keep = args.keep if args.keep is not None else settings.backup_keep
     min_free = args.min_free_mb if args.min_free_mb is not None else settings.backup_min_free_mb
-    progress = (lambda line: print(f"  {line}", file=sys.stderr, flush=True)) if args.verbose else (lambda line: None)
+    progress = reporter(args.quiet)
     try:
         result = backup.create_backup(settings, local_actor(), keep=keep, min_free_mb=min_free,
                                       include_documents=not args.no_documents, include_secrets=not args.no_secrets,
@@ -39,7 +40,7 @@ def _create_arguments(parser):
                         help="leave out the evidence files of HEALTH_DOCUMENTS_DIR (database only)")
     parser.add_argument("--no-secrets", action="store_true",
                         help="leave out the carried secrets (TLS, htpasswd, agent token, Google sign-in)")
-    parser.add_argument("--verbose", action="store_true", help="print one line per table (to stderr)")
+    add_quiet(parser, legacy_verbose=True)
 
 
 def _list(args, settings) -> int:

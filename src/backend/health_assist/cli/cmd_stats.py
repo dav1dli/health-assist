@@ -13,6 +13,7 @@ from datetime import date
 from .. import db, profile
 from ..wellbeing import refresh as wellbeing_refresh
 from ..wellbeing.common import REFRESH_METRICS
+from .progress import add_quiet, reporter
 from .registry import CliError, Command
 
 
@@ -45,7 +46,7 @@ def _refresh(args, settings) -> int:
     with db.connect(settings, "stats_writer", application="cli-stats") as conn:
         subject = _subject(conn, args.subject)
         conn.commit()
-        progress = (lambda line: print(f"  {line}")) if args.verbose else None
+        progress = reporter(args.quiet)
         try:
             report = wellbeing_refresh.refresh(conn, subject, args.metric, args.start, args.end, progress)
         except wellbeing_refresh.RefreshError as exc:
@@ -94,7 +95,7 @@ def _refresh_arguments(parser):
     parser.add_argument("--start", type=_date, metavar="YYYY-MM-DD",
                         help="first day (inclusive; with --end); without a range the full history is refreshed")
     parser.add_argument("--end", type=_date, metavar="YYYY-MM-DD", help="last day (inclusive; with --start)")
-    parser.add_argument("--verbose", action="store_true", help="print one line per batch")
+    add_quiet(parser, legacy_verbose=True)
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
 
 
@@ -112,7 +113,10 @@ COMMANDS = (
                     "input volume, and in one committed transaction per batch replaces every derived row of the "
                     "batch's days whatever its method version. Prints per metric the method, range, batches, inputs, "
                     "rows written and deleted, excluded inputs by reason and flag counts (e.g. offset_assumed, "
-                    "tie_averaged, overlap_resolved). Activity is primary data and is not refreshed.",
+                    "tie_averaged, overlap_resolved). Activity is primary data and is not refreshed. "
+                    "Progress goes to stderr, one timestamped line per step: a wait for a lock held by the worker "
+                    "or another refresh, the range, each batch with the share done and the time so far, and a "
+                    "summary per metric (names, days, counts and durations only); --quiet turns it off.",
         login="health_stats_writer", changes_data=True,
         examples=("health-assist stats refresh",
                   "health-assist stats refresh --subject default --metric sleep --start 2024-01-01 --end 2024-01-31"),

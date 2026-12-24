@@ -23,7 +23,7 @@ All commands run in the `tools` container (entrypoint `health-assist`). Full opt
 
 | Command | Login | Does |
 |---|---|---|
-| `backup create` | `health_migrator` | Writes `health-assist-backup-<UTC timestamp>.bundle` to `HEALTH_BACKUP_DIR`, applies retention, records the attempt. Options `--keep N`, `--min-free-mb MIB`, `--no-documents`, `--no-secrets`, `--verbose`. |
+| `backup create` | `health_migrator` | Writes `health-assist-backup-<UTC timestamp>.bundle` to `HEALTH_BACKUP_DIR`, applies retention, records the attempt. Options `--keep N`, `--min-free-mb MIB`, `--no-documents`, `--no-secrets`, `--quiet` (progress lines, one per table, go to stderr by default). |
 | `backup list` | `health_web_read` | Recorded backups, newest first, with whether each file is still on disk. `--limit N`, `--json`. |
 | `secrets init` | none | Creates the missing secret files in `HEALTH_SECRETS_DIR`; never overwrites. |
 | `secrets status` | none | Lists every secret file: present (with mode, flags "too open") or missing. Exit 1 when a required one is missing. |

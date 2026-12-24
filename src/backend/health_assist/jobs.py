@@ -132,7 +132,7 @@ def refresh_wellbeing(ctx: JobContext) -> dict:
     try:
         start = date.fromisoformat(params["start"]) if params.get("start") else None
         end = date.fromisoformat(params["end"]) if params.get("end") else None
-        return wellbeing_refresh.refresh(ctx.conn, subject, params.get("metric", "all"), start, end)
+        return wellbeing_refresh.refresh(ctx.conn, subject, params.get("metric", "all"), start, end, log.info)
     except (wellbeing_refresh.RefreshError, ValueError) as exc:
         raise JobFailed("validation_failed", {"message": str(exc)}) from None
 
@@ -267,7 +267,7 @@ class Worker:
             return None
         try:
             with self._handler_connection() as conn:
-                return importer.run(conn, self.actor)
+                return importer.run(conn, self.actor, progress=log.info)
         except (db.DatabaseUnavailable, psycopg.OperationalError, psycopg.InterfaceError):
             raise
         except Exception as exc:  # noqa: BLE001 - an import failure must not stop the worker

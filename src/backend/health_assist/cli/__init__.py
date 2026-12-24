@@ -9,7 +9,6 @@ Exit status: 0 success, 1 error, 2 usage or configuration error.
 from __future__ import annotations
 
 import argparse
-import logging
 import sys
 
 import psycopg
@@ -20,6 +19,7 @@ from ..db import DatabaseUnavailable
 from ..migrate import MigrationError
 from . import (cmd_access, cmd_agent, cmd_backup, cmd_bundle, cmd_clinical, cmd_config, cmd_db, cmd_device_sync,
                cmd_documents, cmd_intake, cmd_jobs, cmd_profile, cmd_secrets, cmd_stats, cmd_subjects, cmd_web, docs)
+from .progress import configure_logging
 from .registry import CliError, Command, no_arguments
 
 GROUPS = {
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         settings = Settings.from_env()
-        logging.basicConfig(level=settings.log_level, format="%(levelname)s %(name)s: %(message)s")
+        configure_logging(settings.log_level)
         return command.run(args, settings)
     except ConfigError as exc:
         print(f"error: configuration: {exc}", file=sys.stderr)

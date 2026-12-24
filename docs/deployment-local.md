@@ -26,7 +26,10 @@ always means a shell in the repository root. How the parts fit together: [design
 | Device sync | `https://HEALTH_PUBLIC_HOST:8445` (`HEALTH_DEVICE_SYNC=on`), bound to `127.0.0.1` until `HEALTH_DEVICE_SYNC_BIND` is set | Bearer token per paired phone, CIDR allowlist; only the upload paths. **Off by default** (§7.5) |
 
 The web app and the agent API start even when PostgreSQL is down; the UI then shows
-"Database unavailable" and retries. Settings: [.env.example](../.env.example) (Compose) and
+"Database unavailable" and retries. The health-assist services (`web`, `agent-api`, `intake`,
+`worker`, `device-ingest`, `tools`) log lines such as `2026/12/24 18:00:52 INFO
+health_assist.jobs: …`, time in UTC, level from `HEALTH_LOG_LEVEL`; long-running tools
+commands also print timestamped progress to stderr (`--quiet` turns it off). Settings: [.env.example](../.env.example) (Compose) and
 [configuration.md](configuration.md) (backend). Commands: [cli.md](cli.md).
 
 ## 2. Prerequisites

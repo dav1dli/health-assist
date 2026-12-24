@@ -725,7 +725,7 @@ health-assist access telegram-links --all
 
 Rebuild derived wellbeing stats (sleep, weight, BP, heart rate, SpO2) of a subject.
 
-Runs the refresh_wellbeing handler directly: per metric it takes the metric's advisory lock, walks the range (inclusive, or the subject's full history) in batches whose size adapts to the input volume, and in one committed transaction per batch replaces every derived row of the batch's days whatever its method version. Prints per metric the method, range, batches, inputs, rows written and deleted, excluded inputs by reason and flag counts (e.g. offset_assumed, tie_averaged, overlap_resolved). Activity is primary data and is not refreshed.
+Runs the refresh_wellbeing handler directly: per metric it takes the metric's advisory lock, walks the range (inclusive, or the subject's full history) in batches whose size adapts to the input volume, and in one committed transaction per batch replaces every derived row of the batch's days whatever its method version. Prints per metric the method, range, batches, inputs, rows written and deleted, excluded inputs by reason and flag counts (e.g. offset_assumed, tie_averaged, overlap_resolved). Activity is primary data and is not refreshed. Progress goes to stderr, one timestamped line per step: a wait for a lock held by the worker or another refresh, the range, each batch with the share done and the time so far, and a summary per metric (names, days, counts and durations only); --quiet turns it off.
 
 - Login: health_stats_writer
 - Changes data: yes
@@ -740,7 +740,8 @@ health-assist stats refresh [options]
 | `--metric METRIC` | metric to rebuild (default: all) (one of: all, sleep, weight, blood_pressure, heart_rate, spo2) (default: all) |
 | `--start YYYY-MM-DD` | first day (inclusive; with --end); without a range the full history is refreshed |
 | `--end YYYY-MM-DD` | last day (inclusive; with --start) |
-| `--verbose` | print one line per batch |
+| `--quiet` | no progress lines (on stderr) |
+| `--verbose` | ==SUPPRESS== |
 | `--json` | print the report as JSON |
 
 Examples:
@@ -1252,7 +1253,8 @@ health-assist backup create [options]
 | `--min-free-mb MIB` | refuse unless this much space is free (default: HEALTH_BACKUP_MIN_FREE_MB) |
 | `--no-documents` | leave out the evidence files of HEALTH_DOCUMENTS_DIR (database only) |
 | `--no-secrets` | leave out the carried secrets (TLS, htpasswd, agent token, Google sign-in) |
-| `--verbose` | print one line per table (to stderr) |
+| `--quiet` | no progress lines (on stderr) |
+| `--verbose` | ==SUPPRESS== |
 
 Examples:
 
@@ -1450,7 +1452,7 @@ health-assist device-sync serve
 
 Import stored device sync batches into wellbeing data now (the worker does it when idle).
 
-Imports every stored PulsHealth batch not yet imported, oldest first: samples become source records and wellbeing observations (ingest apple_health_sync), newer Apple Health versions of a measurement and deletions mark older observations as not preferred, then the changed days are rebuilt (sleep, weight, heart rate, SpO2, blood pressure refresh and the Apple Health activity series). A batch that cannot be read is recorded as failed and skipped. Safe to run while the worker runs (shared locks).
+Imports every stored PulsHealth batch not yet imported, oldest first: samples become source records and wellbeing observations (ingest apple_health_sync), newer Apple Health versions of a measurement and deletions mark older observations as not preferred, then the changed days are rebuilt (sleep, weight, heart rate, SpO2, blood pressure refresh and the Apple Health activity series). A batch that cannot be read is recorded as failed and skipped. Safe to run while the worker runs (shared locks). Progress goes to stderr, one timestamped line per batch and rebuild step (batch ids, counts, days; never values); --quiet turns it off.
 
 - Login: health_stats_writer
 - Changes data: yes
@@ -1462,6 +1464,7 @@ health-assist device-sync import [options]
 | Argument | Description |
 |---|---|
 | `--limit LIMIT` | at most this many batches in this run (default 1000) (default: 1000) |
+| `--quiet` | no progress lines (on stderr) |
 
 Examples:
 

@@ -12,7 +12,7 @@ def _serve(args, settings) -> int:
 
     app = create_app(settings)  # fails here (before binding) without a valid token
     uvicorn.run(app, host=settings.agent_bind_host, port=settings.agent_bind_port, workers=1,
-                proxy_headers=False, server_header=False, access_log=False,
+                proxy_headers=False, server_header=False, access_log=False, log_config=None,
                 log_level=settings.log_level.lower())
     return 0
 

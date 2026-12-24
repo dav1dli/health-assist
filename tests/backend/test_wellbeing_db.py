@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
@@ -272,6 +273,43 @@ def test_cli_refresh_reports_counts_and_flags(world, env):
     bad = cli(env, "stats", "refresh", "--start", "2024-01-02")
     assert bad.returncode == 1 and "both start and end" in bad.stderr
     assert cli(env, "stats", "refresh", "--subject", "nobody").returncode == 1
+
+
+def test_cli_refresh_reports_progress_and_lock_waits(env):
+    """Progress lines go to stderr by default (names, days, counts, durations), --quiet
+    silences them, and a metric lock held elsewhere is announced before the command blocks."""
+    import os
+    import subprocess
+    import sys
+    import time
+    from conftest import ROOT, superuser
+
+    ranged = cli(env, "stats", "refresh", "--metric", "weight", "--start", "2024-01-01", "--end", "2024-01-31")
+    assert ranged.returncode == 0, ranged.stderr
+    lines = ranged.stderr.splitlines()
+    assert any("weight: refreshing 2024-01-01..2024-01-31 (31 days" in line for line in lines), ranged.stderr
+    assert any("weight: finished in" in line for line in lines), ranged.stderr
+    assert all(re.match(r"\d{4}/\d\d/\d\d \d\d:\d\d:\d\d ", line) for line in lines), ranged.stderr
+    assert "WRITTEN" in ranged.stdout and "WRITTEN" not in ranged.stderr
+    quiet = cli(env, "stats", "refresh", "--metric", "weight", "--start", "2024-01-01", "--end", "2024-01-31",
+                "--quiet")
+    assert quiet.returncode == 0 and quiet.stderr == "" and "WRITTEN" in quiet.stdout
+    assert cli(env, "stats", "refresh", "--metric", "weight", "--verbose", "--quiet").returncode == 0  # still accepted
+
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("HEALTH_")}
+    environment.update(env)
+    environment["PYTHONPATH"] = str(ROOT / "src" / "backend")
+    with superuser(env["HEALTH_DB_NAME"]) as holder:
+        holder.execute("SELECT pg_advisory_lock(ops.lock_id('weight_refresh'))")
+        proc = subprocess.Popen([sys.executable, "-m", "health_assist", "stats", "refresh", "--metric", "weight",
+                                 "--start", "2024-01-01", "--end", "2024-01-31"],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+        time.sleep(3)
+        assert proc.poll() is None  # blocked on the lock
+        holder.execute("SELECT pg_advisory_unlock(ops.lock_id('weight_refresh'))")
+        stdout, stderr = proc.communicate(timeout=60)
+    assert proc.returncode == 0, stderr
+    assert "weight: waiting for lock weight_refresh" in stderr and "weight: lock acquired after" in stderr
 
 
 def test_derived_rows_follow_the_rules(env):

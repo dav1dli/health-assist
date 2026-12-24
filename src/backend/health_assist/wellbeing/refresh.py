@@ -28,6 +28,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
+from time import monotonic
 from typing import Callable
 
 import psycopg
@@ -166,6 +167,11 @@ def history_bounds(conn: psycopg.Connection, subject: str, spec: MetricSpec) -> 
     return max(low, MIN_DAY), min(high, MAX_DAY)
 
 
+def _seconds(value: float) -> str:
+    value = int(round(value))
+    return f"{value}s" if value < 60 else f"{value // 60}m{value % 60:02d}s"
+
+
 def _count_inputs(conn, subject: str, spec: MetricSpec, window: Window) -> int:
     row = conn.execute(f"SELECT count(*) AS n FROM health.observations o WHERE {INPUT_FILTER}",
                        window.params(subject, spec.input_metrics)).fetchone()
@@ -188,15 +194,25 @@ def refresh_metric(conn: psycopg.Connection, subject: str, spec: MetricSpec, sta
     zone = home_zone(conn, subject)
     report = {"method": spec.method, "start": None, "end": None, "batches": 0, "inputs": 0, "rows_written": 0,
               "rows_deleted": 0, "excluded": {}, "flags": {}}
-    conn.execute("SELECT pg_advisory_lock(ops.lock_id(%s))", (spec.lock,))
+    say = progress or (lambda line: None)
+    began = monotonic()
+    if not conn.execute("SELECT pg_try_advisory_lock(ops.lock_id(%s)) AS ok", (spec.lock,)).fetchone()["ok"]:
+        say(f"{spec.name}: waiting for lock {spec.lock} (another refresh or the job worker holds it)")
+        conn.execute("SELECT pg_advisory_lock(ops.lock_id(%s))", (spec.lock,))
+        say(f"{spec.name}: lock acquired after {_seconds(monotonic() - began)}")
     conn.commit()
+    began = monotonic()
     try:
         if start is None:
+            say(f"{spec.name}: finding the history range")
             bounds = history_bounds(conn, subject, spec)
             if bounds is None:
+                say(f"{spec.name}: no data")
                 return report
             start, end = bounds
         report["start"], report["end"] = start, end
+        total_days = (end - start).days + 1
+        say(f"{spec.name}: refreshing {start}..{end} ({total_days} days, method {spec.method})")
         excluded, flags = Counter(), Counter()
         batch_days = DEFAULT_BATCH_DAYS
         cursor_day = start
@@ -207,6 +223,8 @@ def refresh_metric(conn: psycopg.Connection, subject: str, spec: MetricSpec, sta
                 count = _count_inputs(conn, subject, spec, window)
                 if count > spec.batch_cap and batch_end > cursor_day:
                     batch_days = max(1, (batch_end - cursor_day).days // 2)
+                    say(f"{spec.name}: {cursor_day}..{batch_end} has {count} inputs (cap {spec.batch_cap}); "
+                        f"retrying with {batch_days} day(s)")
                     continue  # smaller batch; nothing written in this transaction
                 derived = spec.derive(spec.load(conn, subject, window), zone, cursor_day, batch_end)
                 report["rows_deleted"] += _delete(conn, subject, spec, cursor_day, batch_end)
@@ -216,13 +234,16 @@ def refresh_metric(conn: psycopg.Connection, subject: str, spec: MetricSpec, sta
             excluded.update(derived.excluded)
             for row in derived.rows:
                 flags.update(spec.row_flags(row))
-            if progress:
-                progress(f"{spec.name}: {cursor_day}..{batch_end} inputs={derived.inputs} rows={len(derived.rows)}")
+            done_days = (batch_end - start).days + 1
+            say(f"{spec.name}: {cursor_day}..{batch_end} done ({100 * done_days // total_days}%), "
+                f"inputs {derived.inputs}, rows {len(derived.rows)}, {_seconds(monotonic() - began)} so far")
             if count * 4 < spec.batch_cap:
                 batch_days = min(batch_days * 2, MAX_BATCH_DAYS)
             cursor_day = batch_end + timedelta(days=1)
         report["excluded"] = dict(sorted(excluded.items()))
         report["flags"] = dict(sorted(flags.items()))
+        say(f"{spec.name}: finished in {_seconds(monotonic() - began)}: {report['batches']} batch(es), "
+            f"{report['inputs']} inputs, {report['rows_written']} rows written, {report['rows_deleted']} deleted")
         return report
     finally:
         if not conn.closed:

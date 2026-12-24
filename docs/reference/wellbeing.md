@@ -413,13 +413,21 @@ present and the last refresh time.
 ```bash
 # host, repository root: refresh everything of the default subject
 docker compose run --rm tools stats refresh
-# host, repository root: one metric and range, one line per batch
-docker compose run --rm tools stats refresh --subject default --metric sleep --start 2024-01-01 --end 2024-01-31 --verbose
+# host, repository root: one metric and range
+docker compose run --rm tools stats refresh --subject default --metric sleep --start 2024-01-01 --end 2024-01-31
 # host, repository root: derived tables, methods and last refresh
 docker compose run --rm tools stats status
 # host, repository root: queue the same work for the worker
 docker compose run --rm tools jobs request refresh_wellbeing --reason "rebuild after bundle load" --params '{"metric": "all"}'
 ```
+
+Progress goes to stderr by default, one timestamped line per step: the lock wait (each
+metric takes its advisory lock; while the worker or another refresh holds it, the command
+says `waiting for lock …` and blocks), the history range, every batch with the share of days
+done and the time so far, and a summary per metric. `--quiet` turns it off; the final table
+stays on stdout. The lines carry metric names, days, counts and durations only, never values.
+The worker logs the same lines (`log.info`) for `refresh_wellbeing` jobs and the device sync
+import.
 
 The `refresh_wellbeing` job (`jobs.refresh_wellbeing`) calls the same function for the
 job's subject. Its parameters are checked by `ops.request_job`: `metric` as above,

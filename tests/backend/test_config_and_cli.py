@@ -144,3 +144,20 @@ def test_cli_doc_mentions_every_command():
     text = (ROOT / "docs" / "cli.md").read_text()
     for command in cli.COMMANDS:
         assert f"### `{command.full_name}`" in text
+
+
+def test_log_lines_start_with_a_utc_time_stamp():
+    """Service logs (worker, device-ingest, web, ...) and progress lines: ``2026/12/24 18:00:52 ...``."""
+    import logging
+    import re
+    import time
+
+    from health_assist.cli import progress
+
+    formatter = logging.Formatter(progress.LOG_FORMAT, progress.DATE_FORMAT)
+    formatter.converter = time.gmtime
+    record = logging.LogRecord("health_assist.device_ingest", logging.INFO, __file__, 1, "batch stored", None, None)
+    record.created = 1798135252.0  # 2026-12-24 18:00:52 UTC
+    assert formatter.format(record) == "2026/12/24 18:00:52 INFO health_assist.device_ingest: batch stored"
+    assert re.fullmatch(r"\d{4}/\d\d/\d\d \d\d:\d\d:\d\d", progress.stamp())
+    assert progress.duration(75) == "1m15s"

@@ -153,9 +153,9 @@ def _write(conn, subject: str, start: date, end: date, derived: dict) -> tuple[i
     return deleted, len(derived["days"])
 
 
-def rebuild(conn, subject: str, start: date, end: date) -> dict:
+def rebuild(conn, subject: str, start: date, end: date, progress=None) -> dict:
     """Rebuild the Apple Health activity rows of ``subject`` for local days [start, end], in
-    committed chunks of 31 days. Returns counts."""
+    committed chunks of 31 days. Returns counts; ``progress`` gets one line per chunk."""
     zone = home_zone(conn, subject)
     conn.commit()
     report = {"start": start.isoformat(), "end": end.isoformat(), "days_written": 0, "rows_deleted": 0,
@@ -170,5 +170,7 @@ def rebuild(conn, subject: str, start: date, end: date) -> dict:
         report["days_written"] += written
         report["rows_deleted"] += deleted
         report["excluded"] += derived["excluded"]
+        if progress:
+            progress(f"activity: {cursor}..{chunk_end} done, days {written}, rows deleted {deleted}")
         cursor = chunk_end + timedelta(days=1)
     return report
