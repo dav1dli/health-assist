@@ -145,7 +145,7 @@ measured values. Stop with
 
 | Finding | Consequence for the design |
 |---|---|
-| Huawei Health writes as `com.aspiegel.health` ("HUAWEI Health: Europe"), the scale app as its own bundle; every sample of both carries `HKMetadataKeySyncIdentifier` and `HKMetadataKeySyncVersion` | Apple Health replaces a sample with the same source and sync identifier and a higher version: the old UUID is deleted, a new one written. Identity of a measurement is (source bundle, sync identifier); the highest version wins; the Apple Health UUID is not stable. The backfill carried many deletions of samples never received (earlier replacements) |
+| Huawei Health writes as `com.aspiegel.health` ("HUAWEI Health: Europe"), the scale app as its own bundle; every sample of both carries `HKMetadataKeySyncIdentifier` and `HKMetadataKeySyncVersion` | Apple Health replaces a sample with the same source and sync identifier and a higher version: the old UUID is deleted, a new one written. Identity of a measurement is (source bundle, sample type, sync identifier): the scale app reuses one identifier for the weight, body fat and BMI of a weigh-in; the highest version wins; the Apple Health UUID is not stable. The backfill carried many deletions of samples never received (earlier replacements) |
 | Huawei samples have no device | Series and stream mapping key on the source bundle; rows without a device must be kept (backlog "Keep rows without device or source") |
 | The iPhone writes steps and active energy as `com.apple.health.<device uuid>`; its source name contains the owner's name | Stream mapping needs a pattern rule for the iPhone; source names are personal data (never in fixtures or logs beyond the host) |
 | Steps and active energy overlap in time between iPhone and Huawei (about 16 % and 9 % of the covered time) | Never sum across streams. Decided: the watch (Huawei Health) wins every day it has data; the iPhone only fills a day without watch data, marked as fallback; never mixed within a day |
@@ -175,7 +175,7 @@ Rules: [../reference/wellbeing.md](../reference/wellbeing.md) §2.4, §4.1, §4.
 |---|---|
 | Where | The job worker, when no job is queued (no job records); `device-sync import` runs it at once |
 | Model | One source file per batch, one source record per sample, one wellbeing observation per mapped sample (`apple_health_sync`), so the existing derivations (sleep, weight, heart rate, SpO₂) apply unchanged |
-| Identity | (source app, sync identifier); the highest sync version stays preferred; deletions and replaced versions are kept, not preferred |
+| Identity | (source app, sample type, sync identifier); the highest sync version stays preferred; deletions and replaced versions are kept, not preferred |
 | Sleep | Huawei writes stages only: sessions built from stages (gap < 60 min), flag `sessions_from_stages`; core → light, REM → dream |
 | Activity | Steps, active energy, exercise time summed per hour and day per (device, source app); the iPhone's own counts rank last in the auto series, so the watch wins every day it has data |
 | Reliability | Migration 016: days to rebuild are recorded with the import; bad batches are skipped, not retried forever ([../reference/wellbeing.md](../reference/wellbeing.md) §2.4) |

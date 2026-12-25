@@ -237,6 +237,67 @@ def test_blood_pressure_arriving_in_two_batches_becomes_one_reading(env):
     assert readings() == []
 
 
+WEIGHT, BODY_FAT = "HKQuantityTypeIdentifierBodyMass", "HKQuantityTypeIdentifierBodyFatPercentage"
+SCALE = "com.example.scale"
+
+
+def weigh_in(day: str, weight, sync_id: str, version: int = 5, **kw) -> list[dict]:
+    """A scale app's samples of one weigh-in: one sync identifier and version for both types."""
+    at = f"{day}T07:00:00+00:00"
+    return [sample(WEIGHT, at, value=weight, unit="kg", source=SCALE, sync_id=sync_id, version=version, **kw),
+            sample(BODY_FAT, at, value=20.5, unit="%", source=SCALE, sync_id=sync_id, version=version)]
+
+
+def weights(env) -> list[tuple[str, Decimal]]:
+    return [(str(day), value) for day, value in sql(
+        env, "SELECT day, value_num FROM wellbeing.weight_days WHERE subject_key = 'alex' ORDER BY day")]
+
+
+@needs_db
+def test_samples_of_other_types_with_the_same_identifier_are_no_replacements(env):
+    store(env, batch(weigh_in("2026-05-01", 70.5, "w-1")))
+    assert cli(env, "device-sync", "import").returncode == 0
+    assert weights(env) == [("2026-05-01", Decimal("70.5"))]
+    store(env, batch(weigh_in("2026-05-01", 70.1, "w-1", version=6)[:1]))  # a correction of the weight only
+    assert cli(env, "device-sync", "import").returncode == 0
+    assert weights(env) == [("2026-05-01", Decimal("70.1"))]
+    assert sql(env, "SELECT count(*) FROM health.observations WHERE subject_key = 'alex' AND is_preferred "
+                    "AND metric = 'body_composition.fat_percentage'") == [(1,)]
+
+
+@needs_db
+def test_upgrade_restores_only_wrongly_hidden_samples(tmp_path):
+    """Migration 018 over data imported with the rule of 016: the weight comes back, a real
+    replacement and a deleted sample do not."""
+    old_schema = tmp_path / "schema"
+    old_schema.mkdir()
+    for path in sorted(SCHEMA.glob("*.sql")):
+        if path.name < "018":
+            shutil.copy(path, old_schema)
+    environment = create_test_database(make_base_env(make_secrets_dir(tmp_path / "s")))
+    try:
+        old = {**environment, "HEALTH_SCHEMA_DIR": str(old_schema)}
+        assert cli(old, "db", "migrate").returncode == 0
+        sql(environment, "SELECT health.create_subject('alex', 'Alex Example', 'UTC', 'test')")
+        sql(environment, """INSERT INTO device_sync.connections (subject_key, label, user_id, token_sha256, token_hint,
+                                created_by) VALUES ('alex', 'Synthetic phone', %s, %s, 'abcd', 'test')""",
+            (uuid.uuid4(), "b" * 64))
+        gone = str(uuid.uuid4())
+        store(environment, batch(weigh_in("2026-05-01", 71, "w-1", version=4)[:1]))
+        store(environment, batch([*weigh_in("2026-05-01", 70.5, "w-1"), *weigh_in("2026-05-02", 70.4, "w-2"),
+                                  *weigh_in("2026-05-03", 70.3, "w-3", sample_uuid=gone)]))
+        store(environment, batch(deleted=[(gone, WEIGHT)]))
+        assert cli(old, "device-sync", "import").returncode == 0
+        assert weights(environment) == []  # the defect
+
+        assert cli(environment, "db", "migrate").returncode == 0
+        assert cli(environment, "device-sync", "import").returncode == 0
+        assert weights(environment) == [("2026-05-01", Decimal("70.5")), ("2026-05-02", Decimal("70.4"))]
+        assert marks(environment) == []
+    finally:
+        drop_test_database(environment)
+
+
 @needs_db
 def test_upgrade_marks_synced_days_and_drops_their_evidence_links(tmp_path):
     """A 015 database whose rebuild was lost: after the migration the next run repairs it."""
