@@ -201,6 +201,28 @@ def test_timeout_pauses_the_import_and_keeps_the_batch(env, monkeypatch):
 
 
 @needs_db
+def test_a_worker_of_another_version_leaves_the_marks(env, tmp_path, caplog):
+    """During an update the old worker still runs after the migration: it must not consume the
+    days the migration marked."""
+    store(env, batch([heart_rate("2026-09-20T06:00:00+00:00")]))
+    old_schema = tmp_path / "schema"
+    old_schema.mkdir()
+    for path in sorted(SCHEMA.glob("*.sql"))[:-1]:
+        shutil.copy(path, old_schema)
+    with jobs.Worker(Settings.from_env({**env, "HEALTH_SCHEMA_DIR": str(old_schema)})) as old_worker:
+        assert old_worker.acquire()
+        assert old_worker.import_device_batches() is None and old_worker.import_device_batches() is None
+    assert len([r for r in caplog.records if "device sync import waits" in r.getMessage()]) == 1
+    with jobs.Worker(Settings.from_env(env)) as worker:
+        assert worker.acquire() and worker.import_device_batches()["batches"] == 1
+
+
+def test_fractional_sync_versions_are_kept():
+    for sent, stored in ((1798189440.62486, 1798189440), (3, 3), ("7", 7), (float("nan"), None), (True, None), ("x", None)):
+        assert importer._version(sent) == stored
+
+
+@needs_db
 def test_activity_refresh_follows_the_home_time_zone(env):
     store(env, batch([steps("2026-07-01T23:10:00+00:00", "2026-07-01T23:20:00+00:00", 500)]))
     assert cli(env, "device-sync", "import").returncode == 0

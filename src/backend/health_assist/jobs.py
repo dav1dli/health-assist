@@ -26,7 +26,9 @@ A queued kind without a handler (e.g. ``import_clinical`` from history) also fai
 
 When no job is queued, the worker imports stored device sync batches
 (``device_sync.importer.run``) and rebuilds the days they changed, including days an earlier,
-interrupted run left marked; this is not a job, so it adds nothing to the job history.
+interrupted run left marked; this is not a job, so it adds nothing to the job history. It does so
+only while the database schema is the one this version was built for: during an update the old
+worker would otherwise rebuild days a new migration marked, with the old rules.
 """
 
 from __future__ import annotations
@@ -188,6 +190,7 @@ class Worker:
         self.locked = False
         self.recovered = 0  # jobs recovered when the lock was taken, reported by the next run_next
         self.import_paused_until = 0.0
+        self.schema_reported = False
 
     def __enter__(self) -> "Worker":
         self.control = db.connect(self.settings, "stats_writer", application="worker", autocommit=True)
@@ -263,6 +266,15 @@ class Worker:
             return None
         if not importer.available(self.control) or not importer.has_work(self.control):
             return None
+        latest = migrate.latest_version(self.settings.resolved_schema_dir())
+        state = db.classify_connection(self.control, latest)
+        if state.state != "ok":
+            if not self.schema_reported:
+                log.warning("device sync import waits: the database schema is %s, this version needs %s",
+                            state.schema_version, latest)
+                self.schema_reported = True
+            return None
+        self.schema_reported = False
         try:
             with self._handler_connection() as conn:
                 report = importer.run(conn, self.actor, progress=log.info)

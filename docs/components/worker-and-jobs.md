@@ -21,7 +21,8 @@ When no job is queued, the worker also imports stored device sync batches
 rebuilds the days they change. That work is not a job (no queue row, no history); it uses the
 worker's login and locks, and a failure pauses it for 10 minutes without stopping the worker.
 Days to rebuild are kept in `device_sync.rebuild_days` until they are rebuilt, so stopping the
-worker in between loses nothing.
+worker in between loses nothing. The import runs only while the database schema is the one the
+worker was built for, so an old worker does not use up days that a new migration marked.
 
 ## 2. Interfaces
 

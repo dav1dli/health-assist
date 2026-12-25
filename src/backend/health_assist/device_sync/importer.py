@@ -108,6 +108,8 @@ def _text(value, limit: int) -> str | None:
 
 
 def _version(value) -> int | None:
+    """A sync version as an integer; Huawei Health sends a time with fractions of a second, whose
+    fraction is dropped (equal versions: the newer import wins)."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -117,7 +119,7 @@ def _version(value) -> int | None:
             number = Decimal(str(value))
         except InvalidOperation:
             return None
-        return int(number) if number == number.to_integral_value() and abs(number) < 2 ** 62 else None
+        return int(number) if number.is_finite() and abs(number) < 2 ** 62 else None
     return None
 
 
