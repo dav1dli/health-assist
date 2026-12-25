@@ -49,6 +49,9 @@ All suites run in throwaway Docker containers (Docker required), synthetic data 
 | PoC | `bash tests/poc/run_pulshealth_poc_test.sh` | PulsHealth proof-of-concept receiver and summary in `poc/pulshealth/` |
 | Deployment | `bash tests/deploy/run_deploy_test.sh` | image, Compose stack, nginx identity, bootstrap, backup and restore |
 
+GitHub runs every suite on pull requests and on `main` (`.github/workflows/tests.yml`; a new suite is
+added to its matrix) and pushes the app image from `main` to the GitHub Container Registry.
+
 `HEALTH_TEST_CONTAINER_PREFIX` changes the container prefix of every suite except Deployment. Regenerate
 the generated docs (host, repository root):
 

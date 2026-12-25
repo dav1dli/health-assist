@@ -424,6 +424,20 @@ docker compose up -d                          # recreates only services whose im
 docker compose run --rm tools db status
 ```
 
+Instead of building, the host can pull the image that GitHub built from `main` after every suite
+passed (`.github/workflows/tests.yml`). Set it once in `.env`; the checkout is still needed for the
+Compose, nginx and Hermes files, so use the image of the commit that is checked out:
+
+```sh
+# host: .env   (OWNER/REPOSITORY in lower case; sha-<first 12 characters of the commit>, or main)
+HEALTH_IMAGE=ghcr.io/OWNER/REPOSITORY:main
+# host: update
+git pull
+docker compose pull web
+docker compose run --rm tools db migrate
+docker compose up -d --no-build
+```
+
 Take a backup before migrating. `docker compose up -d` leaves unchanged services running; a
 changed image recreates `web`, `agent-api`, `intake` and `worker` (seconds of downtime).
 
