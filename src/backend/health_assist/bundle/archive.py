@@ -45,7 +45,8 @@ TABLE_REMOVING_MIGRATIONS = {
 # assay.metric_links, 012_profile_sex_waist profile.attributes, 013_intake_answers intake.draft_answers,
 # 014_device_sync the device_sync tables (settings, connections with token hashes, their events,
 # received batches), 015_device_sync_import device_sync.batch_imports (it also widens the
-# ingest_source checks to 'apple_health_sync' and the flag vocabulary, which needs no new layout).
+# ingest_source checks to 'apple_health_sync' and the flag vocabulary, which needs no new layout), 016_device_sync_rebuild
+# device_sync.rebuild_days.
 TABLE_ADDING_MIGRATIONS = {
     "007_intake_write": ("intake.uploads", "intake.draft_requests", "intake.events"),
     "009_intake_transcriptions": ("intake.transcriptions",),
@@ -56,13 +57,14 @@ TABLE_ADDING_MIGRATIONS = {
     "014_device_sync": ("device_sync.settings", "device_sync.connections", "device_sync.connection_events",
                         "device_sync.batches"),
     "015_device_sync_import": ("device_sync.batch_imports",),
+    "016_device_sync_rebuild": ("device_sync.rebuild_days",),
 }
 # Every schema file a SCHEMA bundle can be exported from or loaded into.
 BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)
                                             + tuple(TABLE_ADDING_MIGRATIONS)))
+# "legacy-034": bundles exported from the retired legacy app; still loadable, no longer written.
 SOURCES = ("legacy-034", "health-assist")
 MANIFEST = "manifest.json"
-# "legacy-034": bundles exported from the retired legacy app; still loadable, no longer written.
 CHUNK = 1 << 20
 MAX_MANIFEST_BYTES = 64 << 20
 

@@ -72,8 +72,9 @@ imported by the job worker whenever no job is queued, oldest first, or at once w
 | Time | UTC instants; no offset is stored because PulsHealth reports the phone's zone at sync time, so derived rows use the home time zone (`offset_assumed`) |
 | One measurement | The same Apple Health UUID is stored once per subject (semantic key), however often it is sent. Apple Health replaces a measurement by writing a new UUID with a higher sync version: per (source app, sync identifier) only the highest version stays preferred, the others get `is_preferred = false` and flag `superseded` |
 | Deletions | A deleted UUID's observation gets `is_preferred = false` and flag `deleted_in_source`; nothing is removed |
-| Rebuild | After importing, the changed days (±1) are refreshed: sleep, weight, heart rate, SpO₂, blood pressure (§6) and the Apple Health activity series (§4.8) |
-| Failures | A batch that cannot be read is recorded as failed (`invalid_batch`) and skipped; a database error leaves it pending; any other error pauses the worker's import for 10 minutes |
+| Rebuild | The import marks the changed days (±1) in `device_sync.rebuild_days`, in the same transaction: days of new, replaced and deleted observations. Then the marked days are refreshed: sleep, weight, heart rate, SpO₂, blood pressure (§6) and the Apple Health activity series (§4.8). Days more than a week apart are separate ranges, so one old sample does not rebuild the years in between. A mark is removed only after its day is rebuilt: an interrupted or failed rebuild is continued by the next run |
+| Failures | A batch that cannot be read (`invalid_batch`) or whose data the database refuses (`rejected_by_database`) is recorded as failed and skipped; `device-sync import --retry-failed` tries those again. Any other error, such as a statement timeout, leaves the batch waiting and pauses the worker's import for 10 minutes; a metric that cannot be rebuilt does not hold up the others |
+| Characters | NUL and unpaired surrogates, which PostgreSQL cannot store, become U+FFFD in the record; the stored batch keeps the original |
 
 Sources are never pooled: Huawei export data, each Apple Health source app and the iPhone are
 separate series, and the auto series chooses per day (§7.3).
@@ -113,8 +114,8 @@ Weight, BP, heart rate and SpO₂ also need qualifier `=` and a numeric value.
 An interval value (for example an activity count) that crosses local midnight is split at
 midnight, proportionally to duration. The parts add up to the original value exactly (the
 last part takes the rounding remainder) and carry the flag `split_at_midnight`.
-Implemented in `common.split_at_midnight`. No current code path writes activity rows, so
-the rule applies to a future device importer.
+Implemented in `common.split_at_midnight` for a future importer of device exports; no current
+code calls it. The Apple Health series are split at every local hour instead (§4.8).
 
 ### 3.4 Units
 
@@ -345,7 +346,7 @@ report `method: "activity-v1"`.
 | Workouts | Workouts shorter than 2 minutes are hidden from lists and counted as `hidden_workouts`; a NULL duration counts as reported. The breakdown gives workouts, duration and duration share per activity for the period's dominant source. |
 | Workout heart rate | Stored as `[epoch_ms, bpm]` pairs. Reads return `{t, bpm}` with `t` = seconds since the workout start. Entries that are not a pair of numbers with 0 < bpm ≤ 1000 are skipped and counted in `excluded`. At most 5000 samples (`truncated`). `maximum_pulse` comes from the raw `summaryData.maxHeartRate` when it is an integer in 1..1000. |
 | Flags | Informational; never hide a value. |
-| Apple Health series | Rebuilt by the import (`device_sync/activity.py`) from the preferred `activity.*` observations, one series per (device, source app): each sample split at local hour boundaries by duration (the last piece takes the rounding remainder; steps stay whole), local time from the home time zone (`offset_assumed` on hours), hour sums in `activity_hours`, day sums in `activity_days`, every contributing record as evidence. A rebuild replaces only Apple Health series rows. No workouts. |
+| Apple Health series | Rebuilt by the import (`device_sync/activity.py`) from the preferred `activity.*` observations, one series per (device, source app): each sample split at local hour boundaries by duration (the last piece takes the rounding remainder; steps stay whole), local time from the home time zone (`offset_assumed` on hours), hour sums in `activity_hours`, day sums in `activity_days`. An hour names its first contributing record (`record_id`); there are no evidence links per sample, as the preferred observations of the series in that hour are the contributing ones. A rebuild replaces only Apple Health series rows. No workouts. |
 
 ## 5. Profile
 
@@ -392,7 +393,7 @@ CLI: `profile show`, `profile history`, `profile set-birth-date`, `profile set-h
 
 | Topic | Rule |
 |---|---|
-| Metric | `all` or one of `sleep`, `weight`, `blood_pressure`, `heart_rate`, `spo2`. Activity is not refreshed. |
+| Metric | `all` or one of `sleep`, `weight`, `blood_pressure`, `heart_rate`, `spo2`, `activity`. `activity` rebuilds the Apple Health activity series only (§4.8; full history or a range, chunks of 31 days, lock `activity_import`); activity from a device export is primary data and stays as imported. |
 | Range | `start` and `end` inclusive, both or neither, at most 3661 days. Without a range: the full history, from the min/max of the metric's input observations and of its existing derived rows, widened by one day each side, so stale rows are removed too. |
 | Lock | A session advisory lock per metric from `ops.lock_ids`: `sleep_refresh`, `weight_refresh`, `bp_refresh`, `heart_rate_refresh`, `spo2_refresh`. |
 | Batches | Start with 31 days. While the input count exceeds the metric's soft cap, halve the batch (a one-day batch is always processed). After a batch with fewer than a quarter of the cap, double it (at most 366 days). A refresh never fails because of volume. |

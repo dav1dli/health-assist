@@ -231,6 +231,8 @@ Functions (`SECURITY DEFINER`):
 
 `batch_imports` (015): one row per batch once imported (`status` `imported` with its
 `source_file_id` and `counts`) or failed for good (`error_code`).
+`rebuild_days` (016): subject, target (a refresh metric), day and `marked_at`; written by
+`import_batch()`, removed by the worker once the day is rebuilt.
 
 ### 3.10 `ops`
 
@@ -307,7 +309,7 @@ read-only sessions for `agent` and `web_read` on the client side.
 | `health_web_write` | `health`, `intake`, `profile`, `access`, `ops`, `wellbeing` | EXECUTE on `health.delete_filed_document`, `create_subject`, `update_subject`, `set_default_subject`; `profile.add_entry`, `add_activity_goals`; `access.create_principal`, `update_principal`; `ops.request_job`, `cancel_job`; `wellbeing.add_body_measurement`; the web-side `intake` functions (§3.3). SELECT on `health.subjects`, `schema_migrations`, `documents`, `source_files`, `accepted_intakes`, `document_deletions`; `intake.documents`, `proposals`; all `profile` tables; `ops.jobs`, `job_events`, `job_results`; `access.principals`, `principal_events`. No direct DML. |
 | `health_stats_writer` | `health`, `profile`, `wellbeing`, `ops`, `intake` | SELECT on all `health`, `profile` and `wellbeing` tables; INSERT, UPDATE, DELETE on the derived `wellbeing` tables (§3.6); SELECT on `ops.lock_ids`, `ops.jobs`; on `intake.documents` only `id`, `subject_key`, `sha256`; EXECUTE on `ops.lock_id`, `recover_interrupted_jobs`, `start_next_job`, `record_job_result`, `finish_job`, `wellbeing.valid_flags`, `intake.claim_extraction`, `record_extraction`, `fail_extraction` |
 | `health_device_ingest` (014) | `device_sync` | EXECUTE on `device_sync.authenticate`, `store_batch` only; no table privileges |
-| `health_stats_writer` additions (015) | `device_sync` | SELECT on `device_sync.batches` (id, connection, subject, batch id, receive time, body) and `batch_imports`; EXECUTE on `device_sync.import_batch`, `fail_batch`; INSERT, UPDATE, DELETE on `wellbeing.activity_sources`, `activity_days`, `activity_day_evidence`, `activity_hours`, `activity_hour_evidence` (Apple Health activity series) |
+| `health_stats_writer` additions (015) | `device_sync` | SELECT on `device_sync.batches` (id, connection, subject, batch id, receive time, body) and `batch_imports`; EXECUTE on `device_sync.import_batch`, `fail_batch`, `retry_failed` (016); SELECT, DELETE on `device_sync.rebuild_days` (016); INSERT, UPDATE, DELETE on `wellbeing.activity_sources`, `activity_days`, `activity_day_evidence`, `activity_hours`, `activity_hour_evidence` (Apple Health activity series) |
 | `health_intake_agent` | `intake`, `health` | SELECT on `intake.documents`, `proposals`, `draft_requests`, `draft_answers` (013), `transcriptions`; on `health.accepted_intakes` and `document_deletions` only `document_id`; EXECUTE on `intake.claim_draft`, `fail_draft`, `agent_transcribe`, `agent_propose`, `is_discarded`, `latest_transcription`, and (010) `chat_upload`, `create_review_card`, `record_review_intent`, `agent_request_revision`. No `health` content, `access`, `ops` or `wellbeing`; cannot decide or file. |
 
 No default privileges exist for other logins. A table added by a migration stays invisible
@@ -449,7 +451,7 @@ The list is in `src/backend/health_assist/bundle/tables.py`. Format and load are
 
 | Carried | Rebuilt after load | Not carried |
 |---|---|---|
-| `health.subjects` (upserted; a bundle without it maps its one subject to the default subject or `--target-subject`); `health` evidence, documents, filed intake tables and deletion receipts; all `intake` and `assay` tables; `profile.entries`, `activity_goal_entries`; all `wellbeing.activity_*`, `workout_heart_rate` and the three `*_imports` tables; `ops.jobs`, `job_events`; `access.principals`, `principal_events`; all `device_sync` tables (014, 015; token hashes included, so paired phones keep working after a restore, and `batch_imports`, so restored batches are not imported twice) | Every derived `wellbeing` table (§3.6), by `stats refresh` per subject | `health.schema_migrations`, `ops.lock_ids` (created by the schema), `ops.job_results`, `ops.backups` |
+| `health.subjects` (upserted; a bundle without it maps its one subject to the default subject or `--target-subject`); `health` evidence, documents, filed intake tables and deletion receipts; all `intake` and `assay` tables; `profile.entries`, `activity_goal_entries`; all `wellbeing.activity_*`, `workout_heart_rate` and the three `*_imports` tables; `ops.jobs`, `job_events`; `access.principals`, `principal_events`; all `device_sync` tables (014, 015, 016; token hashes included, so paired phones keep working after a restore, and `batch_imports`, so restored batches are not imported twice) | Every derived `wellbeing` table (§3.6), by `stats refresh` per subject | `health.schema_migrations`, `ops.lock_ids` (created by the schema), `ops.job_results`, `ops.backups` |
 
 - Every carried table except `health.subjects` must be empty in the target before a load.
 - Bundles use the `001_baseline` column layout. A migration that changes a carried table's
@@ -510,6 +512,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `013_intake_answers.sql` | `intake.draft_answers`; `intake.request_revision()` (a revision request with answers to the base revision's open questions; `health_web_write`); SELECT on the answers for `health_intake_agent` |
 | `014_device_sync.sql` | Schema `device_sync` (§3.9): settings, connections, events, batches and their functions; grants of `health_device_ingest` (login added in `roles.sql`); web logins read connections without `token_sha256` and batches without `body_gzip` |
 | `015_device_sync_import.sql` | `ingest_source` `apple_health_sync`; flag `sessions_from_stages`; lock `device_sync_import`; index `source_records_native`; `device_sync.batch_imports`, `import_batch()`, `fail_batch()`; grants of the worker for the import and the Apple Health activity series |
+| `016_device_sync_rebuild.sql` | `device_sync.rebuild_days` and `mark_rebuild_days()`; `import_batch()` marks the days to rebuild; `retry_failed()`; job metric `activity`; marks every day with synced observations once and removes the evidence links of the Apple Health activity series |
 | `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
 
 ## 11. Limits and Known Gaps

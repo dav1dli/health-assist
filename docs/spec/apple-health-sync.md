@@ -178,4 +178,5 @@ Rules: [../reference/wellbeing.md](../reference/wellbeing.md) §2.4, §4.1, §4.
 | Identity | (source app, sync identifier); the highest sync version stays preferred; deletions and replaced versions are kept, not preferred |
 | Sleep | Huawei writes stages only: sessions built from stages (gap < 60 min), flag `sessions_from_stages`; core → light, REM → dream |
 | Activity | Steps, active energy, exercise time summed per hour and day per (device, source app); the iPhone's own counts rank last in the auto series, so the watch wins every day it has data |
+| Reliability | Migration 016: days to rebuild are recorded with the import; bad batches are skipped, not retried forever ([../reference/wellbeing.md](../reference/wellbeing.md) §2.4) |
 | Not yet | BP pairing of separate systolic/diastolic samples (backlog "Apple Health blood pressure pairing", needed before the switch to Pro); lean body mass; workouts; an admin mapping of streams (backlog "Device data from several channels") |

@@ -275,7 +275,8 @@ Apple Health data (heart rate, sleep, weight, steps, energy, …, written there 
 scale apps and the phone) reaches Health Assist through the PulsHealth app and the
 `device-ingest` service ([components/device-ingest.md](components/device-ingest.md)). The phone
 uploads over Tailscale to a separate proxy listener; nothing new is exposed to the LAN beyond
-that listener's allowlist. Batches are stored, not yet imported into wellbeing data.
+that listener's allowlist. The job worker imports the stored batches
+into wellbeing data.
 
 1. The Tailscale certificate of §7.1 (the phone checks it). In `.env`:
 

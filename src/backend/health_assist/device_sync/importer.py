@@ -3,17 +3,20 @@
 The job worker runs ``run`` when it is idle (and ``device-sync import`` runs it on demand), as
 ``health_stats_writer``. For each batch not yet imported, oldest first:
 
-1. Decode and validate the body (protocol.py); a batch that cannot be read is recorded as
-   failed (``device_sync.fail_batch``) and never retried.
+1. Decode and validate the body (protocol.py). A batch that cannot be read, or whose data the
+   database rejects, is recorded as failed (``device_sync.fail_batch``) and skipped, so it never
+   holds up the batches behind it; ``device-sync import --retry-failed`` tries it again.
 2. Normalize every sample (``normalize``): one source record (Apple Health UUID as record key,
    the sync identifier and version as native id and record version, the sample without the
    fields kept in columns as payload) and, for a mapped type, one wellbeing observation as
    reported (raw unit kept; ``%`` fractions such as 0.97 become 97 with a flag).
 3. ``device_sync.import_batch`` stores them as one source file and applies replacements (a
    newer sync version of the same measurement) and deletions by marking observations not
-   preferred. Nothing is removed.
-4. After the batches, the affected days are rebuilt: the stats refresh of sleep, weight,
-   heart rate, SpO₂ and blood pressure, and the Apple Health activity series (activity.py).
+   preferred. Nothing is removed. The same transaction marks the days whose derived rows are
+   now out of date (``device_sync.rebuild_days``).
+4. After the batches, the marked days are rebuilt: the stats refresh of sleep, weight, heart
+   rate, SpO₂ and blood pressure, and the Apple Health activity series (activity.py). A mark is
+   removed only after its day is rebuilt, so the next run continues an interrupted rebuild.
 
 Offsets: PulsHealth reports the phone's time zone at sync time, not at measurement, so no
 offset is stored and the derivations use the home time zone (``offset_assumed``).
@@ -24,8 +27,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from time import monotonic
 from typing import Callable
@@ -33,14 +37,19 @@ from typing import Callable
 import psycopg
 from psycopg.types.json import Jsonb
 
+from .. import db
 from ..wellbeing import refresh as wellbeing_refresh
-from . import activity, protocol
+from . import protocol
 
 log = logging.getLogger("health_assist.device_sync")
 
 INGEST = "apple_health_sync"
 DEVICE = "Apple Health"
 BATCHES_PER_RUN = 50
+MERGE_GAP_DAYS = 7      # marked days at most this far apart are rebuilt as one range
+MAX_RANGE_DAYS = 366
+# Characters PostgreSQL cannot store in text or JSONB: NUL and unpaired surrogates.
+_UNSTORABLE = re.compile("[\x00\ud800-\udfff]")
 
 # HealthKit type -> (metric, canonical unit, raw units confirming it, percent fraction).
 QUANTITIES = {
@@ -68,15 +77,6 @@ SLEEP_VALUES = {
 SESSION_VALUE = "recorded_sleep_session"  # sleep.py: an in-bed sample is a recorded session
 COLUMN_FIELDS = frozenset({"kind", "uuid", "type", "start", "end", "value", "unit", "sourceBundleID"})
 
-# Observation metric -> what to rebuild afterwards.
-REFRESH_OF = {
-    "sleep.session": "sleep", "sleep.stage": "sleep", "body_weight": "weight",
-    "heart_rate.dynamic": "heart_rate", "heart_rate.resting": "heart_rate", "oxygen_saturation": "spo2",
-    "blood_pressure.systolic": "blood_pressure", "blood_pressure.diastolic": "blood_pressure",
-    "activity.steps": "activity", "activity.move": "activity", "activity.exercise": "activity",
-}
-
-
 class InvalidSample(ValueError):
     pass
 
@@ -84,6 +84,18 @@ class InvalidSample(ValueError):
 def semantic_key(sample_uuid: str) -> str:
     """Observation key of one Apple Health sample (stable across batches and connections)."""
     return hashlib.sha256(f"{INGEST}:{sample_uuid.lower()}".encode()).hexdigest()
+
+
+def _storable(value):
+    """``value`` with every character PostgreSQL cannot store replaced by U+FFFD, in nested
+    strings and keys too. The original stays in the stored batch (and in the record hash)."""
+    if isinstance(value, str):
+        return _UNSTORABLE.sub("\ufffd", value)
+    if isinstance(value, dict):
+        return {_storable(key): _storable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_storable(item) for item in value]
+    return value
 
 
 def _instant(value) -> datetime:
@@ -156,6 +168,8 @@ def _observation(sample: dict) -> dict | None:
 
 def normalize(sample: dict) -> dict:
     """One record (and optional observation) of a validated sample line."""
+    record_hash = hashlib.sha256(json.dumps(sample, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    sample = _storable(sample)
     uuid = sample["uuid"].lower()
     start_ms = int(sample["start"])
     end_value = sample.get("end")
@@ -165,8 +179,7 @@ def normalize(sample: dict) -> dict:
     metadata = sample.get("metadata") if isinstance(sample.get("metadata"), dict) else {}
     source = _text(sample.get("sourceBundleID"), 200) or "unknown"
     record = {
-        "record_key": uuid, "record_hash": hashlib.sha256(json.dumps(sample, sort_keys=True, separators=(",", ":"))
-                                                          .encode()).hexdigest(),
+        "record_key": uuid, "record_hash": record_hash,
         "type_code": sample["type"][:200], "device_code": device_code(sample), "source_code": source,
         "source_version": _text(sample.get("sourceVersion"), 200),
         "start_at": _instant(start_ms).isoformat(), "end_at": _instant(end_ms).isoformat(),
@@ -196,64 +209,110 @@ def read_batch(body_gzip: bytes) -> tuple[list[dict], list[str]]:
     return records, deleted
 
 
-def _widen(ranges: dict, name: str, first: datetime, last: datetime) -> None:
-    low, high = ranges.get(name, (first, last))
-    ranges[name] = (min(low, first), max(high, last))
-
-
-def affected(records: list[dict], deleted_ranges: dict) -> dict[str, tuple[datetime, datetime]]:
-    """Rebuild targets (refresh metric or ``activity``) with the instants they cover."""
-    ranges: dict[str, tuple[datetime, datetime]] = {}
-    for record in records:
-        target = REFRESH_OF.get(record["metric"])
-        if target:
-            _widen(ranges, target, datetime.fromisoformat(record["start_at"]), datetime.fromisoformat(record["end_at"]))
-    for metric, (first, last) in (deleted_ranges or {}).items():
-        target = REFRESH_OF.get(metric)
-        if target and first:
-            _widen(ranges, target, datetime.fromisoformat(first), datetime.fromisoformat(last or first))
-    return ranges
-
-
 def pending(conn, limit: int) -> list[dict]:
     return conn.execute(
-        """SELECT b.id, b.subject_key FROM device_sync.batches b
+        """SELECT b.id FROM device_sync.batches b
             WHERE NOT EXISTS (SELECT 1 FROM device_sync.batch_imports i WHERE i.batch_pk = b.id)
             ORDER BY b.received_at, b.id LIMIT %s""", (limit,)).fetchall()
 
 
+def has_work(conn) -> bool:
+    """Whether a batch waits for its import or a day for its rebuild."""
+    return bool(pending(conn, 1)) or conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM device_sync.rebuild_days) AS found").fetchone()["found"]
+
+
+def _fail(conn, batch_pk: int, code: str, actor: str, exc: Exception) -> dict:
+    conn.rollback()
+    with conn.transaction():
+        conn.execute("SELECT device_sync.fail_batch(%s, %s, %s)", (batch_pk, code, actor))
+    log.warning("device sync batch %s not importable (%s): %s", batch_pk, code, type(exc).__name__)
+    return {"status": "failed"}
+
+
+def _rejects_data(exc: psycopg.Error) -> bool:
+    """The database refused these values (type, range, constraint, size): the same batch would
+    fail again. Anything else (connection, timeout, privileges) says nothing about the batch."""
+    return isinstance(exc, (psycopg.DataError, psycopg.IntegrityError)) or (exc.sqlstate or "").startswith("54")
+
+
 def import_one(conn, batch_pk: int, actor: str) -> dict:
-    """Import one batch in its own transaction; returns the function's answer plus the rebuild
-    ranges. A batch that cannot be read is recorded as failed."""
+    """Import one batch in its own transaction; returns the function's answer. A batch that
+    cannot be read or that the database rejects is recorded as failed."""
     row = conn.execute("SELECT body_gzip FROM device_sync.batches WHERE id = %s", (batch_pk,)).fetchone()
     try:
         records, deleted = read_batch(row["body_gzip"])
-    except (protocol.Refused, InvalidSample, ValueError, KeyError, TypeError) as exc:
-        conn.rollback()
-        with conn.transaction():
-            conn.execute("SELECT device_sync.fail_batch(%s, %s, %s)", (batch_pk, "invalid_batch", actor))
-        log.warning("device sync batch %s not importable: %s", batch_pk, type(exc).__name__)
-        return {"status": "failed"}
+    except (protocol.Refused, InvalidSample, ValueError, KeyError, TypeError, ArithmeticError, OSError,
+            RecursionError) as exc:
+        return _fail(conn, batch_pk, "invalid_batch", actor, exc)
     conn.commit()  # end the read so the import below is its own committed transaction
-    with conn.transaction():
-        result = conn.execute("SELECT device_sync.import_batch(%s, %s, %s, %s) AS r",
-                              (batch_pk, Jsonb(records), Jsonb(deleted), actor)).fetchone()["r"]
-    result["ranges"] = affected(records, result.get("deleted_ranges")) if result["status"] == "imported" else {}
-    return result
+    try:
+        with conn.transaction():
+            return conn.execute("SELECT device_sync.import_batch(%s, %s, %s, %s) AS r",
+                                (batch_pk, Jsonb(records), Jsonb(deleted), actor)).fetchone()["r"]
+    except psycopg.Error as exc:
+        if not _rejects_data(exc):
+            raise
+        return _fail(conn, batch_pk, "rejected_by_database", actor, exc)
 
 
-def _days(first: datetime, last: datetime) -> tuple[date, date]:
-    return first.date() - timedelta(days=1), last.date() + timedelta(days=1)
+def day_ranges(days: list[date]) -> list[tuple[date, date]]:
+    """Inclusive ranges covering ``days``: nearby days share a range, distant ones do not, so
+    one old sample never causes a rebuild of the years in between."""
+    ranges: list[tuple[date, date]] = []
+    for day in sorted(set(days)):
+        if ranges and (day - ranges[-1][1]).days <= MERGE_GAP_DAYS and (day - ranges[-1][0]).days < MAX_RANGE_DAYS:
+            ranges[-1] = (ranges[-1][0], day)
+        else:
+            ranges.append((day, day))
+    return ranges
+
+
+def rebuild_marked(conn, progress: Callable[[str], None]) -> tuple[dict, list[str]]:
+    """Rebuild every marked day; returns ``({subject: {target: {start, end, rows}}}, failed
+    targets)``. A failing target keeps its marks and does not stop the others."""
+    conn.rollback()
+    marks: dict[tuple[str, str], dict[date, datetime]] = defaultdict(dict)
+    for row in conn.execute("SELECT subject_key, target, day, marked_at FROM device_sync.rebuild_days "
+                            "ORDER BY subject_key, target, day").fetchall():
+        marks[(row["subject_key"], row["target"])][row["day"]] = row["marked_at"]
+    conn.commit()
+    done: dict[str, dict] = {}
+    failed: list[str] = []
+    for (subject, target), days in marks.items():
+        try:
+            for start, end in day_ranges(list(days)):
+                progress(f"rebuilding {target} {start}..{end}")
+                result = wellbeing_refresh.refresh_one(conn, subject, target, start, end, progress)
+                rebuilt = [(day, marked) for day, marked in days.items() if start <= day <= end]
+                with conn.transaction():
+                    # Only the marks seen above: a day marked again meanwhile stays marked.
+                    conn.execute(
+                        """DELETE FROM device_sync.rebuild_days r USING unnest(%s::date[], %s::timestamptz[]) AS s(day, marked_at)
+                            WHERE r.subject_key = %s AND r.target = %s AND r.day = s.day AND r.marked_at = s.marked_at""",
+                        ([day for day, _ in rebuilt], [marked for _, marked in rebuilt], subject, target))
+                item = done.setdefault(subject, {}).setdefault(target, {"start": start.isoformat(), "rows": 0})
+                item["end"] = end.isoformat()
+                item["rows"] += result["rows_written"]
+        except Exception as exc:  # noqa: BLE001 - one metric must not hold up the others
+            if db.is_unavailable_error(exc):
+                raise
+            conn.rollback()
+            log.error("device sync rebuild of %s raised %s; its days stay marked", target, type(exc).__name__)
+            log.debug("device sync rebuild exception", exc_info=exc)
+            progress(f"rebuilding {target} failed ({type(exc).__name__}); its days stay marked for the next run")
+            failed.append(target)
+    return done, failed
 
 
 def run(conn: psycopg.Connection, actor: str, limit: int = BATCHES_PER_RUN,
         progress: Callable[[str], None] | None = None) -> dict:
-    """Import up to ``limit`` pending batches, then rebuild what they changed. Returns counts.
-    ``progress`` receives one line per step: batch ids, counts, metric names and days only."""
+    """Import up to ``limit`` pending batches, then rebuild every marked day (also those left by
+    an interrupted run). Returns counts. ``progress`` receives one line per step: batch ids,
+    counts, metric names and days only."""
     say = progress or (lambda line: None)
     report = {"batches": 0, "failed": 0, "records": 0, "observations": 0, "repeated": 0, "superseded": 0,
-              "deleted": 0, "rebuilt": {}}
-    targets: dict[str, dict[str, tuple[datetime, datetime]]] = defaultdict(dict)
+              "deleted": 0, "rebuilt": {}, "rebuild_failed": []}
     batches = pending(conn, limit)
     say(f"device sync import: {len(batches)} batch(es) waiting")
     for number, batch in enumerate(batches, 1):
@@ -273,26 +332,19 @@ def run(conn: psycopg.Connection, actor: str, limit: int = BATCHES_PER_RUN,
         report["batches"] += 1
         for key in ("records", "observations", "repeated", "superseded", "deleted"):
             report[key] += int(result.get(key) or 0)
-        for name, (first, last) in result["ranges"].items():
-            _widen(targets[batch["subject_key"]], name, first, last)
-    conn.rollback()
-    for subject, ranges in targets.items():
-        done = report["rebuilt"].setdefault(subject, {})
-        for name, (first, last) in sorted(ranges.items()):
-            start, end = _days(first, last)
-            say(f"rebuilding {name} {start}..{end}")
-            if name == "activity":
-                done[name] = activity.rebuild(conn, subject, start, end, progress)
-            else:
-                spec = wellbeing_refresh.specs()[name]
-                result = wellbeing_refresh.refresh_metric(conn, subject, spec, start, end, progress)
-                done[name] = {"start": start.isoformat(), "end": end.isoformat(), "rows": result["rows_written"]}
+    report["rebuilt"], report["rebuild_failed"] = rebuild_marked(conn, say)
     if report["batches"] or report["failed"]:
         log.info("device sync import: %d batch(es), %d failed, %d observations", report["batches"], report["failed"],
                  report["observations"])
     return report
 
 
+def retry_failed(conn) -> int:
+    """Count failed batches as not imported again; returns how many."""
+    with conn.transaction():
+        return int(conn.execute("SELECT device_sync.retry_failed() AS n").fetchone()["n"])
+
+
 def available(conn) -> bool:
-    """Whether the schema has the import (migration 015)."""
-    return conn.execute("SELECT to_regclass('device_sync.batch_imports') IS NOT NULL AS ok").fetchone()["ok"]
+    """Whether the schema has the import with rebuild marks (migration 016)."""
+    return conn.execute("SELECT to_regclass('device_sync.rebuild_days') IS NOT NULL AS ok").fetchone()["ok"]

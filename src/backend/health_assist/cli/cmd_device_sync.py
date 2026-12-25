@@ -58,6 +58,8 @@ def _import(args, settings) -> int:
 
 
 def _limit_arguments(parser):
+    parser.add_argument("--retry-failed", action="store_true",
+                        help="also try the batches recorded as failed again (e.g. after an update)")
     parser.add_argument("--limit", type=_positive_int, default=1000,
                         help="at most this many batches in this run (default 1000)")
     add_quiet(parser)
@@ -71,6 +73,8 @@ def _run_import(args, settings) -> int:
         if not importer.available(conn):
             raise CliError("the schema has no device sync import yet: run db migrate")
         conn.rollback()
+        if args.retry_failed:
+            print(f"failed batches to try again: {importer.retry_failed(conn)}")
         report = importer.run(conn, worker_actor().replace("worker:", "cli:", 1), limit=args.limit,
                               progress=reporter(args.quiet))
     print(f"batches imported {report['batches']}, failed {report['failed']}, records {report['records']}, "
@@ -79,6 +83,9 @@ def _run_import(args, settings) -> int:
     for subject, rebuilt in report["rebuilt"].items():
         for name, result in rebuilt.items():
             print(f"rebuilt {subject} {name} {result['start']}..{result['end']}")
+    if report["rebuild_failed"]:
+        raise CliError("not rebuilt (the days stay marked, run the command again): "
+                       + ", ".join(report["rebuild_failed"]))
     return 0
 
 
@@ -90,7 +97,7 @@ COMMANDS = (
                     "Sync Protocol v1: POST /v1/batches, GET /v1/capabilities and GET /healthz. Each phone sends "
                     "the bearer token and X-User-ID of its connection (made in Admin › Device sync); the token is "
                     "checked by its SHA-256. Valid batches are stored verbatim in device_sync.batches and "
-                    "committed before the answer; they are not yet imported into observations. It runs as "
+                    "committed before the answer; the job worker imports them into wellbeing data. It runs as "
                     "health_device_ingest, which can only authenticate connections and store batches. One worker, "
                     "no proxy headers, no access log; logs never contain values.",
         login="health_device_ingest", changes_data=True,
@@ -104,11 +111,13 @@ COMMANDS = (
                     "records and wellbeing observations (ingest apple_health_sync), newer Apple Health versions "
                     "of a measurement and deletions mark older observations as not preferred, then the changed "
                     "days are rebuilt (sleep, weight, heart rate, SpO2, blood pressure refresh and the Apple "
-                    "Health activity series). A batch that cannot be read is recorded as failed and skipped. "
+                    "Health activity series). Days left over from an interrupted run are rebuilt too. A batch "
+                    "that cannot be read or stored is recorded as failed and skipped; --retry-failed tries "
+                    "those again. "
                     "Safe to run while the worker runs (shared locks). Progress goes to stderr, one timestamped "
                     "line per batch and rebuild step (batch ids, counts, days; never values); --quiet turns it off.",
         login="health_stats_writer", changes_data=True,
-        examples=("health-assist device-sync import",),
+        examples=("health-assist device-sync import", "health-assist device-sync import --retry-failed"),
         arguments=_limit_arguments, run=_run_import,
     ),
     Command(

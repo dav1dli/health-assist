@@ -111,14 +111,6 @@ def test_read_batch_and_deletions():
         importer.read_batch(b"not gzip")
 
 
-def test_affected_ranges():
-    records = [importer.normalize(steps("2026-12-01T10:00:00+00:00", "2026-12-01T10:10:00+00:00", 1)),
-               importer.normalize(sample("HKQuantityTypeIdentifierHeartRate", "2026-12-02T06:00:00+00:00", value=60,
-                                         unit="count/min"))]
-    ranges = importer.affected(records, {"body_weight": ["2026-11-20T08:00:00+00:00", "2026-11-20T08:00:00+00:00"]})
-    assert set(ranges) == {"activity", "heart_rate", "weight"}
-
-
 # ---- Sleep sessions from stages -------------------------------------------------------------------------
 
 def _stage(n, start, end, label):
@@ -160,7 +152,8 @@ def test_samples_split_at_local_hours():
     step_hours = sorted((h["start_at"].hour, h["value"]) for h in derived["hours"] if h["metric"] == "steps")
     assert step_hours == [(10, Decimal(55)), (11, Decimal(51))]  # 10:30-11:30 UTC = 11:30-12:30 Berlin
     (step_day,) = [d for d in derived["days"] if d["metric"] == "steps"]
-    assert step_day["value"] == 106 and step_day["records"] == {1, 2}
+    assert step_day["value"] == 106
+    assert all(h["record_id"] in (1, 2) for h in derived["hours"] if h["metric"] == "steps")
     (move,) = [d for d in derived["days"] if d["metric"] == "move"]
     assert move["value"] == Decimal("1.2345")
 

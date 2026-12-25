@@ -9,8 +9,9 @@ the iPhone and the watch app are never summed (wellbeing.md §4.8):
   duration counts in the hour of its start. Steps stay whole numbers.
 * Local time is the home time zone at the instant (PulsHealth has no measurement offset):
   hours carry ``offset_assumed``.
-* ``activity_hours`` holds the hour sums, ``activity_days`` the day sums; evidence links every
-  contributing source record. Method ``apple-health-sync-v1``.
+* ``activity_hours`` holds the hour sums (``record_id``: the first contributing record),
+  ``activity_days`` the day sums. No evidence links per sample: the contributing records are
+  the preferred observations of the series in that hour. Method ``apple-health-sync-v1``.
 * A rebuild replaces the rows of its days for every Apple Health series of the subject.
 """
 
@@ -20,8 +21,8 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from ..wellbeing.common import source_key, zone_offset_minutes
-from ..wellbeing.refresh import home_zone
+from ..wellbeing.common import MAX_DAY, MIN_DAY, source_key, zone_offset_minutes
+from ..wellbeing.refresh import check_range, home_zone
 
 METHOD = "apple-health-sync-v1"
 METRICS = {"activity.steps": ("steps", "count"), "activity.move": ("move", "kcal"),
@@ -90,16 +91,15 @@ def derive(rows: list[dict], zone: str, start: date, end: date) -> dict:
                 continue
             item = hours.setdefault((key, metric, hour), {
                 "source_key": key, "metric": metric, "unit": unit, "day": day, "start_at": hour,
-                "end_at": hour + HOUR, "offset": offset, "value": Decimal(0), "records": set()})
+                "end_at": hour + HOUR, "offset": offset, "value": Decimal(0), "record_id": row["record_id"]})
             item["value"] += share
-            item["records"].add(row["record_id"])
+            item["record_id"] = min(item["record_id"], row["record_id"])
     days: dict[tuple, dict] = {}
     for item in hours.values():
         day = days.setdefault((item["source_key"], item["metric"], item["day"]), {
             "source_key": item["source_key"], "metric": item["metric"], "unit": item["unit"], "day": item["day"],
-            "value": Decimal(0), "records": set()})
+            "value": Decimal(0)})
         day["value"] += item["value"]
-        day["records"] |= item["records"]
     return {"sources": sources, "hours": list(hours.values()), "days": list(days.values()), "excluded": excluded}
 
 
@@ -135,42 +135,65 @@ def _write(conn, subject: str, start: date, end: date, derived: dict) -> tuple[i
                    end_at, utc_offset_minutes, offset_assumed, unit, value_num, record_id)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s)""",
             [(subject, h["source_key"], METHOD, h["day"], h["metric"], h["start_at"], h["end_at"], h["offset"],
-              h["unit"], h["value"], min(h["records"])) for h in derived["hours"]])
-        cur.executemany(
-            """INSERT INTO wellbeing.activity_hour_evidence (subject_key, source_key, method_version, day, metric,
-                   start_at, record_id) VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-            [(subject, h["source_key"], METHOD, h["day"], h["metric"], h["start_at"], record)
-             for h in derived["hours"] for record in sorted(h["records"])])
+              h["unit"], h["value"], h["record_id"]) for h in derived["hours"]])
         cur.executemany(
             """INSERT INTO wellbeing.activity_days (subject_key, source_key, day, metric, unit, value_num)
                VALUES (%s, %s, %s, %s, %s, %s)""",
             [(subject, d["source_key"], d["day"], d["metric"], d["unit"], d["value"]) for d in derived["days"]])
-        cur.executemany(
-            """INSERT INTO wellbeing.activity_day_evidence (subject_key, source_key, day, metric, record_id)
-               VALUES (%s, %s, %s, %s, %s)""",
-            [(subject, d["source_key"], d["day"], d["metric"], record)
-             for d in derived["days"] for record in sorted(d["records"])])
-    return deleted, len(derived["days"])
+    return deleted, len(derived["days"]) + len(derived["hours"])
 
 
-def rebuild(conn, subject: str, start: date, end: date, progress=None) -> dict:
-    """Rebuild the Apple Health activity rows of ``subject`` for local days [start, end], in
-    committed chunks of 31 days. Returns counts; ``progress`` gets one line per chunk."""
-    zone = home_zone(conn, subject)
+def _history(conn, subject: str) -> tuple[date, date] | None:
+    """First and last day of the synced activity observations and of the derived rows."""
+    low, high = None, None
+    for query, params in (
+            ("SELECT min(start_at)::date - 1 AS low, max(coalesce(end_at, start_at))::date + 1 AS high "
+             "FROM health.observations WHERE subject_key = %s AND metric = ANY(%s) "
+             "AND ingest_source = 'apple_health_sync'", (subject, list(METRICS))),
+            ("SELECT min(d.day) AS low, max(d.day) AS high FROM wellbeing.activity_days d "
+             "JOIN wellbeing.activity_sources s USING (subject_key, source_key) "
+             "WHERE d.subject_key = %s AND s.method_version = %s", (subject, METHOD))):
+        row = conn.execute(query, params).fetchone()
+        if row["low"] is not None:
+            low = row["low"] if low is None else min(low, row["low"])
+            high = row["high"] if high is None else max(high, row["high"])
     conn.commit()
-    report = {"start": start.isoformat(), "end": end.isoformat(), "days_written": 0, "rows_deleted": 0,
-              "excluded": 0}
+    return None if low is None else (max(low, MIN_DAY), min(high, MAX_DAY))
+
+
+def rebuild(conn, subject: str, start: date | None = None, end: date | None = None, progress=None) -> dict:
+    """Rebuild the Apple Health activity rows of ``subject`` for local days [start, end] (both
+    None: the full history), in committed chunks of 31 days. Returns the same report as the
+    other metrics (wellbeing/refresh.py); ``progress`` gets one line per chunk."""
+    start, end = check_range(start, end)
+    zone = home_zone(conn, subject)
+    report = {"method": METHOD, "start": None, "end": None, "batches": 0, "inputs": 0, "rows_written": 0,
+              "rows_deleted": 0, "excluded": {}, "flags": {}}
+    if start is None:
+        bounds = _history(conn, subject)
+        if bounds is None:
+            if progress:
+                progress("activity: no Apple Health data")
+            return report
+        start, end = bounds
+    report["start"], report["end"] = start, end
+    excluded = 0
     cursor = start
     while cursor <= end:
         chunk_end = min(end, cursor + timedelta(days=CHUNK_DAYS - 1))
         with conn.transaction():
             conn.execute("SELECT pg_advisory_xact_lock(ops.lock_id('activity_import'))")
-            derived = derive(_load(conn, subject, cursor, chunk_end), zone, cursor, chunk_end)
+            rows = _load(conn, subject, cursor, chunk_end)
+            derived = derive(rows, zone, cursor, chunk_end)
             deleted, written = _write(conn, subject, cursor, chunk_end, derived)
-        report["days_written"] += written
+        report["batches"] += 1
+        report["inputs"] += len(rows)
+        report["rows_written"] += written
         report["rows_deleted"] += deleted
-        report["excluded"] += derived["excluded"]
+        excluded += derived["excluded"]
         if progress:
-            progress(f"activity: {cursor}..{chunk_end} done, days {written}, rows deleted {deleted}")
+            progress(f"activity: {cursor}..{chunk_end} done, rows {written}, rows deleted {deleted}")
         cursor = chunk_end + timedelta(days=1)
+    if excluded:
+        report["excluded"] = {"invalid_value_or_unit": excluded}
     return report

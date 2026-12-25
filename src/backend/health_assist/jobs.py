@@ -25,8 +25,8 @@ A queued kind without a handler (e.g. ``import_clinical`` from history) also fai
 ``not_implemented``.
 
 When no job is queued, the worker imports stored device sync batches
-(``device_sync.importer.run``, migration 015) and rebuilds the days they change; this is not a
-job, so it adds nothing to the job history.
+(``device_sync.importer.run``) and rebuilds the days they changed, including days an earlier,
+interrupted run left marked; this is not a job, so it adds nothing to the job history.
 """
 
 from __future__ import annotations
@@ -120,7 +120,7 @@ def validate_clinical(ctx: JobContext) -> dict:
 def refresh_wellbeing(ctx: JobContext) -> dict:
     """Rebuild derived wellbeing stats of the job's subject (wellbeing/refresh.py).
 
-    Params: ``metric`` all|sleep|weight|blood_pressure|heart_rate|spo2 and optional
+    Params: ``metric`` all|sleep|weight|blood_pressure|heart_rate|spo2|activity and optional
     ``start``/``end`` (inclusive YYYY-MM-DD); without a range the subject's full history is
     refreshed in bounded batches. Each batch commits on its own, so a failure keeps the
     batches already done. Result: per metric the method, range, batches, inputs, rows
@@ -261,16 +261,17 @@ class Worker:
         from .device_sync import importer
         if not self.locked or time.monotonic() < self.import_paused_until:
             return None
-        has_table = self.control.execute(
-            "SELECT to_regclass('device_sync.batch_imports') IS NOT NULL AS ok").fetchone()["ok"]
-        if not has_table or not importer.pending(self.control, 1):
+        if not importer.available(self.control) or not importer.has_work(self.control):
             return None
         try:
             with self._handler_connection() as conn:
-                return importer.run(conn, self.actor, progress=log.info)
-        except (db.DatabaseUnavailable, psycopg.OperationalError, psycopg.InterfaceError):
-            raise
+                report = importer.run(conn, self.actor, progress=log.info)
+            if report["rebuild_failed"]:  # still marked: retried after the pause
+                self.import_paused_until = time.monotonic() + IMPORT_BACKOFF
+            return report
         except Exception as exc:  # noqa: BLE001 - an import failure must not stop the worker
+            if db.is_unavailable_error(exc):
+                raise
             log.error("device sync import raised %s; pausing for %ds", type(exc).__name__, IMPORT_BACKOFF)
             log.debug("device sync import exception", exc_info=exc)
             self.import_paused_until = time.monotonic() + IMPORT_BACKOFF

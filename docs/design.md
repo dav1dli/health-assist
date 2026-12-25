@@ -14,7 +14,7 @@ agent query them through a bounded, read-only interface.
 
 | Principle | Rule |
 |---|---|
-| Subjects | Every record belongs to a subject. A default subject is created by the baseline migration and is used whenever none is chosen. |
+| Subjects | Every record belongs to a subject. A default subject is created by the baseline migration and is used whenever none is chosen. One person uses the app today; every design decision must still work for several subjects and users, in the backend and the web app. |
 | Evidence, not diagnosis | Values are stored as reported, with provenance, units, qualifiers (`<`, `>`) and reference ranges. Normalization never turns an estimate, comment or patient report into a measured clinical value. |
 | Two domains | Every observation is `clinical` or `wellbeing`. The domains are read through separate functions, endpoints and agent tools and are never pooled. Device data is not treated as clinically equivalent. |
 | Strict clinical | Clinical evidence is never guessed: a missing time zone, date-only precision or an unverified unit stays as recorded. |
@@ -111,7 +111,7 @@ and only on the host loopback. The web backend and the agent API are never publi
 | `wellbeing` | activity sources, days, hours, workouts, workout heart rate (primary); per-metric daily stats and samples for sleep, weight, blood pressure, heart rate, SpO₂ (derived) | primary and derived |
 | `profile` | per-subject profile entries, activity goals | primary |
 | `access` | principals (Google accounts with role and subject) and their change events; Telegram users linked for intake | primary |
-| `device_sync` | phone sync settings, paired connections (token hashes), their events, received batches stored verbatim (not yet imported into observations) | primary |
+| `device_sync` | phone sync settings, paired connections (token hashes), their events, received batches stored verbatim, their import state and the days still to rebuild | primary |
 | `ops` | jobs, job events, job results, backup history, advisory lock ids | operational |
 
 Rules that hold across schemas:
@@ -299,7 +299,8 @@ not part of a bundle. Details: [components/bundles-and-backups.md](components/bu
 ## 7. Limits
 
 - One host, one PostgreSQL database, one active worker. No high availability.
-- Device data enters through bundles; there is no import of new device exports yet.
+- Device data enters through bundles and the Apple Health sync; there is no import of new
+  device exports (Huawei) yet.
   Clinical documents enter through bundles or intake (web or Telegram), drafted by a person or by
   the agent through the intake service, and accepted only in the web app
   ([intake-guide.md](intake-guide.md)).

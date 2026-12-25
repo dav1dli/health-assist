@@ -244,7 +244,7 @@ def test_worker_runs_jobs_and_records_results(env, client):
     assert run_next(env).returncode == 0
     detail = ok(client.get(f"/api/admin/jobs/{refresh['id']}", headers=LOCAL))
     assert (detail["job"]["state"], detail["job"]["error_code"]) == ("succeeded", None)
-    assert set(detail["result"]["result"]["metrics"]) == {"sleep", "weight", "blood_pressure", "heart_rate", "spo2"}
+    assert set(detail["result"]["result"]["metrics"]) == {"sleep", "weight", "blood_pressure", "heart_rate", "spo2", "activity"}
     result = run_next(env)
     assert result.returncode == 0 and "idle" in result.stdout
 
