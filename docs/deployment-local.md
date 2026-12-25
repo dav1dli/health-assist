@@ -419,6 +419,7 @@ is not included (§8).
 # host: update
 git pull
 docker compose build
+docker compose stop worker                    # the old version must not work on the new schema
 docker compose run --rm tools db migrate      # applies new numbered schema files
 docker compose up -d                          # recreates only services whose image or settings changed
 docker compose run --rm tools db status
@@ -434,6 +435,7 @@ HEALTH_IMAGE=ghcr.io/OWNER/REPOSITORY:main
 # host: update
 git pull
 docker compose pull web
+docker compose stop worker
 docker compose run --rm tools db migrate
 docker compose up -d --no-build
 ```

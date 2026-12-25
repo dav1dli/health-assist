@@ -244,6 +244,7 @@ again. It:
 # host, repository root (take a backup first)
 git pull
 docker compose build
+docker compose stop worker
 docker compose run --rm tools db migrate
 docker compose up -d
 ```
