@@ -196,3 +196,18 @@ def parse_batch(data: bytes) -> Batch:
     return Batch(batch_id=batch_id, reason=header["reason"],
                  client_version=client[:100] if isinstance(client, str) and client else None,
                  line_counts=counts, type_counts=dict(types))
+
+
+def without_routes(data: bytes, batch: Batch) -> tuple[bytes, Batch]:
+    """A validated body without its workout GPS routes: the ``route`` lines are dropped and the
+    header's ``routeCount`` becomes 0; every other line stays byte for byte. Locations are never
+    stored (docs/components/device-ingest.md)."""
+    routes = batch.line_counts["routeCount"]
+    if not routes:
+        return data, batch
+    lines = [line for line in data.decode("utf-8").split("\n") if line.strip()]
+    first = 1 + batch.line_counts["sampleCount"] + batch.line_counts["deletionCount"]  # the order of SLOTS
+    header = {**json.loads(lines[0]), "routeCount": 0}
+    kept = [json.dumps(header, separators=(",", ":")), *lines[1:first], *lines[first + routes:]]
+    stripped = ("\n".join(kept) + "\n").encode("utf-8")
+    return stripped, parse_batch(stripped)

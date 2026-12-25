@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 import json
 import uuid
 from urllib.parse import parse_qsl, urlsplit
@@ -217,6 +218,31 @@ def test_plain_body_is_stored_gzipped(fake):
 def test_probe_is_answered_and_not_stored(fake):
     assert fake.post("/v1/batches", content=gzip.compress(body(type="probe")), headers=headers()).status_code == 200
     assert fake.store.batches == {}
+
+
+def route_body(samples=(), series=True) -> bytes:
+    """A batch in the protocol's line order: samples, a route, a heart-rate series."""
+    workout = str(uuid.UUID(int=99))
+    route = {"route": {"workoutUUID": workout, "points": [{"t": 1.7e12, "lat": 12.3456, "lon": 65.4321}]}}
+    points = {"series": {"workoutUUID": workout, "type": "HKQuantityTypeIdentifierHeartRate",
+                         "points": [{"t": 1.7e12, "value": 120.0}]}}
+    lines = [route, *([points] if series else [])]
+    return body(samples, routeCount=1, seriesCount=int(series)) + b"".join(json.dumps(x).encode() + b"\n" for x in lines)
+
+
+def test_gps_routes_are_never_stored(fake):
+    sent = route_body([sample()])
+    decoded, batch = protocol.without_routes(sent, protocol.parse_batch(sent))
+    assert batch.line_counts["routeCount"] == 0
+    assert (batch.line_counts["sampleCount"], batch.line_counts["seriesCount"]) == (1, 1)
+    assert decoded.splitlines()[1:] == [sent.splitlines()[1], sent.splitlines()[3]]  # the other lines as sent
+    assert b"12.3456" in sent and b"12.3456" not in decoded and b"route\"" not in decoded
+
+    _, stored, digest, size = ingest._prepare(gzip.compress(sent), "gzip")
+    assert gzip.decompress(stored) == decoded and digest == hashlib.sha256(decoded).hexdigest() and size == len(decoded)
+    assert ingest._prepare(gzip.compress(route_body(series=False)), "gzip")[0].empty  # only a route: not stored
+    untouched = gzip.compress(body([sample()]))
+    assert ingest._prepare(untouched, "gzip")[1] is untouched
 
 
 def test_refusals(fake):

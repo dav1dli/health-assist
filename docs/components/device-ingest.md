@@ -1,7 +1,7 @@
 # Device Ingest
 
 Receives Apple Health data that the PulsHealth app on a phone uploads, and keeps every batch as
-it arrived. Design and the proof of concept: [../spec/apple-health-sync.md](../spec/apple-health-sync.md).
+it arrived, except for GPS routes. Design and the proof of concept: [../spec/apple-health-sync.md](../spec/apple-health-sync.md).
 The job worker imports the stored batches into wellbeing data
 ([../reference/wellbeing.md](../reference/wellbeing.md) §2.4).
 
@@ -13,6 +13,10 @@ The job worker imports the stored batches into wellbeing data
 - Validate the framing of each batch, store it verbatim (gzip body, header facts, per-type
   sample counts) and commit it before answering 200, as the app treats any 2xx as stored for
   good and never resends.
+- Discard the GPS routes of workouts before storing: the `route` lines are removed and the
+  header's `routeCount` becomes 0, every other line stays as sent. Nothing uses them, and they show
+  where a person lives. A batch that held nothing else is answered 200 and not stored; the app
+  does not send it again, so a discarded route cannot be recovered here.
 - Nothing else: it cannot read connections, tokens, batches or any other schema; it never logs
   values, tokens or user ids.
 

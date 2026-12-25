@@ -11,7 +11,8 @@ The bearer token and ``X-User-ID`` are checked in the database (``device_sync.au
 401, another connection's user id 403. Every request body is read in full (up to the limit) so
 a refusal leaves the connection usable. A batch is committed before the 200, as the app treats
 any 2xx as stored for good; a header-only batch (the connection probe) is answered and not
-stored. Logs name the connection id, reason, wake trigger and line counts, never values.
+stored. Workout GPS routes are discarded before storing. Logs name the connection id, reason,
+wake trigger and line counts, never values.
 """
 
 from __future__ import annotations
@@ -64,10 +65,12 @@ def _status_refusal(status: str) -> Refused | None:
 
 
 def _prepare(raw: bytes, encoding: str | None) -> tuple[protocol.Batch, bytes, str, int]:
-    """Decode and validate; the stored body is the gzip the app sent (or a gzip of a plain body)."""
-    decoded = protocol.decode_body(raw, encoding)
-    batch = protocol.parse_batch(decoded)
-    stored = raw if (encoding or "").strip().lower() == "gzip" else gzip.compress(decoded, 6)
+    """Decode, validate and drop GPS routes; the stored body is the gzip the app sent (or a new
+    gzip of a plain body or of one that held routes)."""
+    received = protocol.decode_body(raw, encoding)
+    decoded, batch = protocol.without_routes(received, protocol.parse_batch(received))
+    verbatim = decoded is received and (encoding or "").strip().lower() == "gzip"
+    stored = raw if verbatim else gzip.compress(decoded, 6)
     return batch, stored, hashlib.sha256(decoded).hexdigest(), len(decoded)
 
 

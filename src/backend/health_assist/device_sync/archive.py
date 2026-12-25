@@ -1,7 +1,8 @@
 """Import batches archived as files by the proof-of-concept receiver (poc/pulshealth).
 
 Layout: ``<dir>/<user-id>/<batch-id>.ndjson.gz`` with ``<batch-id>.meta.json`` (receivedAt,
-reason, wakeTrigger, clientVersion). Every batch is validated like an upload and stored for one
+reason, wakeTrigger, clientVersion). Every batch is validated like an upload (GPS routes are
+discarded too) and stored for one
 connection, keeping its receive time; a batch ID already stored for the connection is skipped.
 Runs as ``health_migrator`` in one transaction.
 """
@@ -45,7 +46,7 @@ def import_archive(conn: psycopg.Connection, directory: Path, connection_id: int
         raw = body_path.read_bytes()
         try:
             decoded = protocol.decode_body(raw, "gzip")
-            batch = protocol.parse_batch(decoded)
+            decoded, batch = protocol.without_routes(decoded, protocol.parse_batch(decoded))
         except protocol.Refused as exc:
             raise ArchiveError(f"{body_path.name}: {exc.body.get('error')}") from None
         if batch.empty:
