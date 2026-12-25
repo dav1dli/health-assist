@@ -363,6 +363,42 @@ def test_bp_same_record_pairing_and_stable_pair_key():
     assert [r["pair_key"] for r in again.rows] == [r["pair_key"] for r in result.rows]  # ids do not matter
 
 
+def _synced_bp(ident, metric, value, when="2024-01-10T07:00:00", **changes):
+    """One Apple Health sample: its own record, no offset."""
+    return {**_bp(ident, f"blood_pressure.{metric}", value, 500 + ident, when, tz=None),
+            "ingest_source": "apple_health_sync", "device_code": "Apple Health", "end_at": at(when),
+            "type_code": f"HK-{metric}", **changes}
+
+
+def _derive_bp(*rows):
+    return blood_pressure.derive(list(rows), "UTC", date(2024, 1, 1), date(2024, 1, 31))
+
+
+def test_bp_synced_samples_pair_by_time():
+    later = "2024-01-10T07:05:00"
+    result = _derive_bp(_synced_bp(1, "systolic", "128"), _synced_bp(2, "diastolic", "82"),
+                        _synced_bp(3, "diastolic", "79", later), _synced_bp(4, "systolic", "121", later))
+    assert [(r["systolic"], r["diastolic"]) for r in result.rows] == [(Decimal("128"), Decimal("82")),
+                                                                      (Decimal("121"), Decimal("79"))]
+    assert all(r["flags"] == ["offset_assumed", "paired_by_time"] and r["pulse_id"] is None for r in result.rows)
+    assert result.rows[0]["source_type"] == "HK-diastolic,HK-systolic" and not result.excluded
+    assert len({r["pair_key"] for r in result.rows}) == 2
+
+
+@pytest.mark.parametrize("change", [
+    {"source_code": "other.app"}, {"device_code": "Apple Health/Watch"}, {"start_at": at("2024-01-10T07:00:01")},
+    {"end_at": at("2024-01-10T07:01:00")}, {"value_num": Decimal("128")}, {"unit": "kPa"},
+    {"ingest_source": "huawei_health_export"}])
+def test_bp_time_pairing_needs_the_same_reading(change):
+    result = _derive_bp(_synced_bp(1, "systolic", "128"), _synced_bp(2, "diastolic", "82", **change))
+    assert result.rows == [] and result.excluded == {"unpaired_or_invalid": 2}
+
+
+def test_bp_ambiguous_or_exported_samples_are_not_paired_by_time():
+    result = _derive_bp(_synced_bp(1, "systolic", "128"), _synced_bp(2, "diastolic", "82"), _synced_bp(3, "diastolic", "80"))
+    assert result.rows == [] and result.excluded == {"unpaired_or_invalid": 3}
+
+
 # ---- Heart rate and SpO2 ---------------------------------------------------------------------
 
 def _sample(ident, when, value, metric="heart_rate.dynamic", unit="bpm", tz="+0100"):
@@ -486,7 +522,7 @@ def test_refresh_request_validation():
     with pytest.raises(RefreshError):
         check_range(date(2024, 1, 2), date(2024, 1, 1))
     assert check_range(None, None) == (None, None)
-    assert set(common.METHODS.values()) == {"sleep-v7", "weight-v5", "bp-v2", "heart-rate-v2", "spo2-v1"}
+    assert set(common.METHODS.values()) == {"sleep-v7", "weight-v5", "bp-v3", "heart-rate-v2", "spo2-v1"}
 
 
 def test_flag_vocabulary_matches_the_newest_schema_definition():

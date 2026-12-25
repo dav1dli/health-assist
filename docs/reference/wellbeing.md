@@ -157,6 +157,7 @@ Flags are a `TEXT[]` from a fixed vocabulary (`wellbeing.valid_flags`, mirrored 
 | `tie_averaged` | Weight days |
 | `tie_resolved` | Heart-rate and SpO₂ days |
 | `low_coverage`, `inputs_discarded` | Sleep nights (§4.2) |
+| `paired_by_time` | BP readings put together from two synced samples (§4.4) |
 | `sessions_from_stages` | Sleep nights whose sessions were built from stages (§4.1) |
 | `partial` | Activity rows (from import); sleep rows of methods before `sleep-v6` until refreshed |
 | `split_at_midnight` | Pieces of a split interval (§3.3) |
@@ -170,7 +171,7 @@ Flags are a `TEXT[]` from a fixed vocabulary (`wellbeing.valid_flags`, mirrored 
 |---|---|
 | Sleep | `sleep-v7` |
 | Weight | `weight-v5` |
-| Blood pressure | `bp-v2` |
+| Blood pressure | `bp-v3` |
 | Heart rate (dynamic and resting) | `heart-rate-v2` |
 | SpO₂ | `spo2-v1` |
 | Activity (reported, not recomputed) | `activity-v1` (`common.ACTIVITY_METHOD`) |
@@ -253,15 +254,16 @@ a birth date and an age of at least 20 that day. `bmi_unavailable` names the rea
 
 ### 4.4 Blood pressure
 
-Module `wellbeing/blood_pressure.py`, method `bp-v2`.
+Module `wellbeing/blood_pressure.py`, method `bp-v3`.
 
 | Step | Rule |
 |---|---|
 | Pairing | Systolic and diastolic come from the same source record, exactly one of each, with the same instant, device, source and ingest source, and 0 < diastolic < systolic. Everything else is counted as `unpaired_or_invalid`. |
+| Pairing by time | Only Apple Health samples (`apple_health_sync`), where systolic and diastolic are separate, unlinked samples that can arrive in different batches: same source app, device, start and end, exactly one of each, 0 < diastolic < systolic. The reading carries `paired_by_time` and never a pulse. Several values at one instant stay unpaired and counted. The schema (017) refuses such a pair without the flag or from another ingest source |
 | Units | mmHg: confirmed → `source`, unverified → `default`; another confirmed unit excludes the pair. |
 | Pulse | Optional: from the same record and instant, when exactly one of `ecg.mean_heart_rate`, `heart_rate.resting`, `heart_rate.dynamic` exists with a positive value and an acceptable bpm unit. |
 | Day | Local date under the systolic offset (home time-zone fallback, `offset_assumed`). |
-| Keys | `source_key` from (ingest, device, source). `pair_key` = sha256 of the record hash and both semantic keys, stable across rebuilds. |
+| Keys | `source_key` from (ingest, device, source). `pair_key` = sha256 of the record hash (by time: of both record hashes) and both semantic keys, stable across rebuilds. |
 
 Categories are computed at read time from one threshold table (`reference.BP_THRESHOLDS`),
 which drives both the classification and the chart bands. Checked top-down, first match

@@ -216,6 +216,28 @@ def test_activity_refresh_follows_the_home_time_zone(env):
 
 
 @needs_db
+def test_blood_pressure_arriving_in_two_batches_becomes_one_reading(env):
+    def pressure(kind, value, **kw):
+        return sample(f"HKQuantityTypeIdentifierBloodPressure{kind}", "2026-06-01T07:00:00+00:00", value=value,
+                      unit="mmHg", **kw)
+
+    def readings():
+        assert cli(env, "device-sync", "import").returncode == 0
+        return [(int(s), int(d), flags) for s, d, flags in sql(
+            env, "SELECT systolic, diastolic, flags FROM wellbeing.bp_measurements WHERE subject_key = 'alex'")]
+
+    diastolic = str(uuid.uuid4())
+    store(env, batch([pressure("Systolic", 128, sync_id="bp-s", version=1)]))
+    assert readings() == []
+    store(env, batch([pressure("Diastolic", 82, sample_uuid=diastolic)]))
+    assert readings() == [(128, 82, ["offset_assumed", "paired_by_time"])]
+    store(env, batch([pressure("Systolic", 126, sync_id="bp-s", version=2)]))  # corrected in the source app
+    assert readings() == [(126, 82, ["offset_assumed", "paired_by_time"])]
+    store(env, batch(deleted=[(diastolic, "HKQuantityTypeIdentifierBloodPressureDiastolic")]))
+    assert readings() == []
+
+
+@needs_db
 def test_upgrade_marks_synced_days_and_drops_their_evidence_links(tmp_path):
     """A 015 database whose rebuild was lost: after the migration the next run repairs it."""
     old_schema = tmp_path / "schema"
