@@ -43,7 +43,7 @@ All suites run in throwaway Docker containers (Docker required), synthetic data 
 |---|---|---|
 | Schema | `bash tests/db/run_baseline_test.sh` | roles, every migration and its checks (`tests/db/schema_*_checks.sql`) |
 | Backend | `bash tests/backend/run_backend_tests.sh` | unit and database tests of `src/backend` (extra pytest args are passed through) |
-| Bundle | `bash tests/bundle/run_bundle_test.sh` | bundle export, verify, load, round trip, tampering (legacy part needs `../health-assistant/database`, else SKIP) |
+| Bundle | `bash tests/bundle/run_bundle_test.sh` | bundle export, verify, load, round trip, tampering |
 | Web | `bash tests/web/run_web_test.sh` | typecheck, unit tests, build, browser smoke per role (`HEALTH_WEB_SCREENSHOTS=1` saves screenshots) |
 | Agent | `bash tests/agent/run_agent_tests.sh` | Hermes skills, policy and MCP registration helper in `agent/` |
 | PoC | `bash tests/poc/run_pulshealth_poc_test.sh` | PulsHealth proof-of-concept receiver and summary in `poc/pulshealth/` |

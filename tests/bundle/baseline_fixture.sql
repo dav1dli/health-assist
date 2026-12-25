@@ -1,5 +1,5 @@
 -- Small synthetic data set written straight into a fresh baseline database. Seeds the
--- round-trip test (export -> load) when the legacy migrations are not available.
+-- round-trip test (export -> load).
 -- Every value is invented. Runs as the superuser in one transaction.
 
 \set ON_ERROR_STOP on

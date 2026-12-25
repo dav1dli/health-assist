@@ -62,6 +62,7 @@ BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple
                                             + tuple(TABLE_ADDING_MIGRATIONS)))
 SOURCES = ("legacy-034", "health-assist")
 MANIFEST = "manifest.json"
+# "legacy-034": bundles exported from the retired legacy app; still loadable, no longer written.
 CHUNK = 1 << 20
 MAX_MANIFEST_BYTES = 64 << 20
 

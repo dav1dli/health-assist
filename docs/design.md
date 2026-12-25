@@ -330,4 +330,3 @@ Open work: [backlog.md](backlog.md).
 | [reference/bundle.md](reference/bundle.md) | Bundle format and commands |
 | [cli.md](cli.md), [configuration.md](configuration.md) | Generated command and settings references |
 | [backlog.md](backlog.md) | Open work |
-| [migration/README.md](migration/README.md) | Temporary: moving data from the legacy app |

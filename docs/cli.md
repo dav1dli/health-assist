@@ -71,7 +71,6 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`bundle export`](#bundle-export) | Write an encrypted backup bundle of a baseline database. | health_migrator | no |
 | [`bundle verify`](#bundle-verify) | Check a bundle's members against its manifest (no database). | none | no |
 | [`bundle load`](#bundle-load) | Load a verified bundle into an empty baseline database. | health_migrator | yes |
-| [`bundle export-legacy`](#bundle-export-legacy) | Export the legacy database (migrations 001-034) as a baseline bundle. | health_migrator (legacy database) | no |
 | [`backup create`](#backup-create) | Write an encrypted backup bundle, apply retention and record it. | health_migrator | yes |
 | [`backup list`](#backup-list) | Show the recorded backups, newest first, and whether each file is still on disk. | health_web_read | no |
 | [`secrets init`](#secrets-init) | Create the missing deployment secret files; never overwrites one. | none | no |
@@ -1130,7 +1129,7 @@ health-assist bundle export [options]
 | `--pg-host PG_HOST` | host (default: libpq default / PGHOST) |
 | `--pg-port PG_PORT` | port |
 | `--pg-dbname PG_DBNAME` | database name |
-| `--pg-user PG_USER` | login (health_migrator for export-legacy and load) |
+| `--pg-user PG_USER` | login (health_migrator) |
 | `--pg-password-file FILE` | file holding the login password |
 | `--documents DIR` | evidence files to include (whole tree) |
 | `--secrets DIR` | directory holding the secret files named by --secret |
@@ -1189,7 +1188,7 @@ health-assist bundle load [options]
 | `--pg-host PG_HOST` | host (default: libpq default / PGHOST) |
 | `--pg-port PG_PORT` | port |
 | `--pg-dbname PG_DBNAME` | database name |
-| `--pg-user PG_USER` | login (health_migrator for export-legacy and load) |
+| `--pg-user PG_USER` | login (health_migrator) |
 | `--pg-password-file FILE` | file holding the login password |
 | `--files-out DIR` | where to write evidence files (created 0700) |
 | `--secrets-out DIR` | where to write secrets (created 0700) |
@@ -1199,39 +1198,6 @@ Examples:
 
 ```sh
 health-assist bundle load --bundle private/backup.bundle --password-file private/bundle.pw --files-out private/documents --secrets-out private/secrets
-```
-
-### `bundle export-legacy`
-
-Export the legacy database (migrations 001-034) as a baseline bundle.
-
-Connects to the legacy database, checks it is at migration 034, runs the preflight checks and maps every carried table to the baseline (docs/migration/legacy-mapping.md). Connection options are required (they name the legacy database). The bundle password is read from --password-file (mode 0600).
-
-- Login: health_migrator (legacy database)
-- Changes data: no
-
-```text
-health-assist bundle export-legacy [options]
-```
-
-| Argument | Description |
-|---|---|
-| `--dsn-env NAME` | environment variable holding a libpq connection string |
-| `--pg-host PG_HOST` | host (default: libpq default / PGHOST) |
-| `--pg-port PG_PORT` | port |
-| `--pg-dbname PG_DBNAME` | database name |
-| `--pg-user PG_USER` | login (health_migrator for export-legacy and load) |
-| `--pg-password-file FILE` | file holding the login password |
-| `--documents DIR` | evidence files to include (whole tree) |
-| `--secrets DIR` | directory holding the secret files named by --secret |
-| `--secret NAME ...` | secret file names to include |
-| `--output FILE` | bundle to create (never overwritten) (required) |
-| `--password-file FILE` | bundle password (mode 0600; trailing newline ignored) (required) |
-
-Examples:
-
-```sh
-health-assist bundle export-legacy --pg-host 127.0.0.1 --pg-port 5432 --pg-dbname health_assistant --pg-user health_migrator --pg-password-file private/legacy-migrator.pw --documents private/documents --output private/legacy.bundle --password-file private/bundle.pw
 ```
 
 ### `backup create`

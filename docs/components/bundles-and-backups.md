@@ -7,7 +7,7 @@ and manages the deployment secret files.
 
 | Part | Code | Does |
 |---|---|---|
-| Bundle tooling | `src/backend/health_assist/bundle/`, `cli/cmd_bundle.py` | `bundle export`, `verify`, `load`, `export-legacy` ([../reference/bundle.md](../reference/bundle.md)) |
+| Bundle tooling | `src/backend/health_assist/bundle/`, `cli/cmd_bundle.py` | `bundle export`, `verify`, `load` ([../reference/bundle.md](../reference/bundle.md)) |
 | Backups | `src/backend/health_assist/backup.py`, `cli/cmd_backup.py` | `backup create` (bundle export with lock, free-space check, retention, history), `backup list` |
 | Deployment secrets | `src/backend/health_assist/deploy_secrets.py`, `cli/cmd_secrets.py` | `secrets init` (adopt and generate), `secrets status` |
 
@@ -27,7 +27,7 @@ All commands run in the `tools` container (entrypoint `health-assist`). Full opt
 | `backup list` | `health_web_read` | Recorded backups, newest first, with whether each file is still on disk. `--limit N`, `--json`. |
 | `secrets init` | none | Creates the missing secret files in `HEALTH_SECRETS_DIR`; never overwrites. |
 | `secrets status` | none | Lists every secret file: present (with mode, flags "too open") or missing. Exit 1 when a required one is missing. |
-| `bundle export`, `bundle verify`, `bundle load`, `bundle export-legacy` | see [../reference/bundle.md](../reference/bundle.md) §3 | |
+| `bundle export`, `bundle verify`, `bundle load` | see [../reference/bundle.md](../reference/bundle.md) §3 | |
 
 ### 2.2 `backup create` steps
 
@@ -169,7 +169,7 @@ bash tests/deploy/run_deploy_test.sh
 
 | Test | Covers |
 |---|---|
-| `tests/bundle/run_bundle_test.sh` | Throwaway containers: legacy export (skipped when the legacy migrations are not found; set `LEGACY_DB_DIR`), verify, load, backup round trip with table-by-table comparison, opaque member names, removed-table rules, negative cases (wrong password, tampering, non-empty target, unsafe password file, escaping symlink, existing output) |
+| `tests/bundle/run_bundle_test.sh` | Throwaway containers: export, verify, load, backup round trip with table-by-table comparison, opaque member names, removed-table rules, loading a legacy bundle, negative cases (wrong password, tampering, non-empty target, unsafe password file, escaping symlink, existing output) |
 | `tests/backend/test_bundle_outputs.py` | Load output planning: identical files kept, different files and symlinks refused, missing output directory refused |
 | `tests/backend/test_backup_db.py` | Free-space refusal, retention, `ops.backups` rows, status in Admin › Operations, unsafe password file, schema without `ops.backups` |
 | `tests/backend/test_deploy_secrets.py` | `secrets init`/`status`: generation, idempotence, adoption with legacy names, never overwriting |
