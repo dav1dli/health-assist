@@ -3,10 +3,9 @@
 Used by ``python -m health_assist.bundle`` and by the ``health-assist bundle`` group.
 
 Commands
-  export-legacy  legacy database (migrations 001-034) -> bundle, mapped to the baseline
-  export         baseline database -> bundle (backup)
-  verify         check every member against the manifest; print counts only
-  load           verified bundle -> empty baseline database, files and secrets
+  export  baseline database -> bundle (backup)
+  verify  check every member against the manifest; print counts only
+  load    verified bundle -> empty baseline database, files and secrets
 
 Exit status: 0 success, 1 bundle/data error, 2 usage error, 130 interrupted.
 """
@@ -22,7 +21,6 @@ from .db import add_connection_arguments
 
 
 HELP = {
-    "export-legacy": "export the legacy database (connect as health_migrator)",
     "export": "export a baseline database (backup)",
     "verify": "verify a bundle (hashes, sizes, member names)",
     "load": "load a bundle into an empty baseline database (as health_migrator)",
@@ -42,7 +40,7 @@ def add_arguments(command, p):
         p.add_argument("--secret", metavar="NAME", nargs="+", default=[], help="secret file names to include")
         p.add_argument("--output", required=True, metavar="FILE", help="bundle to create (never overwritten)")
 
-    if command in ("export-legacy", "export"):
+    if command == "export":
         add_connection_arguments(p)
         bundle_inputs(p)
         password(p)
@@ -82,12 +80,11 @@ def _verify(args, password):
         print(line)
 
 
-def _export(args, password, legacy):
+def _export(args, password):
     from . import db, export
     conn = db.connect(args)
     try:
-        run = export.export_legacy if legacy else export.export_current
-        manifest = run(conn, args, password, _progress)
+        manifest = export.export_current(conn, args, password, _progress)
     finally:
         conn.close()
     print(f"wrote {args.output}")
@@ -120,8 +117,8 @@ def execute(args):
         password = archive.read_password(args.password_file)
         if args.command == "verify":
             _verify(args, password)
-        elif args.command in ("export-legacy", "export"):
-            _export(args, password, legacy=args.command == "export-legacy")
+        elif args.command == "export":
+            _export(args, password)
         elif args.command == "load":
             _load(args, password)
         return 0

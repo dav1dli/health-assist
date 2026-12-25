@@ -1,0 +1,78 @@
+# Every test suite in parallel; on main also the app image, pushed to the GitHub Container
+# Registry once all suites pass. Synthetic data only; no repository secrets are needed.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  suite:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: schema, script: tests/db/run_baseline_test.sh }
+          - { name: backend, script: tests/backend/run_backend_tests.sh }
+          - { name: bundle, script: tests/bundle/run_bundle_test.sh }
+          - { name: web, script: tests/web/run_web_test.sh }
+          - { name: agent, script: tests/agent/run_agent_tests.sh }
+          - { name: poc, script: tests/poc/run_pulshealth_poc_test.sh }
+          - { name: deployment, script: tests/deploy/run_deploy_test.sh }
+    env:
+      HEALTH_WEB_NODE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash "$SCRIPT"
+        env:
+          SCRIPT: ${{ matrix.script }}
+
+  # One stable name for the branch rule on main ("Require status checks to pass").
+  all-suites:
+    if: always()
+    needs: suite
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.suite.result }}
+
+  image:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: all-suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build -f containers/Dockerfile \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$image:main" -t "$image:sha-${GITHUB_SHA::12}" .
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:sha-${GITHUB_SHA::12}"
+          docker push "$image:main"
+          docker logout ghcr.io

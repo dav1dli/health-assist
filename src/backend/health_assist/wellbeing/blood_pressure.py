@@ -1,10 +1,14 @@
-"""Blood pressure: derivation (METHOD ``bp-v2``) and reads (series, day).
+"""Blood pressure: derivation (METHOD ``bp-v3``) and reads (series, day).
 
 Derivation rules (wellbeing.md §4.4 with the §3 defaults):
 
 * Pairing: systolic and diastolic come from the **same source record**, exactly one of
   each, with the same instant, device, source and ingest source, and 0 < diastolic <
   systolic. Readings without an instant are excluded (counted).
+* Pairing by time, only for Apple Health samples: there the two values are separate samples
+  without a link. Same source app, device, start and end, exactly one of each, and
+  0 < diastolic < systolic; flagged ``paired_by_time``, never with a pulse. Two readings at
+  the same instant stay unpaired (counted) rather than guessed.
 * Units: confirmed ``mmHg`` → basis ``source``; unverified → ``default`` (mmHg assumed);
   a confirmed other unit is excluded. Same for the optional pulse (bpm), taken from the
   same record and instant when exactly one of ``ecg.mean_heart_rate``,
@@ -29,8 +33,29 @@ from .refresh import INPUT_FILTER, Derived, MetricSpec
 
 COMPONENTS = ("blood_pressure.systolic", "blood_pressure.diastolic")
 PULSE_METRICS = ("ecg.mean_heart_rate", "heart_rate.resting", "heart_rate.dynamic")
+SYNC = "apple_health_sync"
 PAGE_MAX = 100
 CITATIONS_MAX = 20
+
+
+def _pairs_by_time(rows: list[dict], used: set[int]) -> list[tuple[dict, dict]]:
+    """(systolic, diastolic) of the synced samples not paired by record."""
+    groups: dict[tuple, dict[int, dict]] = defaultdict(dict)
+    for row in rows:
+        if row["metric"] in COMPONENTS and row["ingest_source"] == SYNC and row["id"] not in used \
+                and row.get("device_code") and row.get("source_code") and row.get("start_at") is not None:
+            groups[(row["source_code"], row["device_code"], row["start_at"], row.get("end_at"))][row["id"]] = row
+    pairs = []
+    for items in groups.values():
+        systolic, diastolic = ([r for r in items.values() if r["metric"] == metric] for metric in COMPONENTS)
+        if len(systolic) == len(diastolic) == 1 and 0 < diastolic[0]["value_num"] < systolic[0]["value_num"]:
+            pairs.append((systolic[0], diastolic[0]))
+    return pairs
+
+
+def _bases(s: dict, d: dict) -> list[str] | None:
+    bases = [unit_basis(r.get("unit"), r.get("unit_status"), "mmHg") for r in (s, d)]
+    return None if None in bases else bases
 
 
 def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
@@ -58,8 +83,8 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
             continue
         if not 0 < d["value_num"] < s["value_num"]:
             continue
-        bases = [unit_basis(r.get("unit"), r.get("unit_status"), "mmHg") for r in (s, d)]
-        if None in bases:
+        bases = _bases(s, d)
+        if bases is None:
             continue
         placement = place(s["start_at"], s.get("timezone_name"), home_zone)
         pulses = [r for r in items.values() if r["metric"] in PULSE_METRICS and r.get("start_at") == s["start_at"]
@@ -70,7 +95,18 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
         if not start <= placement.day <= end:
             continue
         pairs[(s["id"], d["id"])] = {"s": s, "d": d, "bases": bases, "pulse": pulse, "placement": placement,
-                                     "record_hash": s["record_hash"], "types": {s["type_code"]}}
+                                     "record_hash": s["record_hash"], "types": {s["type_code"]}, "flags": []}
+    for s, d in _pairs_by_time(rows, used):
+        bases = _bases(s, d)
+        if bases is None:
+            continue
+        used.update((s["id"], d["id"]))
+        placement = place(s["start_at"], s.get("timezone_name"), home_zone)
+        if start <= placement.day <= end:
+            pairs[(s["id"], d["id"])] = {
+                "s": s, "d": d, "bases": bases, "pulse": None, "placement": placement,
+                "record_hash": [s["record_hash"], d["record_hash"]], "types": {s["type_code"], d["type_code"]},
+                "flags": ["paired_by_time"]}
     result.excluded["unpaired_or_invalid"] = len(component_ids - used) if component_ids - used else 0
     if not result.excluded["unpaired_or_invalid"]:
         del result.excluded["unpaired_or_invalid"]
@@ -94,7 +130,7 @@ def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
             "pulse_value": pulse["value_num"] if pulse else None, "pulse_unit": "bpm" if pulse else None,
             "pulse_raw_unit": pulse.get("raw_unit") if pulse else None,
             "pulse_basis": unit_basis(pulse.get("unit"), pulse.get("unit_status"), "bpm") if pulse else None,
-            "flags": ["offset_assumed"] if placement.assumed else []})
+            "flags": (["offset_assumed"] if placement.assumed else []) + pair["flags"]})
     return result
 
 
@@ -108,7 +144,7 @@ def load(conn, subject: str, window) -> list[dict]:
             records AS (
                 SELECT DISTINCT os.record_id FROM health.observation_sources os
                   JOIN components c ON c.id = os.observation_id)
-            SELECT o.id, o.metric, o.value_num, o.unit, o.raw_unit, o.unit_status, o.origin, o.start_at,
+            SELECT o.id, o.metric, o.value_num, o.unit, o.raw_unit, o.unit_status, o.origin, o.start_at, o.end_at,
                    o.timezone_name, o.collection_date, o.device_code, o.source_code, o.ingest_source, o.semantic_key,
                    sr.id AS record_id, sr.record_hash, sr.type_code
               FROM records r

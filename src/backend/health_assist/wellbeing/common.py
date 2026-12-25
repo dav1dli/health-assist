@@ -26,13 +26,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 METHODS = {
     "sleep": "sleep-v7",
     "weight": "weight-v5",
-    "blood_pressure": "bp-v2",
+    "blood_pressure": "bp-v3",
     "heart_rate": "heart-rate-v2",
     "spo2": "spo2-v1",
 }
 ACTIVITY_METHOD = "activity-v1"  # primary data; reported, not recomputed
 
-REFRESH_METRICS = tuple(METHODS)
+# "activity": only the Apple Health series (device_sync/activity.py); export rows stay as imported.
+REFRESH_METRICS = (*METHODS, "activity")
 
 MIN_DAY = date(1900, 1, 4)
 MAX_DAY = date(2099, 12, 29)
@@ -57,7 +58,8 @@ CANONICAL_UNITS = {
 # rows (and sleep rows of methods before sleep-v6 until they are refreshed).
 FLAGS = frozenset({
     "partial", "overlap_resolved", "tie_averaged", "tie_resolved", "offset_assumed", "split_at_midnight",
-    "unit_defaulted", "low_coverage", "inputs_discarded", "sessions_from_stages", "conflicting_snapshots", "missing_or_invalid_source_value",
+    "unit_defaulted", "low_coverage", "inputs_discarded", "sessions_from_stages", "paired_by_time",
+    "conflicting_snapshots", "missing_or_invalid_source_value",
     "source_merged_fields", "source_merged_steps", "source_merged_calorie",
 })
 

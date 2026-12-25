@@ -14,7 +14,9 @@
 # tests/db/schema_011_checks.sql; then applies 012_profile_sex_waist.sql and runs
 # tests/db/schema_012_checks.sql; then applies 013_intake_answers.sql and runs
 # tests/db/schema_013_checks.sql; then applies 014_device_sync.sql and runs
-# tests/db/schema_014_checks.sql; then 015_device_sync_import.sql and schema_015_checks.sql.
+# tests/db/schema_014_checks.sql; then 015_device_sync_import.sql and schema_015_checks.sql;
+# then 016_device_sync_rebuild.sql and schema_016_checks.sql; then 017_bp_time_pairing.sql and
+# schema_017_checks.sql.
 # Prints PASS or FAIL.
 # HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
@@ -27,7 +29,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SECRETS=$(mktemp -d)
 
 cleanup() {
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    docker rm -fv "$CONTAINER" >/dev/null 2>&1 || true
     rm -rf "$SECRETS"
 }
 trap cleanup EXIT
@@ -39,7 +41,7 @@ for name in migrator agent web_read web_write stats_writer intake_agent device_i
     printf 'dummy-%s-password-0123456789\n' "$name" > "$SECRETS/postgres_${name}_password"
 done
 
-docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+docker rm -fv "$CONTAINER" >/dev/null 2>&1 || true
 docker run -d --name "$CONTAINER" \
     -e POSTGRES_PASSWORD=dummy-superuser-password \
     -e POSTGRES_DB="$DATABASE" \
@@ -139,5 +141,13 @@ echo "== 015_device_sync_import.sql (as health_migrator, one transaction)"
 psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/015_device_sync_import.sql" || fail "015_device_sync_import.sql"
 echo "== schema_015_checks.sql"
 psql_as postgres < "$ROOT/tests/db/schema_015_checks.sql" || fail "015 checks"
+echo "== 016_device_sync_rebuild.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/016_device_sync_rebuild.sql" || fail "016_device_sync_rebuild.sql"
+echo "== schema_016_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_016_checks.sql" || fail "016 checks"
+echo "== 017_bp_time_pairing.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/017_bp_time_pairing.sql" || fail "017_bp_time_pairing.sql"
+echo "== schema_017_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_017_checks.sql" || fail "017 checks"
 
 echo "PASS"

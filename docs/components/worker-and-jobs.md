@@ -20,6 +20,8 @@ When no job is queued, the worker also imports stored device sync batches
 (`device_sync/importer.py`, [../reference/wellbeing.md](../reference/wellbeing.md) §2.4) and
 rebuilds the days they change. That work is not a job (no queue row, no history); it uses the
 worker's login and locks, and a failure pauses it for 10 minutes without stopping the worker.
+Days to rebuild are kept in `device_sync.rebuild_days` until they are rebuilt, so stopping the
+worker in between loses nothing.
 
 ## 2. Interfaces
 
@@ -29,7 +31,7 @@ worker's login and locks, and a failure pauses it for 10 minutes without stoppin
 |---|---|---|---|
 | `database_check` | none (system job) | none | Connectivity, login, server version, database state, schema version, row counts. Fails `validation_failed` when the schema is not at the newest file. |
 | `validate_clinical` | one subject, or none for all | none | `validation.validate_clinical`; fails `validation_failed` when a check fails |
-| `refresh_wellbeing` | required (API and CLI default: the default subject) | `metric`: `all`, `sleep`, `weight`, `blood_pressure`, `heart_rate`, `spo2`; optional `start` and `end` (`YYYY-MM-DD`, both or neither, at most 3661 days) | `wellbeing.refresh.refresh` (§2.6) |
+| `refresh_wellbeing` | required (API and CLI default: the default subject) | `metric`: `all`, `sleep`, `weight`, `blood_pressure`, `heart_rate`, `spo2`, `activity` (Apple Health series); optional `start` and `end` (`YYYY-MM-DD`, both or neither, at most 3661 days) | `wellbeing.refresh.refresh` (§2.6) |
 | `intake_extract` | none (system job) | none | `intake.worker.extract_uploads`: page text of every received intake upload (§2.7) |
 
 `operations.REQUESTABLE_KINDS` lists the first three; `jobs.REGISTRY` also has

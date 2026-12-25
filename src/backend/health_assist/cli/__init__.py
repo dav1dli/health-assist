@@ -33,7 +33,7 @@ GROUPS = {
     "jobs": "Operator job queue and the job worker",
     "documents": "Filed clinical documents: search, read, deletion",
     "intake": "Intake uploads waiting for review (read-only until intake is rebuilt)",
-    "bundle": "Encrypted data bundles (backup, restore, legacy export)",
+    "bundle": "Encrypted data bundles (backup, restore)",
     "backup": "Encrypted backups with free-space check, retention and history",
     "secrets": "Deployment secret files (generate missing, adopt from a bundle)",
     "web": "Web backend",

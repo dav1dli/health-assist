@@ -32,6 +32,10 @@ DatabaseState = Literal["ok", "unavailable", "schema_empty", "schema_outdated"]
 
 # SQLSTATEs meaning "the schema is not there": undefined_table, invalid_schema_name.
 SCHEMA_MISSING_SQLSTATES = frozenset({"42P01", "3F000"})
+QUERY_CANCELED = "57014"  # statement timeout
+# OperationalError classes that concern one statement: query_canceled, deadlock_detected,
+# serialization_failure, lock_not_available and program_limit_exceeded (with its subcodes).
+STATEMENT_SQLSTATES = frozenset({QUERY_CANCELED, "40P01", "40001", "55P03", "54000", "54001", "54011", "54023"})
 
 
 class DatabaseUnavailable(Exception):
@@ -40,7 +44,11 @@ class DatabaseUnavailable(Exception):
 
 def is_unavailable_error(exc: BaseException) -> bool:
     """True for failures that mean "cannot talk to the database" (connect, auth, lost
-    connection, pool timeout), as opposed to errors in a statement."""
+    connection, pool timeout), as opposed to errors in a statement. psycopg also reports a
+    statement timeout, deadlock, lock timeout, serialization failure or program limit as
+    ``OperationalError``; the database is up then."""
+    if (getattr(exc, "sqlstate", None) or "") in STATEMENT_SQLSTATES:
+        return False
     return isinstance(exc, (DatabaseUnavailable, PoolTimeout, psycopg.OperationalError, psycopg.InterfaceError))
 
 

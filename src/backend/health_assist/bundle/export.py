@@ -1,4 +1,4 @@
-"""Export a database (legacy or baseline) plus evidence files and secrets into a bundle.
+"""Export a database plus evidence files and secrets into a bundle.
 
 All tables are read in ONE 'REPEATABLE READ READ ONLY' transaction, so the bundle is a
 consistent snapshot. COPY output streams straight into encrypted zip members.
@@ -10,7 +10,7 @@ import stat
 import psycopg
 from psycopg import sql
 
-from . import legacy_mapping, tables
+from . import tables
 from .archive import (BUNDLE_COMPATIBLE_MIGRATIONS, SCHEMA, BundleError, BundleWriter, check_relative_path,
                       check_secret_name)
 from .db import quote_table
@@ -107,28 +107,6 @@ def _write_bundle(conn, args, password, source, table_queries, subjects, progres
         conn.rollback()  # end the read-only snapshot
         manifest = writer.manifest
     return manifest
-
-
-def export_legacy(conn, args, password, progress=print):
-    """Export the legacy database (migrations 001-034) mapped to the baseline."""
-    _begin_snapshot(conn)
-    with conn.cursor() as cur:
-        cur.execute("SELECT max(version) FROM health.schema_migrations")
-        latest = cur.fetchone()[0]
-        if latest is None or not latest.startswith("034_"):
-            raise BundleError(f"legacy database is at migration {latest!r}, expected 034_*")
-        problems = []
-        for table, rule, predicate in legacy_mapping.PREFLIGHT:
-            cur.execute(legacy_mapping.preflight_sql(table, predicate))
-            count = cur.fetchone()[0]
-            if count:
-                problems.append(f"  {table}: {count} row(s) violate '{rule}'")
-        if problems:
-            raise BundleError("legacy data does not fit the baseline (nothing was written):\n" + "\n".join(problems))
-    queries = [(name, sql.SQL(legacy_mapping.mapping_sql(name))) for name in tables.CARRIED_TABLES
-               if name not in tables.ADDED_TABLES]
-    return _write_bundle(conn, args, password, "legacy-034", queries,
-                         [legacy_mapping.BUNDLE_SUBJECT], progress)
 
 
 def export_current(conn, args, password, progress=print):

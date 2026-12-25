@@ -55,6 +55,7 @@ CARRIED_TABLES = (
     "device_sync.connection_events",
     "device_sync.batches",
     "device_sync.batch_imports",
+    "device_sync.rebuild_days",
     "ops.jobs",
     "ops.job_events",
 )
@@ -82,6 +83,7 @@ ADDED_TABLES = {
     "device_sync.connection_events": "014_device_sync",
     "device_sync.batches": "014_device_sync",
     "device_sync.batch_imports": "015_device_sync_import",
+    "device_sync.rebuild_days": "016_device_sync_rebuild",
 }
 
 # Subjects are upserted (the baseline seeds 'default'), not required to be empty.

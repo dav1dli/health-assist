@@ -26,9 +26,10 @@ SCHEMA = "001_baseline"
 # derived (never carried) tables. 005_backups adds ops.backups (backup history, never
 # carried) and a lock id. 006_sleep_coverage adds columns to wellbeing.sleep_days (derived,
 # never carried) and widens the flag vocabulary. 008_intake_discard widens two CHECKs of
-# intake tables and adds functions.
+# intake tables and adds functions. 017_bp_time_pairing changes a derived table's trigger and
+# the flag vocabulary.
 LAYOUT_COMPATIBLE_MIGRATIONS = ("001_baseline", "002_admin_jobs", "004_wellbeing", "005_backups",
-                                "006_sleep_coverage", "008_intake_discard")
+                                "006_sleep_coverage", "008_intake_discard", "017_bp_time_pairing")
 # Applied schema files that remove carried tables (and change nothing else a bundle
 # carries). Bundles stay SCHEMA bundles: export from such a database omits the removed
 # tables, and load into it requires their members to be empty (bundle/load.py).
@@ -45,7 +46,8 @@ TABLE_REMOVING_MIGRATIONS = {
 # assay.metric_links, 012_profile_sex_waist profile.attributes, 013_intake_answers intake.draft_answers,
 # 014_device_sync the device_sync tables (settings, connections with token hashes, their events,
 # received batches), 015_device_sync_import device_sync.batch_imports (it also widens the
-# ingest_source checks to 'apple_health_sync' and the flag vocabulary, which needs no new layout).
+# ingest_source checks to 'apple_health_sync' and the flag vocabulary, which needs no new layout), 016_device_sync_rebuild
+# device_sync.rebuild_days.
 TABLE_ADDING_MIGRATIONS = {
     "007_intake_write": ("intake.uploads", "intake.draft_requests", "intake.events"),
     "009_intake_transcriptions": ("intake.transcriptions",),
@@ -56,10 +58,12 @@ TABLE_ADDING_MIGRATIONS = {
     "014_device_sync": ("device_sync.settings", "device_sync.connections", "device_sync.connection_events",
                         "device_sync.batches"),
     "015_device_sync_import": ("device_sync.batch_imports",),
+    "016_device_sync_rebuild": ("device_sync.rebuild_days",),
 }
 # Every schema file a SCHEMA bundle can be exported from or loaded into.
 BUNDLE_COMPATIBLE_MIGRATIONS = tuple(sorted(LAYOUT_COMPATIBLE_MIGRATIONS + tuple(TABLE_REMOVING_MIGRATIONS)
                                             + tuple(TABLE_ADDING_MIGRATIONS)))
+# "legacy-034": bundles exported from the retired legacy app; still loadable, no longer written.
 SOURCES = ("legacy-034", "health-assist")
 MANIFEST = "manifest.json"
 CHUNK = 1 << 20

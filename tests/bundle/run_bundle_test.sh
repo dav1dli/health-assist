@@ -1,28 +1,22 @@
 #!/usr/bin/env bash
 # End-to-end test of the bundle tooling with synthetic data and throwaway containers.
 #
-#   legacy part: legacy DB (roles + legacy migrations 001-034 + legacy_fixture.sql)
-#     -> export-legacy -> verify -> load into a fresh baseline DB (new1) -> spot checks
-#   round trip: export (backup) from new1 -> load into a second baseline DB (new2) -> compare
+#   round trip: baseline_fixture.sql -> export (backup) from new1 -> load into a second baseline DB (new2) -> compare
 #   plus negative tests (wrong password, tampered members, non-empty target, unsafe
 #   password file, escaping symlink, existing output) and an opaque-member-name check.
 #   Baseline databases get every schema file (001...); a 001-only database checks how
 #   001-layout bundles meet migration 003 (profile.muscle_mass_entries removed): an empty
-#   member loads, a non-empty one is refused.
+#   member loads, a non-empty one is refused. A bundle as the retired legacy app wrote it
+#   (source legacy-034, no health.subjects) still loads into a chosen subject.
 #
 # Usage (from the repository root): bash tests/bundle/run_bundle_test.sh
-# The legacy migrations are read from $LEGACY_DB_DIR (default: ../health-assistant/database,
-# the legacy repository next to this one). Without them the legacy part prints SKIP and
-# new1 is seeded from tests/bundle/baseline_fixture.sql instead; everything else runs.
 # Containers are named ha-bundle-test-* (HEALTH_TEST_CONTAINER_PREFIX overrides the prefix) and are
 # removed on exit. Prints PASS or FAIL.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-LEGACY_DB_DIR=${LEGACY_DB_DIR:-$ROOT/../health-assistant/database}
 PREFIX=${HEALTH_TEST_CONTAINER_PREFIX:-ha-bundle-test}
 NET=$PREFIX-net
-LEGACY=$PREFIX-legacy
 NEW1=$PREFIX-new1
 NEW2=$PREFIX-new2
 TOOLS=$PREFIX-tools
@@ -31,7 +25,7 @@ PY_IMAGE=python:3.13-slim
 TMP=$(mktemp -d)
 
 cleanup() {
-    docker rm -f "$LEGACY" "$NEW1" "$NEW2" "$TOOLS" >/dev/null 2>&1 || true
+    docker rm -fv "$NEW1" "$NEW2" "$TOOLS" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
@@ -39,13 +33,6 @@ trap cleanup EXIT
 
 fail() { echo "FAIL: $*"; exit 1; }
 step() { echo "== $*"; }
-
-if [ -d "$LEGACY_DB_DIR/migrations" ] && [ -f "$LEGACY_DB_DIR/init/01-roles.sql" ]; then
-    HAVE_LEGACY=1
-else
-    HAVE_LEGACY=0
-    echo "SKIP: legacy end-to-end test (legacy migrations not found in $LEGACY_DB_DIR; set LEGACY_DB_DIR)"
-fi
 
 cleanup
 docker network create "$NET" >/dev/null
@@ -108,30 +95,6 @@ table_exists() {  # table_exists <container> <database> <table>
     [ "$(query "$1" "$2" "SELECT to_regclass('$3') IS NOT NULL")" = t ]
 }
 
-if [ "$HAVE_LEGACY" = 1 ]; then
-    step "legacy database (roles + migrations 001-034 + synthetic fixture)"
-    start_db "$LEGACY" health_assistant migrator importer reader intake reviewer reviewer_ui
-    psql_in "$LEGACY" health_assistant < "$LEGACY_DB_DIR/init/01-roles.sql" >/dev/null || fail "legacy roles"
-    docker exec "$LEGACY" mkdir -p /legacy
-    docker cp "$LEGACY_DB_DIR/migrations" "$LEGACY:/legacy/migrations" >/dev/null
-    {
-        echo "BEGIN; SET ROLE health_migrator;"
-        echo "CREATE SCHEMA IF NOT EXISTS health AUTHORIZATION health_migrator;"
-        echo "CREATE TABLE IF NOT EXISTS health.schema_migrations (version TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT now());"
-        for file in "$LEGACY_DB_DIR"/migrations/0[0-3][0-9]_*.sql; do
-            name=$(basename "$file" .sql)
-            [ "$((10#${name%%_*}))" -le 34 ] || continue
-            echo "\\i /legacy/migrations/$name.sql"
-            echo "INSERT INTO health.schema_migrations (version, sha256) VALUES ('$name', 'test');"
-        done
-        echo "COMMIT;"
-    } > "$TMP/apply-legacy.sql"
-    psql_in "$LEGACY" health_assistant < "$TMP/apply-legacy.sql" >/dev/null || fail "legacy migrations"
-    [ "$(query "$LEGACY" health_assistant "SELECT max(version) FROM health.schema_migrations")" = "034_heart_rate_stats" ] \
-        || fail "legacy migrations did not end at 034"
-    psql_in "$LEGACY" health_assistant < "$ROOT/tests/bundle/legacy_fixture.sql" >/dev/null || fail "legacy fixture"
-fi
-
 step "baseline databases"
 start_baseline "$NEW1"
 start_baseline "$NEW2"
@@ -164,92 +127,12 @@ in_tools sh -euc "
     printf '$(db_password migrator)\n' > /work/db.pw
 "
 
-CONNECT_LEGACY=(--pg-host "$LEGACY" --pg-dbname health_assistant --pg-user health_migrator --pg-password-file /work/db.pw)
 CONNECT_NEW1=(--pg-host "$NEW1" --pg-dbname health --pg-user health_migrator --pg-password-file /work/db.pw)
 CONNECT_NEW2=(--pg-host "$NEW2" --pg-dbname health --pg-user health_migrator --pg-password-file /work/db.pw)
 
-# ---- Legacy: export, verify, load ---------------------------------------------------------
-
-if [ "$HAVE_LEGACY" = 1 ]; then
-
-    step "export-legacy"
-    bundle export-legacy "${CONNECT_LEGACY[@]}" --documents /work/docs --secrets /work/secrets \
-        --secret postgres_migrator_password app_token --output /work/legacy.bundle --password-file /work/bundle.pw \
-        || fail "export-legacy"
-    [ "$(in_tools stat -c %a /work/legacy.bundle)" = 600 ] || fail "bundle file is not mode 0600"
-    in_tools sh -c '! ls /work/*.partial 2>/dev/null' || fail "partial file left behind"
-
-    step "verify"
-    bundle verify --bundle /work/legacy.bundle --password-file /work/bundle.pw > "$TMP/verify.txt" || fail "verify"
-    grep -q "^files: 5 " "$TMP/verify.txt" || fail "verify summary: expected 5 files"
-    grep -q "^secrets: 2$" "$TMP/verify.txt" || fail "verify summary: expected 2 secrets"
-    grep -q "synthetic\|Synthetic" "$TMP/verify.txt" && fail "verify printed member contents"
-    grep -Eq "^  profile\.muscle_mass_entries +0$" "$TMP/verify.txt" \
-        || fail "legacy bundle must carry an empty profile.muscle_mass_entries member (001 layout)"
-
-    step "load into $NEW1"
-    bundle load --bundle /work/legacy.bundle --password-file /work/bundle.pw "${CONNECT_NEW1[@]}" \
-        --files-out /work/out1/files --secrets-out /work/out1/secrets >/dev/null || fail "load"
-
-    step "row counts equal the legacy source"
-    # baseline table = legacy table
-    MAPPED_TABLES="
-    health.import_runs=health.import_runs health.source_files=health.source_files
-    health.source_records=health.source_records health.observations=health.observations
-    health.observation_sources=health.observation_sources health.quality_issues=health.quality_issues
-    health.documents=health.documents intake.documents=intake.documents intake.proposals=intake.proposals
-    intake.decisions=intake.decisions intake.review_cards=intake.review_cards intake.review_intents=intake.review_intents
-    health.accepted_intakes=health.accepted_intakes health.medication_orders=health.medication_orders
-    health.pharmacy_sales=health.pharmacy_sales health.pharmacy_items=health.pharmacy_items
-    health.intake_laboratory_results=health.intake_laboratory_results health.document_deletions=health.document_deletions
-    assay.mapping_versions=assay.mapping_versions assay.mapping_decisions=assay.mapping_decisions
-    assay.mapping_revocations=assay.mapping_revocations assay.result_applications=assay.result_applications
-    assay.application_revocations=assay.application_revocations
-    profile.entries=wellbeing_profile.entries
-    profile.activity_goal_entries=wellbeing_profile.activity_goal_entries
-    wellbeing.activity_sources=wellbeing_stats.activity_sources wellbeing.activity_days=wellbeing_stats.activity_days
-    wellbeing.activity_day_evidence=wellbeing_stats.activity_day_evidence wellbeing.activity_hours=wellbeing_stats.activity_hours
-    wellbeing.activity_hour_evidence=wellbeing_stats.activity_hour_evidence wellbeing.activity_workouts=wellbeing_stats.activity_workouts
-    wellbeing.activity_workout_evidence=wellbeing_stats.activity_workout_evidence wellbeing.workout_heart_rate=wellbeing_stats.workout_heart_rate
-    wellbeing.activity_imports=wellbeing_stats.activity_imports wellbeing.activity_hour_imports=wellbeing_stats.activity_hour_imports
-    wellbeing.workout_heart_rate_imports=wellbeing_stats.workout_heart_rate_imports
-    ops.jobs=ops.jobs ops.job_events=ops.job_events"
-    checked=0
-    for pair in $MAPPED_TABLES; do
-        target=${pair%%=*}; source=${pair#*=}
-        want=$(query "$LEGACY" health_assistant "SELECT count(*) FROM $source")
-        got=$(query "$NEW1" health "SELECT count(*) FROM $target")
-        [ "$want" -gt 0 ] || fail "fixture has no rows in $source"
-        [ "$want" = "$got" ] || fail "$target has $got rows, legacy $source has $want"
-        checked=$((checked + 1))
-    done
-    # 39 carried tables minus profile.muscle_mass_entries (empty legacy table, removed by 003).
-    [ "$checked" = 38 ] || fail "expected 38 carried tables, checked $checked"
-    echo "   $checked tables match"
-
-    step "spot checks"
-    psql_in "$NEW1" health -A -t < "$ROOT/tests/bundle/load_checks.sql" | grep -q "load checks passed" || fail "load checks"
-
-    step "files and secrets written 0600 (dirs 0700), contents intact"
-    in_tools sh -euc '
-        cd /work/out1
-        [ "$(find files secrets -type f | wc -l)" = 7 ]
-        [ -z "$(find files secrets -type f ! -perm 0600)" ]
-        [ -z "$(find files secrets -type d ! -perm 0700)" ]
-        cmp files/nested/deep/scan.bin /work/docs/nested/deep/scan.bin
-        cmp files/link-to-lab.md /work/docs/clinical/lab-2024-01.md
-        cmp files/.hidden-note /work/docs/.hidden-note
-        cmp secrets/app_token /work/secrets/app_token
-        cmp secrets/postgres_migrator_password /work/secrets/postgres_migrator_password
-    ' || fail "written files"
-    SOURCE_BUNDLE=/work/legacy.bundle
-    EXPORT=(export-legacy "${CONNECT_LEGACY[@]}")
-else
-    step "seed $NEW1 from the synthetic baseline fixture (no legacy)"
-    psql_in "$NEW1" health < "$ROOT/tests/bundle/baseline_fixture.sql" >/dev/null || fail "baseline fixture"
-    SOURCE_BUNDLE=/work/backup.bundle
-    EXPORT=(export "${CONNECT_NEW1[@]}")
-fi
+step "seed $NEW1 from the synthetic baseline fixture"
+psql_in "$NEW1" health < "$ROOT/tests/bundle/baseline_fixture.sql" >/dev/null || fail "baseline fixture"
+SOURCE_BUNDLE=/work/backup.bundle
 
 # ---- Round trip through a new-schema backup -----------------------------------------------
 
@@ -259,14 +142,14 @@ bundle export "${CONNECT_NEW1[@]}" --documents /work/docs --secrets /work/secret
 bundle verify --bundle /work/backup.bundle --password-file /work/bundle.pw > "$TMP/verify-backup.txt" || fail "verify backup"
 grep -q "^files: 5 " "$TMP/verify-backup.txt" && grep -q "^secrets: 2$" "$TMP/verify-backup.txt" \
     || fail "backup summary: expected 5 files and 2 secrets"
+grep -q "synthetic\|Synthetic" "$TMP/verify-backup.txt" && fail "verify printed member contents"
+[ "$(in_tools stat -c %a /work/backup.bundle)" = 600 ] || fail "bundle file is not mode 0600"
+in_tools sh -c '! ls /work/*.partial 2>/dev/null' || fail "partial file left behind"
 bundle load --bundle /work/backup.bundle --password-file /work/bundle.pw "${CONNECT_NEW2[@]}" \
     --files-out /work/out2/files --secrets-out /work/out2/secrets >/dev/null || fail "load backup"
 
 step "member names are opaque (no file paths or secret names in the zip directory)"
-BUNDLES=/work/backup.bundle
-[ "$HAVE_LEGACY" = 1 ] && BUNDLES="$BUNDLES /work/legacy.bundle"
-for b in $BUNDLES; do
-    in_tools python - "$b" <<'EOF' || fail "member names of $b reveal content"
+in_tools python - "$SOURCE_BUNDLE" <<'EOF' || fail "member names reveal content"
 import re, sys, zipfile
 names = zipfile.ZipFile(sys.argv[1]).namelist()
 pattern = re.compile(r"^(manifest\.json|tables/[a-z_]+\.[a-z_]+\.csv|files/[0-9]{6}|secrets/[0-9]{6})$")
@@ -275,7 +158,6 @@ assert not bad, bad
 assert sum(n.startswith("files/") for n in names) == 5
 assert sum(n.startswith("secrets/") for n in names) == 2
 EOF
-done
 
 step "round trip: every table identical in $NEW1 and $NEW2"
 TABLES=$(in_tools python -c 'from health_assist.bundle.tables import LOAD_ORDER; print(" ".join(LOAD_ORDER))')
@@ -336,6 +218,39 @@ for table in health.observations health.documents profile.entries ops.jobs acces
 done
 echo "   ok: empty profile.muscle_mass_entries skipped, data loaded"
 
+# ---- Bundles of the retired legacy app -----------------------------------------------------
+
+step "a legacy bundle (source legacy-034, no subjects or access tables) loads into a chosen subject"
+in_tools python - <<'EOF' || fail "could not write the legacy-form bundle"
+import csv
+from health_assist.bundle import archive
+password = b"correct horse battery staple"
+drop = ("health.subjects", "access.principals", "access.principal_events", "access.chat_links")
+with archive.BundleReader("/work/v001-empty.bundle", password) as src, \
+        archive.BundleWriter("/work/legacy.bundle", password, "legacy-034") as dst:
+    dst.manifest["subjects"] = ["default"]
+    for entry in src.manifest["tables"]:
+        if entry["name"] in drop:
+            continue
+        with src.open_member(entry["member"]) as handle:
+            data = b"".join(iter(lambda: handle.read(1 << 20), b""))
+        # The legacy app had one subject: drop the fixture's rows of the second one (only these
+        # tables have any; every other member is copied verbatim).
+        rows = entry["rows"]
+        if entry["name"] in ("health.source_files", "profile.entries"):
+            lines, at = data.decode().splitlines(keepends=True), entry["columns"].index("subject_key")
+            lines = lines[:1] + [line for line in lines[1:] if next(csv.reader([line]))[at] != "second"]
+            rows, data = len(lines) - 1, "".join(lines).encode()
+        dst.add_table(entry["name"], entry["columns"], rows, lambda write, data=data: write(data))
+EOF
+create_database "$NEW2" health_legacy
+query "$NEW2" health_legacy "SELECT health.create_subject('alex', 'Alex Example', 'UTC', 'test')" >/dev/null
+bundle load --bundle /work/legacy.bundle --password-file /work/bundle.pw --pg-host "$NEW2" --pg-dbname health_legacy \
+    --pg-user health_migrator --pg-password-file /work/db.pw --target-subject alex > "$TMP/load-legacy.out" 2>&1 \
+    || { cat "$TMP/load-legacy.out"; fail "a legacy bundle must load"; }
+[ "$(query "$NEW2" health_legacy "SELECT count(*) > 0 AND bool_and(subject_key = 'alex') FROM health.observations")" = t ] \
+    || fail "legacy rows were not mapped to the chosen subject"
+
 # ---- Negative tests ----------------------------------------------------------------------
 
 expect_failure() {  # expect_failure <description> <pattern> <command...>
@@ -394,11 +309,11 @@ expect_failure "group-readable password file" "group or others" \
     bundle verify --bundle "$SOURCE_BUNDLE" --password-file /work/shared.pw
 
 expect_failure "symlink escaping the documents directory" "outside the documents directory" \
-    bundle "${EXPORT[@]}" --documents /work/docs-bad --output /work/bad.bundle \
+    bundle export "${CONNECT_NEW1[@]}" --documents /work/docs-bad --output /work/bad.bundle \
     --password-file /work/bundle.pw
 in_tools sh -c '[ ! -e /work/bad.bundle ] && [ ! -e /work/bad.bundle.partial ]' || fail "failed export left a file"
 
 expect_failure "existing output is not overwritten" "already exists" \
-    bundle "${EXPORT[@]}" --output "$SOURCE_BUNDLE" --password-file /work/bundle.pw
+    bundle export "${CONNECT_NEW1[@]}" --output "$SOURCE_BUNDLE" --password-file /work/bundle.pw
 
 echo "PASS"

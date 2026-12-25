@@ -436,6 +436,7 @@ Errors: 409 `mapping_refused` (the message says why), 400 `invalid_metric`.
 | 429 | `rate_limited` | Rate limit; `Retry-After: 60` |
 | 500 | `internal_error` | Unexpected exception; logged by type only |
 | 503 | `database_unavailable` | Cannot connect, login refused, pool timeout |
+| 503 | `query_timeout` | A statement ran into its timeout; the database is up, so the page stays and shows the error |
 
 ## 5. Identity
 

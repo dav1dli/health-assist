@@ -3,8 +3,7 @@
 Thin wrappers around ``health_assist.bundle.commands``; ``python -m health_assist.bundle``
 keeps working with the same options. Difference: for ``export`` and ``load`` the
 connection options not given on the command line default to the HEALTH_DB_* settings
-as health_migrator. ``export-legacy`` always needs explicit connection options because
-it reads the legacy database.
+as health_migrator.
 """
 
 from __future__ import annotations
@@ -66,13 +65,4 @@ COMMANDS = (
              "health_migrator", True,
              ("health-assist bundle load --bundle private/backup.bundle --password-file private/bundle.pw "
               "--files-out private/documents --secrets-out private/secrets",)),
-    _command("export-legacy",
-             "Export the legacy database (migrations 001-034) as a baseline bundle.",
-             "Connects to the legacy database, checks it is at migration 034, runs the preflight checks and "
-             "maps every carried table to the baseline (docs/migration/legacy-mapping.md). Connection options are "
-             "required (they name the legacy database). " + _PASSWORD,
-             "health_migrator (legacy database)", False,
-             ("health-assist bundle export-legacy --pg-host 127.0.0.1 --pg-port 5432 --pg-dbname health_assistant "
-              "--pg-user health_migrator --pg-password-file private/legacy-migrator.pw --documents private/documents "
-              "--output private/legacy.bundle --password-file private/bundle.pw",)),
 )

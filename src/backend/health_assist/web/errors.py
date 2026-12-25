@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from ..db import SCHEMA_MISSING_SQLSTATES, DatabaseUnavailable, is_unavailable_error
+from ..db import QUERY_CANCELED, SCHEMA_MISSING_SQLSTATES, DatabaseUnavailable, is_unavailable_error
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +74,9 @@ def error_for_exception(exc: BaseException) -> ApiError:
         return database_unavailable()
     if isinstance(exc, psycopg.Error) and getattr(exc, "sqlstate", None) in SCHEMA_MISSING_SQLSTATES:
         return schema_not_initialized()
+    if getattr(exc, "sqlstate", None) == QUERY_CANCELED:
+        log.error("statement timeout")
+        return ApiError(503, "query_timeout", "The request took too long. Try again or choose a shorter period.")
     if log.isEnabledFor(logging.DEBUG):
         log.debug("unhandled exception", exc_info=exc)
     log.error("unhandled %s", type(exc).__name__)

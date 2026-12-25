@@ -34,7 +34,6 @@ Google sign-in, the agent, backups and sanity tests: [docs/deployment-local.md](
 | [docs/cli.md](docs/cli.md) | The `health-assist` command line (generated) |
 | [docs/configuration.md](docs/configuration.md) | Backend settings (generated) |
 | [docs/backlog.md](docs/backlog.md) | Open work |
-| [docs/migration/](docs/migration/README.md) | Temporary: moving data from the legacy app |
 | [AGENTS.md](AGENTS.md) | Rules for contributors and coding agents, test commands |
 
 ## Layout

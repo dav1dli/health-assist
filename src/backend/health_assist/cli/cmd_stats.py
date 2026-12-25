@@ -107,13 +107,13 @@ def _status_arguments(parser):
 COMMANDS = (
     Command(
         group="stats", name="refresh",
-        summary="Rebuild derived wellbeing stats (sleep, weight, BP, heart rate, SpO2) of a subject.",
+        summary="Rebuild derived wellbeing stats (sleep, weight, BP, heart rate, SpO2, synced activity).",
         description="Runs the refresh_wellbeing handler directly: per metric it takes the metric's advisory lock, "
                     "walks the range (inclusive, or the subject's full history) in batches whose size adapts to the "
                     "input volume, and in one committed transaction per batch replaces every derived row of the "
                     "batch's days whatever its method version. Prints per metric the method, range, batches, inputs, "
                     "rows written and deleted, excluded inputs by reason and flag counts (e.g. offset_assumed, "
-                    "tie_averaged, overlap_resolved). Activity is primary data and is not refreshed. "
+                    "tie_averaged, overlap_resolved). Metric activity rebuilds the Apple Health activity series; activity from a device export is primary data and stays as imported. "
                     "Progress goes to stderr, one timestamped line per step: a wait for a lock held by the worker "
                     "or another refresh, the range, each batch with the share done and the time so far, and a "
                     "summary per metric (names, days, counts and durations only); --quiet turns it off.",

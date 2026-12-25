@@ -89,7 +89,7 @@ def test_required_commands_exist():
     names = {c.full_name for c in cli.COMMANDS}
     assert {"db status", "db migrate", "config show", "subjects list", "subjects create", "subjects set-default",
             "subjects rename", "subjects set-timezone", "access list", "access grant", "access revoke",
-            "bundle export", "bundle verify", "bundle load", "bundle export-legacy", "docs cli"} <= names
+            "bundle export", "bundle verify", "bundle load", "docs cli"} <= names
 
 
 def test_help_for_a_command_runs():
@@ -104,7 +104,7 @@ def test_no_arguments_prints_usage_and_exits_2():
 
 def test_bundle_module_still_works():
     result = run_cli(["--help"], module="health_assist.bundle")
-    assert result.returncode == 0 and "export-legacy" in result.stdout
+    assert result.returncode == 0 and "verify" in result.stdout
 
 
 def test_cli_reports_unavailable_database(base_env):

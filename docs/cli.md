@@ -53,7 +53,7 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`access link-telegram`](#access-link-telegram) | Link a Telegram user to a subject for intake uploads and review cards. | health_web_write | yes |
 | [`access unlink-telegram`](#access-unlink-telegram) | Revoke a Telegram user's intake link (kept as revoked). | health_web_write | yes |
 | [`access telegram-links`](#access-telegram-links) | List Telegram users linked for intake. | health_web_read | no |
-| [`stats refresh`](#stats-refresh) | Rebuild derived wellbeing stats (sleep, weight, BP, heart rate, SpO2) of a subject. | health_stats_writer | yes |
+| [`stats refresh`](#stats-refresh) | Rebuild derived wellbeing stats (sleep, weight, BP, heart rate, SpO2, synced activity). | health_stats_writer | yes |
 | [`stats status`](#stats-status) | Show the derived wellbeing stats of a subject: rows, days, methods, last refresh. | health_web_read | no |
 | [`jobs list`](#jobs-list) | List jobs, newest first. | health_web_read | no |
 | [`jobs show`](#jobs-show) | Show one job with its audit events and result. | health_web_read | no |
@@ -71,7 +71,6 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`bundle export`](#bundle-export) | Write an encrypted backup bundle of a baseline database. | health_migrator | no |
 | [`bundle verify`](#bundle-verify) | Check a bundle's members against its manifest (no database). | none | no |
 | [`bundle load`](#bundle-load) | Load a verified bundle into an empty baseline database. | health_migrator | yes |
-| [`bundle export-legacy`](#bundle-export-legacy) | Export the legacy database (migrations 001-034) as a baseline bundle. | health_migrator (legacy database) | no |
 | [`backup create`](#backup-create) | Write an encrypted backup bundle, apply retention and record it. | health_migrator | yes |
 | [`backup list`](#backup-list) | Show the recorded backups, newest first, and whether each file is still on disk. | health_web_read | no |
 | [`secrets init`](#secrets-init) | Create the missing deployment secret files; never overwrites one. | none | no |
@@ -723,9 +722,9 @@ health-assist access telegram-links --all
 
 ### `stats refresh`
 
-Rebuild derived wellbeing stats (sleep, weight, BP, heart rate, SpO2) of a subject.
+Rebuild derived wellbeing stats (sleep, weight, BP, heart rate, SpO2, synced activity).
 
-Runs the refresh_wellbeing handler directly: per metric it takes the metric's advisory lock, walks the range (inclusive, or the subject's full history) in batches whose size adapts to the input volume, and in one committed transaction per batch replaces every derived row of the batch's days whatever its method version. Prints per metric the method, range, batches, inputs, rows written and deleted, excluded inputs by reason and flag counts (e.g. offset_assumed, tie_averaged, overlap_resolved). Activity is primary data and is not refreshed. Progress goes to stderr, one timestamped line per step: a wait for a lock held by the worker or another refresh, the range, each batch with the share done and the time so far, and a summary per metric (names, days, counts and durations only); --quiet turns it off.
+Runs the refresh_wellbeing handler directly: per metric it takes the metric's advisory lock, walks the range (inclusive, or the subject's full history) in batches whose size adapts to the input volume, and in one committed transaction per batch replaces every derived row of the batch's days whatever its method version. Prints per metric the method, range, batches, inputs, rows written and deleted, excluded inputs by reason and flag counts (e.g. offset_assumed, tie_averaged, overlap_resolved). Metric activity rebuilds the Apple Health activity series; activity from a device export is primary data and stays as imported. Progress goes to stderr, one timestamped line per step: a wait for a lock held by the worker or another refresh, the range, each batch with the share done and the time so far, and a summary per metric (names, days, counts and durations only); --quiet turns it off.
 
 - Login: health_stats_writer
 - Changes data: yes
@@ -737,7 +736,7 @@ health-assist stats refresh [options]
 | Argument | Description |
 |---|---|
 | `--subject KEY` | subject key (default: the default subject) |
-| `--metric METRIC` | metric to rebuild (default: all) (one of: all, sleep, weight, blood_pressure, heart_rate, spo2) (default: all) |
+| `--metric METRIC` | metric to rebuild (default: all) (one of: all, sleep, weight, blood_pressure, heart_rate, spo2, activity) (default: all) |
 | `--start YYYY-MM-DD` | first day (inclusive; with --end); without a range the full history is refreshed |
 | `--end YYYY-MM-DD` | last day (inclusive; with --start) |
 | `--quiet` | no progress lines (on stderr) |
@@ -828,7 +827,7 @@ health-assist jobs show 7b0c6a52-3f1e-4f2a-9d43-2f0d1f7a8e10
 
 Queue a job for the worker.
 
-Queues a job through ops.request_job() with the actor local:<operating-system user>. At most 4 jobs may be queued or running. The request is idempotent by --request-id. The worker (`jobs worker` or `jobs run-next`) runs it. Kinds: database_check (connectivity, schema state, counts), validate_clinical (generic structural checks, see `db check`), refresh_wellbeing (rebuild derived wellbeing stats of a subject; params metric all|sleep|weight|blood_pressure|heart_rate|spo2 and optional start/end; see `stats refresh`).
+Queues a job through ops.request_job() with the actor local:<operating-system user>. At most 4 jobs may be queued or running. The request is idempotent by --request-id. The worker (`jobs worker` or `jobs run-next`) runs it. Kinds: database_check (connectivity, schema state, counts), validate_clinical (generic structural checks, see `db check`), refresh_wellbeing (rebuild derived wellbeing stats of a subject; params metric all|sleep|weight|blood_pressure|heart_rate|spo2|activity and optional start/end; see `stats refresh`).
 
 - Login: health_web_write
 - Changes data: yes
@@ -880,7 +879,7 @@ health-assist jobs cancel 7b0c6a52-3f1e-4f2a-9d43-2f0d1f7a8e10 --reason 'request
 
 Run the oldest queued job (or one given job) and exit.
 
-Takes the worker lock (refuses with exit 1 when another worker holds it), marks jobs left running by a crashed worker as failed (worker_interrupted), runs one queued job and records its result. Exit status 0 when the job succeeded or nothing was queued, 1 when it failed. Kinds: database_check (connectivity, schema state, counts), validate_clinical (generic structural checks, see `db check`), refresh_wellbeing (rebuild derived wellbeing stats of a subject; params metric all|sleep|weight|blood_pressure|heart_rate|spo2 and optional start/end; see `stats refresh`).
+Takes the worker lock (refuses with exit 1 when another worker holds it), marks jobs left running by a crashed worker as failed (worker_interrupted), runs one queued job and records its result. Exit status 0 when the job succeeded or nothing was queued, 1 when it failed. Kinds: database_check (connectivity, schema state, counts), validate_clinical (generic structural checks, see `db check`), refresh_wellbeing (rebuild derived wellbeing stats of a subject; params metric all|sleep|weight|blood_pressure|heart_rate|spo2|activity and optional start/end; see `stats refresh`).
 
 - Login: health_stats_writer
 - Changes data: yes
@@ -1130,7 +1129,7 @@ health-assist bundle export [options]
 | `--pg-host PG_HOST` | host (default: libpq default / PGHOST) |
 | `--pg-port PG_PORT` | port |
 | `--pg-dbname PG_DBNAME` | database name |
-| `--pg-user PG_USER` | login (health_migrator for export-legacy and load) |
+| `--pg-user PG_USER` | login (health_migrator) |
 | `--pg-password-file FILE` | file holding the login password |
 | `--documents DIR` | evidence files to include (whole tree) |
 | `--secrets DIR` | directory holding the secret files named by --secret |
@@ -1189,7 +1188,7 @@ health-assist bundle load [options]
 | `--pg-host PG_HOST` | host (default: libpq default / PGHOST) |
 | `--pg-port PG_PORT` | port |
 | `--pg-dbname PG_DBNAME` | database name |
-| `--pg-user PG_USER` | login (health_migrator for export-legacy and load) |
+| `--pg-user PG_USER` | login (health_migrator) |
 | `--pg-password-file FILE` | file holding the login password |
 | `--files-out DIR` | where to write evidence files (created 0700) |
 | `--secrets-out DIR` | where to write secrets (created 0700) |
@@ -1199,39 +1198,6 @@ Examples:
 
 ```sh
 health-assist bundle load --bundle private/backup.bundle --password-file private/bundle.pw --files-out private/documents --secrets-out private/secrets
-```
-
-### `bundle export-legacy`
-
-Export the legacy database (migrations 001-034) as a baseline bundle.
-
-Connects to the legacy database, checks it is at migration 034, runs the preflight checks and maps every carried table to the baseline (docs/migration/legacy-mapping.md). Connection options are required (they name the legacy database). The bundle password is read from --password-file (mode 0600).
-
-- Login: health_migrator (legacy database)
-- Changes data: no
-
-```text
-health-assist bundle export-legacy [options]
-```
-
-| Argument | Description |
-|---|---|
-| `--dsn-env NAME` | environment variable holding a libpq connection string |
-| `--pg-host PG_HOST` | host (default: libpq default / PGHOST) |
-| `--pg-port PG_PORT` | port |
-| `--pg-dbname PG_DBNAME` | database name |
-| `--pg-user PG_USER` | login (health_migrator for export-legacy and load) |
-| `--pg-password-file FILE` | file holding the login password |
-| `--documents DIR` | evidence files to include (whole tree) |
-| `--secrets DIR` | directory holding the secret files named by --secret |
-| `--secret NAME ...` | secret file names to include |
-| `--output FILE` | bundle to create (never overwritten) (required) |
-| `--password-file FILE` | bundle password (mode 0600; trailing newline ignored) (required) |
-
-Examples:
-
-```sh
-health-assist bundle export-legacy --pg-host 127.0.0.1 --pg-port 5432 --pg-dbname health_assistant --pg-user health_migrator --pg-password-file private/legacy-migrator.pw --documents private/documents --output private/legacy.bundle --password-file private/bundle.pw
 ```
 
 ### `backup create`
@@ -1433,7 +1399,7 @@ HEALTH_AGENT_URL=http://127.0.0.1:8000 health-assist agent smoke
 
 Run the device ingest service for PulsHealth uploads (token-authenticated).
 
-Listens on HEALTH_DEVICE_INGEST_BIND_HOST:HEALTH_DEVICE_INGEST_BIND_PORT and accepts the Puls Sync Protocol v1: POST /v1/batches, GET /v1/capabilities and GET /healthz. Each phone sends the bearer token and X-User-ID of its connection (made in Admin › Device sync); the token is checked by its SHA-256. Valid batches are stored verbatim in device_sync.batches and committed before the answer; they are not yet imported into observations. It runs as health_device_ingest, which can only authenticate connections and store batches. One worker, no proxy headers, no access log; logs never contain values.
+Listens on HEALTH_DEVICE_INGEST_BIND_HOST:HEALTH_DEVICE_INGEST_BIND_PORT and accepts the Puls Sync Protocol v1: POST /v1/batches, GET /v1/capabilities and GET /healthz. Each phone sends the bearer token and X-User-ID of its connection (made in Admin › Device sync); the token is checked by its SHA-256. Valid batches are stored verbatim in device_sync.batches and committed before the answer; the job worker imports them into wellbeing data. It runs as health_device_ingest, which can only authenticate connections and store batches. One worker, no proxy headers, no access log; logs never contain values.
 
 - Login: health_device_ingest
 - Changes data: yes
@@ -1452,7 +1418,7 @@ health-assist device-sync serve
 
 Import stored device sync batches into wellbeing data now (the worker does it when idle).
 
-Imports every stored PulsHealth batch not yet imported, oldest first: samples become source records and wellbeing observations (ingest apple_health_sync), newer Apple Health versions of a measurement and deletions mark older observations as not preferred, then the changed days are rebuilt (sleep, weight, heart rate, SpO2, blood pressure refresh and the Apple Health activity series). A batch that cannot be read is recorded as failed and skipped. Safe to run while the worker runs (shared locks). Progress goes to stderr, one timestamped line per batch and rebuild step (batch ids, counts, days; never values); --quiet turns it off.
+Imports every stored PulsHealth batch not yet imported, oldest first: samples become source records and wellbeing observations (ingest apple_health_sync), newer Apple Health versions of a measurement and deletions mark older observations as not preferred, then the changed days are rebuilt (sleep, weight, heart rate, SpO2, blood pressure refresh and the Apple Health activity series). Days left over from an interrupted run are rebuilt too. A batch that cannot be read or stored is recorded as failed and skipped; --retry-failed tries those again. Safe to run while the worker runs (shared locks). Progress goes to stderr, one timestamped line per batch and rebuild step (batch ids, counts, days; never values); --quiet turns it off.
 
 - Login: health_stats_writer
 - Changes data: yes
@@ -1463,6 +1429,7 @@ health-assist device-sync import [options]
 
 | Argument | Description |
 |---|---|
+| `--retry-failed` | also try the batches recorded as failed again (e.g. after an update) |
 | `--limit LIMIT` | at most this many batches in this run (default 1000) (default: 1000) |
 | `--quiet` | no progress lines (on stderr) |
 
@@ -1470,6 +1437,7 @@ Examples:
 
 ```sh
 health-assist device-sync import
+health-assist device-sync import --retry-failed
 ```
 
 ### `device-sync import-archive`

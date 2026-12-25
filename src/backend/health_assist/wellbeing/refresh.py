@@ -20,7 +20,8 @@ table has them, ``utc_offset_minutes``/``offset_assumed`` (common.py). The conne
 must be a ``health_stats_writer`` connection; the function commits per batch.
 
 Metric modules (sleep.py, weight.py, blood_pressure.py, heart_rate.py, spo2.py) provide a
-``SPEC`` with ``load``, ``derive`` and ``write``.
+``SPEC`` with ``load``, ``derive`` and ``write``. The metric ``activity`` rebuilds the Apple
+Health activity series instead (device_sync/activity.py), with the same report.
 """
 
 from __future__ import annotations
@@ -253,6 +254,15 @@ def refresh_metric(conn: psycopg.Connection, subject: str, spec: MetricSpec, sta
             conn.commit()
 
 
+def refresh_one(conn: psycopg.Connection, subject: str, name: str, start: date | None = None,
+                end: date | None = None, progress: Callable[[str], None] | None = None) -> dict:
+    """Refresh one of REFRESH_METRICS; returns its report."""
+    if name == "activity":
+        from ..device_sync import activity
+        return activity.rebuild(conn, subject, start, end, progress)
+    return refresh_metric(conn, subject, specs()[name], start, end, progress)
+
+
 def refresh(conn: psycopg.Connection, subject: str, metric: str = "all", start: date | None = None,
             end: date | None = None, progress: Callable[[str], None] | None = None) -> dict:
     """Refresh ``metric`` (``all`` or one of REFRESH_METRICS) for ``subject``; ``start``/``end``
@@ -261,8 +271,7 @@ def refresh(conn: psycopg.Connection, subject: str, metric: str = "all", start: 
     names = metrics_for(metric)
     start, end = check_range(start, end)
     home_zone(conn, subject)  # fail early for an unknown subject
-    available = specs()
-    reports = {name: refresh_metric(conn, subject, available[name], start, end, progress) for name in names}
+    reports = {name: refresh_one(conn, subject, name, start, end, progress) for name in names}
     return {"subject": subject, "metric": metric, "start": start, "end": end, "metrics": reports}
 
 

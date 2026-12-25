@@ -19,7 +19,7 @@ def add_connection_arguments(parser):
     group.add_argument("--pg-host", help="host (default: libpq default / PGHOST)")
     group.add_argument("--pg-port", type=int, help="port")
     group.add_argument("--pg-dbname", help="database name")
-    group.add_argument("--pg-user", help="login (health_migrator for export-legacy and load)")
+    group.add_argument("--pg-user", help="login (health_migrator)")
     group.add_argument("--pg-password-file", metavar="FILE", help="file holding the login password")
 
 

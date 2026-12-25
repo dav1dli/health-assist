@@ -275,7 +275,8 @@ Apple Health data (heart rate, sleep, weight, steps, energy, …, written there 
 scale apps and the phone) reaches Health Assist through the PulsHealth app and the
 `device-ingest` service ([components/device-ingest.md](components/device-ingest.md)). The phone
 uploads over Tailscale to a separate proxy listener; nothing new is exposed to the LAN beyond
-that listener's allowlist. Batches are stored, not yet imported into wellbeing data.
+that listener's allowlist. The job worker imports the stored batches
+into wellbeing data.
 
 1. The Tailscale certificate of §7.1 (the phone checks it). In `.env`:
 
@@ -421,6 +422,20 @@ docker compose build
 docker compose run --rm tools db migrate      # applies new numbered schema files
 docker compose up -d                          # recreates only services whose image or settings changed
 docker compose run --rm tools db status
+```
+
+Instead of building, the host can pull the image that GitHub built from `main` after every suite
+passed (`.github/workflows/tests.yml`). Set it once in `.env`; the checkout is still needed for the
+Compose, nginx and Hermes files, so use the image of the commit that is checked out:
+
+```sh
+# host: .env   (OWNER/REPOSITORY in lower case; sha-<first 12 characters of the commit>, or main)
+HEALTH_IMAGE=ghcr.io/OWNER/REPOSITORY:main
+# host: update
+git pull
+docker compose pull web
+docker compose run --rm tools db migrate
+docker compose up -d --no-build
 ```
 
 Take a backup before migrating. `docker compose up -d` leaves unchanged services running; a

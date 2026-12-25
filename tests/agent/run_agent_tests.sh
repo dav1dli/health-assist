@@ -12,7 +12,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 PREFIX=${HEALTH_TEST_CONTAINER_PREFIX:-ha-agent-test}
 RUNNER=$PREFIX-runner
 
-cleanup() { docker rm -f "$RUNNER" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -fv "$RUNNER" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 cleanup
 

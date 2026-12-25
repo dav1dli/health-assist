@@ -106,6 +106,7 @@ const FLAG_TEXT: Record<string, string> = {
   tie_resolved: 'tie resolved — the later-recorded value was used',
   offset_assumed: 'time zone assumed — the source had no offset; the home time zone was used',
   split_at_midnight: 'split at midnight — an interval was divided between two days',
+  paired_by_time: 'paired by time — the source recorded systolic and diastolic as separate samples with the same time',
   sessions_from_stages: 'sessions from stages — the source recorded stages only; stages less than an hour apart form one session',
 };
 

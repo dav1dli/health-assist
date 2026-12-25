@@ -15,7 +15,6 @@ Backups and secrets: [../components/bundles-and-backups.md](../components/bundle
 | Backup | running database | `backup create` (wraps `bundle export`) |
 | Restore after loss of a host | backup bundle | `bundle load` into an empty database (through `src/scripts/bootstrap.sh --bundle`) |
 | Move to another host | running database | `bundle export`, then `bundle load` on the new host |
-| Migration from the legacy app (temporary) | legacy database | `bundle export-legacy`, then `bundle load` (§3.5) |
 
 ## 2. Format
 
@@ -42,7 +41,7 @@ manifest. Table member names are schema names, which are public.
 | `format` | `health-assist-bundle-v1` |
 | `schema` | `001_baseline` |
 | `created_at` | UTC time, ISO 8601 |
-| `source` | `health-assist` (`export`) or `legacy-034` (`export-legacy`) |
+| `source` | `health-assist`, or `legacy-034` for a bundle of the retired legacy app (still loadable, no longer written) |
 | `subjects` | Subject keys in the bundle |
 | `tables` | `name`, `columns`, `rows`, `member`, `sha256`, `bytes` |
 | `files` | `path` (relative), `member`, `sha256`, `bytes` |
@@ -85,19 +84,19 @@ docker compose run --rm tools bundle verify --bundle /backups/<file> --password-
 | Option | Commands | Meaning |
 |---|---|---|
 | `--password-file FILE` | all | Bundle password (§6.1) |
-| `--output FILE` | `export`, `export-legacy` | Bundle to create; never overwritten |
-| `--documents DIR` | `export`, `export-legacy` | Evidence files to include (whole tree) |
-| `--secrets DIR`, `--secret NAME…` | `export`, `export-legacy` | Secret files to include, by name |
+| `--output FILE` | `export` | Bundle to create; never overwritten |
+| `--documents DIR` | `export` | Evidence files to include (whole tree) |
+| `--secrets DIR`, `--secret NAME…` | `export` | Secret files to include, by name |
 | `--bundle FILE` | `verify`, `load` | Bundle to read |
 | `--files-out DIR` | `load` | Where evidence files are written (required when the bundle has files) |
 | `--secrets-out DIR` | `load` | Where secrets are written (required when the bundle has secrets) |
 | `--target-subject KEY` | `load` | Subject for a bundle without `health.subjects` (default: the target's default subject) |
-| `--dsn-env NAME` or `--pg-host`, `--pg-port`, `--pg-dbname`, `--pg-user`, `--pg-password-file` | `export`, `export-legacy`, `load` | Database connection |
+| `--dsn-env NAME` or `--pg-host`, `--pg-port`, `--pg-dbname`, `--pg-user`, `--pg-password-file` | `export`, `load` | Database connection |
 
 For `export` and `load`, connection options not given default to the configured database
 (`HEALTH_DB_HOST`, `HEALTH_DB_PORT`, `HEALTH_DB_NAME`) as `health_migrator` with
 `HEALTH_DB_MIGRATOR_PASSWORD_FILE` ([../configuration.md](../configuration.md)).
-`export-legacy` always needs explicit connection options. The connection string and
+The connection string and
 passwords are never printed. Each session lifts the statement and idle timeouts.
 
 ### 3.2 `bundle export`
@@ -118,18 +117,7 @@ SHA-256 of every member. Prints counts only, never contents.
 Verifies the bundle, then loads it into an empty database as `health_migrator` (§5).
 Prints a reminder that the derived wellbeing tables are empty (§4.3).
 
-### 3.5 `bundle export-legacy`
-
-Exists only for the one-time migration from the legacy app. It connects to the legacy
-database, checks that it is at migration `034_*`, runs preflight checks for rows that
-would break a baseline rule, then streams one mapping `SELECT` per carried table
-(`bundle/legacy_mapping.py`). The legacy subject `local` is written as `default`. The
-result is a normal `001_baseline` bundle (`source: legacy-034`). Runbook:
-[../migration/README.md](../migration/README.md); table mapping:
-[../migration/legacy-mapping.md](../migration/legacy-mapping.md). Both documents are
-temporary and go away with the legacy app.
-
-### 3.6 Exit status
+### 3.5 Exit status
 
 | Status | Meaning |
 |---|---|
@@ -167,7 +155,7 @@ Secrets are the files named by `--secret`; `backup create` carries the set liste
 | Case | Behaviour |
 |---|---|
 | `export` from a database without the table | Omitted from the manifest; the progress output says so |
-| `export` from a database with the table, `export-legacy` | Written as usual |
+| `export` from a database with the table | Written as usual |
 | `load` into a database without the table, member empty | Skipped (`empty, removed by 003_…; skipped`) |
 | `load` into a database without the table, member has rows | Refused before anything is written |
 | `load` of a bundle without the member into a database with the table | Table stays empty |
@@ -183,7 +171,6 @@ Any other table missing from the target is an error (schema not applied).
 |---|---|
 | `export` from a database with the tables | Written as usual |
 | `export` from a database before `007` | Omitted from the manifest; the progress output says so |
-| `export-legacy` | Never written (the legacy database has no such tables) |
 | `load` of a bundle without the members | Tables stay empty |
 | `load` into a database before `007`, member empty | Skipped (`empty, added by 007_…, not applied in the target; skipped`) |
 | `load` into a database before `007`, member has rows | Refused before anything is written: migrate the target first |
@@ -278,7 +265,6 @@ output path that would resolve outside `--files-out` or `--secrets-out`.
 |---|---|
 | Export error, Ctrl-C, SIGTERM, SIGHUP | Partial file removed; no output |
 | Database has an unclassified migration (`export`) | Refused before writing |
-| Legacy row violates a baseline rule (`export-legacy`) | Preflight report (table, rule, row count); nothing written |
 | Wrong password, tampered, truncated, missing or extra member | `verify` and `load` fail before touching the database |
 | Output file exists with different content (`load`) | Refused before any database work |
 | Target not empty, column mismatch, constraint violation, count mismatch | Transaction rolled back; files and directories written by this run removed |

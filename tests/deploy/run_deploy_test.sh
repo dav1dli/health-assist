@@ -61,7 +61,7 @@ remove_project() {  # remove_project <project name> <project dir>
             down -v --remove-orphans --timeout 5 >/dev/null 2>&1) || true
     fi
     # Anything left with the project label (one-off run containers), then its volumes and networks.
-    docker ps -aq --filter "label=com.docker.compose.project=$1" | xargs -r docker rm -f >/dev/null 2>&1 || true
+    docker ps -aq --filter "label=com.docker.compose.project=$1" | xargs -r docker rm -fv >/dev/null 2>&1 || true
     docker volume ls -q --filter "label=com.docker.compose.project=$1" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
     docker network ls -q --filter "label=com.docker.compose.project=$1" | xargs -r docker network rm >/dev/null 2>&1 || true
 }
@@ -370,7 +370,7 @@ if grep -q "Synthetic report $RAND" "$NEWEST" || grep -q "reader@example.com" "$
     fail "plaintext found in the backup"
 fi
 ok "no plaintext in the backup"
-expect "backup file mode" 600 "$(stat -f %Lp "$NEWEST" 2>/dev/null || stat -c %a "$NEWEST")"
+expect "backup file mode" 600 "$(stat -c %a "$NEWEST" 2>/dev/null || stat -f %Lp "$NEWEST")"
 body=$("${CURL[@]}" -u "admin:$ADMIN_PASSWORD" "$ADMIN/api/admin/system-status")
 expect "Operations shows the last backup" "ok:$(basename "$NEWEST")" "$(echo "$body" | json 'd["backup"]["status"] + ":" + d["backup"]["file_name"]')"
 expect "backup hash" "$(shasum -a 256 "$NEWEST" | cut -c1-64)" "$(echo "$body" | json 'd["backup"]["sha256"]')"
