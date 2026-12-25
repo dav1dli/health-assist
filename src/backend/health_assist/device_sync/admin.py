@@ -39,7 +39,6 @@ FULL_TYPES = FREE_TYPES + (
     "HKQuantityTypeIdentifierBodyFatPercentage",
     "HKQuantityTypeIdentifierLeanBodyMass",
     "HKQuantityTypeIdentifierWaistCircumference",
-    "HKQuantityTypeIdentifierAppleExerciseTime",
     "HKWorkoutTypeIdentifier",
 )
 TIER_TYPES = {"free": FREE_TYPES, "full": FULL_TYPES}

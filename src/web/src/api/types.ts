@@ -19,8 +19,8 @@ export type LatestLab = {
 export type RecentDocument = { document_id: number; filename: string; kind: string; date: string; imported_at: string; source: string; domain: 'clinical' };
 type Provenance = { date: string; source_key: string; source?: string; device_code?: string; flags?: string[]; domain: 'wellbeing' };
 export type ActivityRing = { value: Decimal | null; unit: string; goal: number | null };
-export type ActivityDay = { date: string; source_key: string | null; domain: 'wellbeing'; move: ActivityRing; exercise: ActivityRing; steps: ActivityRing } | null;
-export type Goals = { move: number; steps: number; exercise: null; is_default: boolean; revision: number };
+export type ActivityDay = { date: string; source_key: string | null; domain: 'wellbeing'; move: ActivityRing; steps: ActivityRing } | null;
+export type Goals = { move: number; steps: number; is_default: boolean; revision: number };
 export type BodyValue = { value: Decimal; unit: string; date: string; origin: string; source: string; source_key: string; observation_id: number; domain: 'wellbeing' } | null;
 export type Overview = {
   subject: string | null;
@@ -164,11 +164,11 @@ export type SampleView = ViewBase & {
   day: SampleDay | null;
 };
 export type HourBucket = { bucket_start: string; end_at: string; utc_offset_minutes: number; offset_assumed: boolean; value_num: Decimal | null; flags: string[]; local_time: string };
-export type ActivityBucket = { total: Decimal | null; average: Decimal | null; observed_days: number; unavailable_days: number };
+export type ActivityBucket = { total: Decimal | null; average: Decimal | null; observed_days: number; unavailable_days: number; workouts?: number };
 export type Workout = {
   workout_key: string; activity: string; start_at: string; end_at: string; utc_offset_minutes: number; offset_assumed: boolean;
   duration_ms: number | null; calories_kcal: Decimal | null; steps: number | null; distance_m: Decimal | null;
-  average_pulse: Decimal | null; flags: string[];
+  average_pulse: Decimal | null; pulse_basis?: string | null; flags: string[];
 };
 export type ActivityDayDetail = {
   day: string; source_key: string | null;
@@ -176,8 +176,9 @@ export type ActivityDayDetail = {
   workouts: Workout[]; reported_workouts?: number; hidden_workouts?: number; next_workout?: string | null; goals?: Goals;
 };
 export type ActivitySeries = Series<ActivityBucket> & {
-  metric: string; unit: string; goal: number | null; goal_is_default?: boolean;
-  summary: { total: Decimal | null; observed_days: number; unavailable_days: number; average: Decimal | null } | null;
+  metric: string; unit: string; goal: number | null; goal_is_default?: boolean | null;
+  summary: { total?: Decimal | null; observed_days: number; unavailable_days?: number; average?: Decimal | null;
+    workouts?: number; duration_ms?: Decimal | null } | null;
   breakdown: { activity: string; workouts: number; duration_ms: Decimal | null; percentage: Decimal | null }[];
   hourly_complete: boolean | null; hourly_total?: Decimal | null; day_total?: Decimal | null; source_key?: string | null;
 };

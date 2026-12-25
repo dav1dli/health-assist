@@ -1,4 +1,4 @@
-"""Apple Health activity series: steps, move (active energy) and exercise from synced samples.
+"""Apple Health activity series: steps, move (active energy), exercise and workouts from synced samples.
 
 Rebuilt from the preferred ``activity.*`` observations of ingest ``apple_health_sync`` (never
 from the Huawei export rows, which stay as imported). One series per (device, source app), so
@@ -12,16 +12,25 @@ the iPhone and the watch app are never summed (wellbeing.md §4.8):
 * ``activity_hours`` holds the hour sums (``record_id``: the first contributing record),
   ``activity_days`` the day sums. No evidence links per sample: the contributing records are
   the preferred observations of the series in that hour. Method ``apple-health-sync-v1``.
+* A workout (observation ``activity.workout``, details in its record's payload) becomes one row
+  of ``activity_workouts`` on the local day it starts: type, active time (pauses excluded),
+  energy and distance as reported. Its key comes from the sync identifier, so it survives the
+  source app rewriting the workout.
 * A rebuild replaces the rows of its days for every Apple Health series of the subject.
 """
 
 from __future__ import annotations
 
+import json
+import math
+import re
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from ..wellbeing.common import MAX_DAY, MIN_DAY, source_key, zone_offset_minutes
+from psycopg.types.json import Jsonb
+
+from ..wellbeing.common import MAX_DAY, MIN_DAY, digest, source_key, zone_offset_minutes
 from ..wellbeing.refresh import check_range, home_zone
 
 METHOD = "apple-health-sync-v1"
@@ -29,6 +38,9 @@ METRICS = {"activity.steps": ("steps", "count"), "activity.move": ("move", "kcal
            "activity.exercise": ("exercise", "min")}
 QUANTUM = {"steps": Decimal(1), "move": Decimal("0.001"), "exercise": Decimal("0.001")}
 CHUNK_DAYS = 31
+WORKOUT = "activity.workout"
+WORKOUT_NAME = re.compile(r"[a-z][a-z0-9_]{0,59}")
+RAW_BYTES_MAX = 60000
 HOUR = timedelta(hours=1)
 
 
@@ -78,8 +90,7 @@ def derive(rows: list[dict], zone: str, start: date, end: date) -> dict:
         if row["unit"] != unit or row["value_num"] is None or row["value_num"] < 0:
             excluded += 1
             continue
-        key = source_key("activity", ingest_source="apple_health_sync", device_code=row["device_code"],
-                         source_code=row["source_code"])
+        key = _series_key(row)
         sources[key] = (row["device_code"], row["source_code"])
         value = Decimal(row["value_num"])
         if metric == "steps":
@@ -101,6 +112,88 @@ def derive(rows: list[dict], zone: str, start: date, end: date) -> dict:
             "value": Decimal(0)})
         day["value"] += item["value"]
     return {"sources": sources, "hours": list(hours.values()), "days": list(days.values()), "excluded": excluded}
+
+
+def _series_key(row: dict) -> str:
+    return source_key("activity", ingest_source="apple_health_sync", device_code=row["device_code"],
+                      source_code=row["source_code"])
+
+
+def _reported(value, maximum: float) -> Decimal | None:
+    """A reported number within [0, maximum], else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or not 0 <= value <= maximum:
+        return None
+    return Decimal(repr(value))
+
+
+def derive_workouts(rows: list[dict], zone: str, start: date, end: date) -> list[dict]:
+    """``activity_workouts`` rows of the workouts starting on local days in [start, end]."""
+    result = []
+    for row in rows:
+        detail = row["workout"] if isinstance(row["workout"], dict) else {}
+        offset = zone_offset_minutes(zone, row["start_at"])
+        day = (row["start_at"].astimezone(timezone.utc) + timedelta(minutes=offset)).date()
+        if not start <= day <= end:
+            continue
+        name = str(row["value_text"] or "")
+        seconds = _reported(detail.get("duration"), 10 ** 8)
+        statistics = detail.get("statisticsDetail") if isinstance(detail.get("statisticsDetail"), dict) else {}
+        pulse = statistics.get("HKQuantityTypeIdentifierHeartRate")
+        pulse = _reported(pulse.get("avg"), 1000) if isinstance(pulse, dict) else None
+        raw = {key: value for key, value in detail.items() if key not in ("events", "activities")}
+        if len(json.dumps(raw).encode()) > RAW_BYTES_MAX:
+            raw = {key: value for key, value in raw.items() if not isinstance(value, (dict, list))}
+        result.append({
+            "source_key": _series_key(row), "device_code": row["device_code"], "source_code": row["source_code"],
+            "workout_key": digest({"workout": row["native_id"] or row["record_key"].lower(),
+                                   "source": row["source_code"]}),
+            "day": day, "start_at": row["start_at"], "end_at": row["end_at"] or row["start_at"], "offset": offset,
+            "activity": name if WORKOUT_NAME.fullmatch(name) else "other",
+            "duration_ms": int(seconds * 1000) if seconds is not None else None,
+            "calories": _reported(detail.get("totalEnergyKcal"), 10 ** 12),
+            "distance": _reported(detail.get("totalDistanceMeters"), 10 ** 12),
+            "pulse": pulse or None, "raw": raw, "record_id": row["record_id"]})
+    return result
+
+
+def _load_workouts(conn, subject: str, start: date, end: date) -> list[dict]:
+    low = datetime.combine(start - timedelta(days=1), datetime.min.time(), timezone.utc)
+    high = datetime.combine(end + timedelta(days=2), datetime.min.time(), timezone.utc)
+    return conn.execute(
+        """SELECT DISTINCT ON (o.id) o.id, o.value_text, o.start_at, o.end_at, o.device_code, o.source_code,
+                  r.id AS record_id, r.record_key, r.native_id, r.payload -> 'workout' AS workout
+             FROM health.observations o
+             JOIN health.observation_sources os ON os.observation_id = o.id
+             JOIN health.source_records r ON r.id = os.record_id
+            WHERE o.subject_key = %s AND o.ingest_source = 'apple_health_sync' AND o.evidence_domain = 'wellbeing'
+              AND o.is_preferred AND o.quality_status = 'valid' AND o.metric = %s
+              AND o.start_at >= %s AND o.start_at < %s
+              AND o.device_code IS NOT NULL AND o.source_code IS NOT NULL
+            ORDER BY o.id, r.id""", (subject, WORKOUT, low, high)).fetchall()
+
+
+def _write_workouts(conn, subject: str, start: date, end: date, workouts: list[dict]) -> int:
+    """Replace the synced workouts of the days; returns how many rows were removed."""
+    deleted = conn.execute(
+        """DELETE FROM wellbeing.activity_workouts t WHERE t.subject_key = %s AND t.day BETWEEN %s AND %s
+              AND t.source_key IN (SELECT s.source_key FROM wellbeing.activity_sources s
+                                    WHERE s.subject_key = %s AND s.method_version = %s)""",
+        (subject, start, end, subject, METHOD)).rowcount
+    with conn.cursor() as cur:
+        cur.executemany(
+            """INSERT INTO wellbeing.activity_sources (subject_key, source_key, device_code, source_code,
+                   method_version, unit_basis) VALUES (%s, %s, %s, %s, %s, 'source') ON CONFLICT DO NOTHING""",
+            [(subject, w["source_key"], w["device_code"], w["source_code"], METHOD) for w in workouts])
+        cur.executemany(
+            """INSERT INTO wellbeing.activity_workouts (subject_key, source_key, workout_key, day, start_at, end_at,
+                   utc_offset_minutes, offset_assumed, activity, duration_ms, calories_kcal, distance_m,
+                   average_pulse, raw_values, record_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, true, %s, %s, %s, %s, %s, %s, %s)""",
+            [(subject, w["source_key"], w["workout_key"], w["day"], w["start_at"], w["end_at"], w["offset"],
+              w["activity"], w["duration_ms"], w["calories"], w["distance"], w["pulse"], Jsonb(w["raw"]),
+              w["record_id"]) for w in workouts])
+    return deleted
 
 
 def _load(conn, subject: str, start: date, end: date) -> list[dict]:
@@ -149,10 +242,13 @@ def _history(conn, subject: str) -> tuple[date, date] | None:
     for query, params in (
             ("SELECT min(start_at)::date - 1 AS low, max(coalesce(end_at, start_at))::date + 1 AS high "
              "FROM health.observations WHERE subject_key = %s AND metric = ANY(%s) "
-             "AND ingest_source = 'apple_health_sync'", (subject, list(METRICS))),
+             "AND ingest_source = 'apple_health_sync'", (subject, [*METRICS, WORKOUT])),
             ("SELECT min(d.day) AS low, max(d.day) AS high FROM wellbeing.activity_days d "
              "JOIN wellbeing.activity_sources s USING (subject_key, source_key) "
-             "WHERE d.subject_key = %s AND s.method_version = %s", (subject, METHOD))):
+             "WHERE d.subject_key = %s AND s.method_version = %s", (subject, METHOD)),
+            ("SELECT min(w.day) AS low, max(w.day) AS high FROM wellbeing.activity_workouts w "
+             "JOIN wellbeing.activity_sources s USING (subject_key, source_key) "
+             "WHERE w.subject_key = %s AND s.method_version = %s", (subject, METHOD))):
         row = conn.execute(query, params).fetchone()
         if row["low"] is not None:
             low = row["low"] if low is None else min(low, row["low"])
@@ -186,8 +282,12 @@ def rebuild(conn, subject: str, start: date | None = None, end: date | None = No
             rows = _load(conn, subject, cursor, chunk_end)
             derived = derive(rows, zone, cursor, chunk_end)
             deleted, written = _write(conn, subject, cursor, chunk_end, derived)
+            workout_rows = _load_workouts(conn, subject, cursor, chunk_end)
+            workouts = derive_workouts(workout_rows, zone, cursor, chunk_end)
+            deleted += _write_workouts(conn, subject, cursor, chunk_end, workouts)
+            written += len(workouts)
         report["batches"] += 1
-        report["inputs"] += len(rows)
+        report["inputs"] += len(rows) + len(workout_rows)
         report["rows_written"] += written
         report["rows_deleted"] += deleted
         excluded += derived["excluded"]

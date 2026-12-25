@@ -50,6 +50,7 @@ and source codes, raw payload; raw value, raw unit, unit status, quality status,
 | `ecg.mean_heart_rate`, `heart_rate.resting`, `heart_rate.dynamic` | BP pulse; heart rate |
 | `oxygen_saturation` | SpO₂ |
 | `activity.steps` (count), `activity.move` (kcal, active energy), `activity.exercise` (min) | Apple Health activity samples, summed into the activity series (§4.8); not read directly |
+| `activity.workout` (value text: the type) | Synced workouts, source of `activity_workouts` (§4.8) |
 
 ### 2.3 Derived and primary tables
 
@@ -67,7 +68,7 @@ imported by the job worker whenever no job is queued, oldest first, or at once w
 | Rule | Detail |
 |---|---|
 | Provenance | One source file per batch (`device-sync/<connection>/<batch id>`, kind `PulsHealth batch`, the batch's hash and size). One source record per sample: record key = Apple Health UUID, `native_id` = `HKMetadataKeySyncIdentifier`, `record_version` = `HKMetadataKeySyncVersion`, `source_code` = the writing app's bundle id, `device_code` = `Apple Health` or `Apple Health/<model>` (never the device's name), payload = the sample without the fields kept in columns |
-| Observations | Heart rate → `heart_rate.dynamic`, resting heart rate → `heart_rate.resting`, SpO₂ → `oxygen_saturation`, body mass → `body_weight`, body fat → `body_composition.fat_percentage`, waist → `body_composition.waist_circumference`, BP → `blood_pressure.systolic`/`diastolic`, steps, active energy and exercise time → `activity.*`; sleep: in bed → `sleep.session`, stages → `sleep.stage` with the HealthKit value name. Other types (workouts, lean body mass) are kept as records only. Origin `device`, quality `valid` |
+| Observations | Heart rate → `heart_rate.dynamic`, resting heart rate → `heart_rate.resting`, SpO₂ → `oxygen_saturation`, body mass → `body_weight`, body fat → `body_composition.fat_percentage`, waist → `body_composition.waist_circumference`, BP → `blood_pressure.systolic`/`diastolic`, steps, active energy and exercise time → `activity.*`; sleep: in bed → `sleep.session`, stages → `sleep.stage` with the HealthKit value name. Workout → `activity.workout` (value text = its type). Other types (lean body mass) are kept as records only. Origin `device`, quality `valid` |
 | Units | A known raw unit (`count/min`, `kg`, `%`, `kcal`, `count`, `min`, `cm`, `mmHg`) becomes the canonical unit, confirmed; no unit → canonical, unverified; any other unit is kept as reported and the derivation excludes it. A `%` value ≤ 1 (HealthKit fractions) is multiplied by 100 and flagged `converted: fraction_to_percent` |
 | Time | UTC instants; no offset is stored because PulsHealth reports the phone's zone at sync time, so derived rows use the home time zone (`offset_assumed`) |
 | One measurement | The same Apple Health UUID is stored once per subject (semantic key), however often it is sent. Apple Health replaces a measurement by writing a new UUID with a higher sync version: per (source app, sample type, sync identifier) only the highest version stays preferred (a scale app may give the weight, body fat and BMI samples of one weigh-in the same identifier), the others get `is_preferred = false` and flag `superseded` |
@@ -341,13 +342,15 @@ report `method: "activity-v1"`.
 
 | Topic | Rule |
 |---|---|
-| Rings | `activity_days`: `move` (kcal), `exercise` (min), `steps` (count) per series and day. `value_num` is NULL with an `unavailable_reason` when the source had no usable value. |
-| Goals | From the profile (§5); defaults when unset. Move and steps only; exercise has no goal. The current goal applies to every date. |
+| Rings | `activity_days`: `move` (kcal) and `steps` (count) per series and day. Exercise minutes of old exports stay stored but are not read: Apple Health has no such value from other apps, and workouts cover both sources. `value_num` is NULL with an `unavailable_reason` when the source had no usable value. |
+| Goals | From the profile (§5); defaults when unset. Move and steps only. The current goal applies to every date. |
 | Hours | `activity_hours`: up to 26 hourly buckets for one local day. `hourly_complete` is true when the buckets are contiguous from local 00:00 to the next local 00:00 and the list is not truncated; `partial` hour flags do not matter. `hourly_conflict` reports overlapping hours. `hourly_total` and `day_total` are reported side by side. |
-| Workouts | Workouts shorter than 2 minutes are hidden from lists and counted as `hidden_workouts`; a NULL duration counts as reported. The breakdown gives workouts, duration and duration share per activity for the period's dominant source. |
-| Workout heart rate | Stored as `[epoch_ms, bpm]` pairs. Reads return `{t, bpm}` with `t` = seconds since the workout start. Entries that are not a pair of numbers with 0 < bpm ≤ 1000 are skipped and counted in `excluded`. At most 5000 samples (`truncated`). `maximum_pulse` comes from the raw `summaryData.maxHeartRate` when it is an integer in 1..1000. |
+| Workouts | Workouts shorter than 2 minutes are hidden from lists and counted as `hidden_workouts`; a NULL duration counts as reported. The breakdown gives workouts, duration and duration share per type, per day from the source the workout series uses. |
+| Workout series | Metric `workouts`: number of workouts and active minutes (pauses excluded) per bucket, from the view `workout_days`; no goal. The auto source is chosen per day: most workouts, then the longest time, so a workout recorded by two apps counts once. Year and longer show monthly totals |
+| Synced workouts | One row per preferred `activity.workout` observation, on the local day it starts (home time zone, `offset_assumed`): type, `duration`, `totalEnergyKcal` and `totalDistanceMeters` as reported; numbers that are missing, negative or not finite stay NULL. The key comes from the source app and its sync identifier, so it survives a rewrite by the app. GPS routes are never stored |
+| Workout heart rate | Stored as `[epoch_ms, bpm]` pairs. Reads return `{t, bpm}` with `t` = seconds since the workout start. Entries that are not a pair of numbers with 0 < bpm ≤ 1000 are skipped and counted in `excluded`. At most 5000 samples (`truncated`). A synced workout has no curve or pulse of its own: samples, average (unweighted mean) and maximum come from the same app's `heart_rate.dynamic` samples between its start and end, read at request time and marked `pulse_basis: heart_rate_samples`. `maximum_pulse` comes from the raw `summaryData.maxHeartRate` when it is an integer in 1..1000. |
 | Flags | Informational; never hide a value. |
-| Apple Health series | Rebuilt by the import (`device_sync/activity.py`) from the preferred `activity.*` observations, one series per (device, source app): each sample split at local hour boundaries by duration (the last piece takes the rounding remainder; steps stay whole), local time from the home time zone (`offset_assumed` on hours), hour sums in `activity_hours`, day sums in `activity_days`. An hour names its first contributing record (`record_id`); there are no evidence links per sample, as the preferred observations of the series in that hour are the contributing ones. A rebuild replaces only Apple Health series rows. No workouts. |
+| Apple Health series | Rebuilt by the import (`device_sync/activity.py`) from the preferred `activity.*` observations, one series per (device, source app): each sample split at local hour boundaries by duration (the last piece takes the rounding remainder; steps stay whole), local time from the home time zone (`offset_assumed` on hours), hour sums in `activity_hours`, day sums in `activity_days`. An hour names its first contributing record (`record_id`); there are no evidence links per sample, as the preferred observations of the series in that hour are the contributing ones. A rebuild replaces only Apple Health series rows, workouts included. |
 
 ## 5. Profile
 
@@ -472,7 +475,7 @@ method change.
 | GET `heart-rate/series` | series parameters | Per bucket: min, max, sample mean, samples; `resting` buckets of the same range (auto source) |
 | GET `heart-rate/day` | `day`, `source` | Day summary, ≤ 2000 samples, the day's resting heart rate (source with most samples) |
 | GET `spo2/series`, `spo2/day` | as heart rate | Same shape; samples with offsets |
-| GET `activity/series` | `start`, `end`, `metric` move/exercise/steps, `resolution` hour/day/week/month, `source` | Buckets (total, average, observed/unavailable days), summary, workout breakdown, `goal`, `goal_is_default`; hour: buckets with local time, `hourly_complete`, `hourly_total`, `day_total` |
+| GET `activity/series` | `start`, `end`, `metric` move/steps/workouts, `resolution` hour (not for workouts)/day/week/month, `source` | Buckets (total, average, observed/unavailable days), summary, workout breakdown, `goal`, `goal_is_default`; hour: buckets with local time, `hourly_complete`, `hourly_total`, `day_total` |
 | GET `activity/day` | `day`, `source`, `after` (workout key), `limit` ≤ 100 (default 50) | Ring values with goals, reported workouts (paged), `reported_workouts`, `hidden_workouts` |
 | GET `activity/workout` | `source`, `workout` | One workout with summary values, raw values and its source record |
 | GET `activity/workout-heart-rate` | `source`, `workout` | Heart-rate track (§4.8), average and maximum pulse |
@@ -547,7 +550,7 @@ The Wellbeing menu has three pages:
 
 | Page | Route | Content |
 |---|---|---|
-| Activity | `/wellbeing/activity` | Move, exercise and steps against goals; hours on Day; workouts, workout detail and heart rate |
+| Activity | `/wellbeing/activity` | Move and steps against goals, hours on Day; Workouts: active time and count per period, split by type, the day's workouts with pulse and heart rate |
 | Sleep | `/wellbeing/sleep` | Night graph and timing, period charts, faded nights for `low_coverage` / `inputs_discarded` |
 | Body | `/wellbeing/body/:tab` | Tabs Weight, Body composition, Blood pressure, Heart rate, SpO₂; manual measurement form |
 

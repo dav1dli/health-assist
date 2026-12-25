@@ -24,7 +24,7 @@ function Tile({ title, value, sub, date, to, children }: { title: string; value:
 function Rings({ label, day }: { label: string; day: ActivityDay }) {
   if (!day || !day.source_key) return <div className="ring-day"><strong>{label}</strong><span className="muted">no activity recorded</span></div>;
   return <div className="ring-day"><strong>{label} · {formatDay(day.date)}</strong>
-    {(['move', 'exercise', 'steps'] as const).map(key => {
+    {(['move', 'steps'] as const).map(key => {
       const ring = day[key];
       const share = ring.value !== null && ring.goal ? Math.min(100, Math.round(Number(ring.value) / ring.goal * 100)) : null;
       return <div className="ring-line" key={key}><span>{key.charAt(0).toUpperCase() + key.slice(1)}</span>

@@ -180,4 +180,5 @@ Rules: [../reference/wellbeing.md](../reference/wellbeing.md) §2.4, §4.1, §4.
 | Activity | Steps, active energy, exercise time summed per hour and day per (device, source app); the iPhone's own counts rank last in the auto series, so the watch wins every day it has data |
 | Reliability | Migration 016: days to rebuild are recorded with the import; bad batches are skipped, not retried forever ([../reference/wellbeing.md](../reference/wellbeing.md) §2.4) |
 | Blood pressure | The separate systolic and diastolic samples are paired by source app, device, start and end when readings are derived (`bp-v3`, migration 017) |
-| Not yet | Lean body mass; workouts; an admin mapping of streams (backlog "Device data from several channels") |
+| Workouts | Type, active time, energy and distance from the workout sample; pulse from the ordinary heart-rate samples, as Huawei Health sends none (migration 019). GPS routes are discarded at ingest. Exercise time is not requested: other apps cannot write it |
+| Not yet | Lean body mass; an admin mapping of streams (backlog "Device data from several channels") |

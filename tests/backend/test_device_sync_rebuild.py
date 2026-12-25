@@ -81,7 +81,8 @@ def test_a_statement_error_is_not_an_outage():
 
 @needs_db
 def test_every_mapped_metric_has_a_rebuild_target(env):
-    metrics = {metric for metric, _, _ in importer.QUANTITIES.values()} | {"sleep.session", "sleep.stage"}
+    metrics = {metric for metric, _, _ in importer.QUANTITIES.values()} | {"sleep.session", "sleep.stage",
+                                                                         "activity.workout"}
     targets = {metric: sql(env, "SELECT device_sync.rebuild_target(%s)", (metric,))[0][0] for metric in metrics}
     without = {metric for metric, target in targets.items() if target is None}
     assert without == {"body_composition.fat_percentage", "body_composition.waist_circumference"}  # read directly

@@ -16,7 +16,8 @@
 # tests/db/schema_013_checks.sql; then applies 014_device_sync.sql and runs
 # tests/db/schema_014_checks.sql; then 015_device_sync_import.sql and schema_015_checks.sql;
 # then 016_device_sync_rebuild.sql and schema_016_checks.sql; then 017_bp_time_pairing.sql and
-# schema_017_checks.sql; then 018_sync_identity_per_type.sql and schema_018_checks.sql.
+# schema_017_checks.sql; then 018_sync_identity_per_type.sql and schema_018_checks.sql;
+# then 019_synced_workouts.sql and schema_019_checks.sql.
 # Prints PASS or FAIL.
 # HEALTH_TEST_CONTAINER_PREFIX overrides the container name (default ha-baseline-test).
 # Usage (from the repository root): bash tests/db/run_baseline_test.sh
@@ -153,5 +154,9 @@ echo "== 018_sync_identity_per_type.sql (as health_migrator, one transaction)"
 psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/018_sync_identity_per_type.sql" || fail "018_sync_identity_per_type.sql"
 echo "== schema_018_checks.sql"
 psql_as postgres < "$ROOT/tests/db/schema_018_checks.sql" || fail "018 checks"
+echo "== 019_synced_workouts.sql (as health_migrator, one transaction)"
+psql_as health_migrator --single-transaction < "$ROOT/src/db/schema/019_synced_workouts.sql" || fail "019_synced_workouts.sql"
+echo "== schema_019_checks.sql"
+psql_as postgres < "$ROOT/tests/db/schema_019_checks.sql" || fail "019 checks"
 
 echo "PASS"

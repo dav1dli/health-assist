@@ -12,7 +12,7 @@
 | GET    | /bp/series, /bp/day                    | series; day: `day,source,after (pair key),limit≤100`                |
 | GET    | /heart-rate/series, /heart-rate/day    | series; day: `day,source`                                           |
 | GET    | /spo2/series, /spo2/day                | series; day: `day,source`                                           |
-| GET    | /activity/series                       | `metric move\\|exercise\\|steps`, `resolution hour\\|day\\|week\\|month` |
+| GET    | /activity/series                       | `metric move\\|steps\\|workouts`, `resolution hour\\|day\\|week\\|month` |
 | GET    | /activity/day, /activity/workout, /activity/workout-heart-rate | `day,source,after,limit`; `source,workout` |
 | GET    | /{metric}/view                         | `window day\\|week\\|month\\|year\\|3y\\|10y`, `anchor`, `source`     |
 
@@ -253,7 +253,7 @@ def spo2_day(request: Request, day: IsoDate, source: str | None = SourceQuery(),
 
 # ---- Activity -------------------------------------------------------------------------------
 
-ActivityMetric = Literal["move", "exercise", "steps"]
+ActivityMetric = Literal["move", "steps", "workouts"]
 
 
 @read_router.get("/activity/series")

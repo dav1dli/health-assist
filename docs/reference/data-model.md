@@ -194,7 +194,7 @@ observations, so bundles carry it. Its evidence rows are `health.source_files` a
 | `activity_day_evidence` | Day to source record | trigger: wellbeing record of the same subject |
 | `activity_hours` | Hourly values: `start_at`, `end_at`, `utc_offset_minutes`, `offset_assumed`, `value_num`, `record_id`, `method_version` | (subject, source, method, day, metric, `start_at`); at most one hour; local start aligned to the hour and on `day`; trigger on record |
 | `activity_hour_evidence` | Hour to source record | trigger |
-| `activity_workouts` | Workout: `activity` (`walking`, `running`, `cycling`, `swimming`, `rowing`, `other`, `unclassified`), duration, kcal, steps, distance, average pulse, `raw_values` (source summary with source units) | (subject, source, `workout_key`); local start date = `day`; trigger on record |
+| `activity_workouts` | Workout: `activity` (any snake_case type; exports use `walking`, `running`, `cycling`, `swimming`, `rowing`, `unclassified`), duration, kcal, steps, distance, average pulse, `raw_values` (source summary with source units) | (subject, source, `workout_key`); local start date = `day`; trigger on record |
 | `activity_workout_evidence` | Workout to source record | trigger |
 | `workout_heart_rate` | Per-workout heart-rate curve: `source_lines` and `samples` JSONB arrays, `excluded_count` | (subject, source, workout, method); trigger: the record is evidence of the workout |
 | `activity_imports`, `activity_hour_imports`, `workout_heart_rate_imports` | One row per imported bundle: `bundle_sha256`, `counts` | (subject, `bundle_sha256`) |
@@ -515,6 +515,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `016_device_sync_rebuild.sql` | `device_sync.rebuild_days` and `mark_rebuild_days()`; `import_batch()` marks the days to rebuild; `retry_failed()`; job metric `activity`; marks every day with synced observations once and removes the evidence links of the Apple Health activity series |
 | `017_bp_time_pairing.sql` | Flag `paired_by_time`; `wellbeing.validate_bp_measurement()` also accepts two synced samples with the same source, device and time; marks the days of synced blood pressure for a rebuild |
 | `018_sync_identity_per_type.sql` | `import_batch()` applies replacements per sample type; observations wrongly hidden before are preferred again and their days marked for a rebuild |
+| `019_synced_workouts.sql` | Synced workouts: rebuild target for `activity.workout`, any workout type, view `wellbeing.workout_days`, worker DML on `activity_workouts`; workouts synced before become observations |
 | `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
 
 ## 11. Limits and Known Gaps
