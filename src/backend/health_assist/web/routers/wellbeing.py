@@ -150,8 +150,8 @@ def weight_day(request: Request, day: IsoDate, source: str | None = SourceQuery(
                  _empty_day(day, samples=[], change=None, bmi=None, bmi_category=None))
 
 
-Measurement = Literal["body_weight", "body_composition.fat_percentage", "body_composition.muscle_mass",
-                      "body_composition.total_body_water_percentage", "body_composition.waist_circumference"]
+Measurement = Literal["body_weight", "body_composition.fat_percentage",
+                      "body_composition.waist_circumference"]
 
 
 @read_router.get("/body/series")

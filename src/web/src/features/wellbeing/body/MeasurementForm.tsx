@@ -11,8 +11,6 @@ import { today } from '../../../lib/time.ts';
 export const MEASUREMENTS = {
   body_weight: { label: 'Body weight', unit: 'kg', max: 1000 },
   'body_composition.fat_percentage': { label: 'Body fat', unit: '%', max: 100 },
-  'body_composition.muscle_mass': { label: 'Muscle mass', unit: 'kg', max: 1000 },
-  'body_composition.total_body_water_percentage': { label: 'Body water', unit: '%', max: 100 },
   'body_composition.waist_circumference': { label: 'Waist circumference', unit: 'cm', max: 300 },
 } as const;
 export type Measurement = keyof typeof MEASUREMENTS;

@@ -66,7 +66,7 @@ export default function Overview() {
               value={w.resting_heart_rate ? `${num(w.resting_heart_rate.value)} ${w.resting_heart_rate.unit}` : '—'}/>
             <Tile title="SpO₂" to="/wellbeing/body/spo2" date={w.spo2?.date} value={w.spo2 ? `${num(w.spo2.value)} ${w.spo2.unit}` : '—'}/>
             {w.body && Object.entries(w.body).filter(([, value]) => value).map(([key, value]) =>
-              <Tile key={key} title={key === 'body_composition.fat_percentage' ? 'Body fat' : key === 'body_composition.muscle_mass' ? 'Muscle mass' : 'Body water'}
+              <Tile key={key} title={key === 'body_composition.fat_percentage' ? 'Body fat' : 'Waist circumference'}
                 to={`/wellbeing/body/composition?measurement=${encodeURIComponent(key)}`} date={value!.date} value={`${num(value!.value, 1)} ${value!.unit}`}
                 sub={value!.origin === 'manual' ? 'manual entry' : null}/>)}
           </div>}

@@ -137,7 +137,7 @@ Rules:
 | Activity | Move, exercise or steps per window against the goal; day detail with hours and workouts; workout heart-rate chart | `GET /api/wellbeing/activity/view`, `…/activity/workout-heart-rate` |
 | Sleep | Day: night timing and coverage, hypnogram of the backend's main session ("include naps" widens it), stage totals with the unrecorded gap, the 7 nights before. Week and Day: timing chart. Month and Year: previous-period comparison (observed-night means; missing nights are not zero) | `GET /api/wellbeing/sleep/view` |
 | Body › Weight | Weight series; Day shows BMI, its category or why it is unavailable, the height used and the change; manual entry form (user+) | `…/weight/view`, `POST …/body/measurements` |
-| Body › Body composition | Fat %, muscle mass, body water %, waist circumference (cm); manual entry form (user+) | `…/body/view` |
+| Body › Body composition | Fat %, waist circumference (cm); manual entry form (user+) | `…/body/view` |
 | Body › Blood pressure | One bar per bucket on systolic category bands; all readings of the selected day with category, pulse and the source's all-time extremes. No Day window | `…/bp/view`, `…/bp/day` |
 | Body › Heart rate, SpO₂ | Day samples; longer windows min/max/mean per bucket; resting heart rate | `…/heart-rate/view`, `…/spo2/view` |
 | Profile | Birth date (with age), height with effective date, activity goals, home time zone, paged history per table; edit forms for user+, "View only" for readers | `/api/profile*` |
@@ -295,7 +295,6 @@ exclusive, 1–3661 days, ≤ 400 buckets.
 | GET | `/api/wellbeing/activity/workout-heart-rate` | reader | `source`, `workout`: track ≤ 5000 samples as `{t, bpm}` (`t` seconds since start), average, maximum, `excluded` malformed entries | yes |
 
 - Manual entry measurements: `body_weight`, `body_composition.fat_percentage`,
-  `body_composition.muscle_mass`, `body_composition.total_body_water_percentage`,
   `body_composition.waist_circumference` (cm). Rejected
   values → 400 `invalid_measurement`. A body-weight entry also queues a `refresh_wellbeing`
   job in the same transaction; a full queue does not fail the entry (`refresh.queued:

@@ -294,7 +294,7 @@ def seed_recent(env, days: int = 120) -> None:
             "source_lines, samples, excluded_count) VALUES ('default', %s, %s, 'workout-hr-v1', %s, '[]', %s, 0)",
             (watch, workout, record, json.dumps(workout_track(at(yesterday, 18)))))
         # Manual body composition entries (through the database function, as the web app does).
-        for metric, value in (("body_composition.fat_percentage", "21.4"), ("body_composition.muscle_mass", "33.2")):
+        for metric, value in (("body_composition.fat_percentage", "21.4"), ("body_composition.waist_circumference", "84.5")):
             status = conn.execute("SELECT status FROM wellbeing.add_body_measurement('default', %s, %s, %s, "
                                   "'local:seed')", (metric, yesterday, value)).fetchone()[0]
             assert status == "saved", status
