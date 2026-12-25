@@ -180,7 +180,7 @@ def seed(env) -> dict:
                                     (ACT_WATCH, "2024-01-10", "move", 300), (ACT_WATCH, "2024-01-10", "exercise", 30),
                                     (ACT_PHONE, "2024-01-11", "steps", 4000)):
         sql(env, "INSERT INTO wellbeing.activity_days (subject_key, source_key, day, metric, unit, value_num, flags) "
-                 "VALUES (%s, %s, %s, %s, %s, %s, '{partial}')", (d, key, day, metric, activity.UNITS[metric], value))
+                 "VALUES (%s, %s, %s, %s, %s, %s, '{partial}')", (d, key, day, metric, {"exercise": "min", **activity.UNITS}[metric], value))
     sql(env, "INSERT INTO wellbeing.activity_days (subject_key, source_key, day, metric, unit, value_num) "
              "VALUES (%s, %s, CURRENT_DATE, 'steps', 'count', 1234)", (d, ACT_WATCH))
     first = ts("2024-01-09T23:00:00")
@@ -606,8 +606,27 @@ def test_activity_reads(client):
           400, "invalid_range")
     day = ok(client.get("/api/wellbeing/activity/day?day=2024-01-10", headers=LOCAL))
     assert day["source_key"] == ACT_WATCH and (day["reported_workouts"], day["hidden_workouts"]) == (1, 1)
-    assert {s["metric"]: s["goal"] for s in day["summaries"]} == {"exercise": None, "move": 230, "steps": 10000}
+    assert {s["metric"]: s["goal"] for s in day["summaries"]} == {"move": 230, "steps": 10000}  # old exercise minutes are not read
     assert day["summaries"][0]["flags"] == ["partial"]  # informational, value still shown
+
+
+def test_workout_series(client):
+    week = ok(client.get("/api/wellbeing/activity/series?start=2024-01-08&end=2024-01-15&metric=workouts", headers=LOCAL))
+    (bucket,) = week["buckets"]
+    assert (bucket["bucket_start"], bucket["total"], bucket["workouts"]) == ("2024-01-10", "30.0", 1)  # the short one hidden
+    assert week["unit"] == "min" and week["goal"] is None
+    assert week["summary"] == {"workouts": 1, "duration_ms": "1800000", "observed_days": 1}
+    assert [(b["activity"], b["workouts"], b["percentage"]) for b in week["breakdown"]] == [("walking", 1, "100.0")]
+    day = ok(client.get("/api/wellbeing/activity/view?window=day&anchor=2024-01-10&activity_metric=workouts", headers=LOCAL))
+    assert day["resolution"] == "day" and [w["activity"] for w in day["day"]["workouts"]] == ["walking"]
+    for window in ("week", "month", "year", "10y"):
+        view = ok(client.get(f"/api/wellbeing/activity/view?window={window}&anchor=2024-01-10&activity_metric=workouts",
+                             headers=LOCAL))
+        assert view["series"]["summary"]["workouts"] == 1 and view["extent"] == {"minimum": "30.0", "maximum": "30.0"}
+    error(client.get("/api/wellbeing/activity/series?start=2024-01-10&end=2024-01-11&metric=workouts&resolution=hour",
+                     headers=LOCAL), 400, "invalid_range")
+    assert client.get("/api/wellbeing/activity/series?start=2024-01-08&end=2024-01-15&metric=exercise",
+                      headers=LOCAL).status_code == 422
 
 
 def test_views_return_one_chart(client):

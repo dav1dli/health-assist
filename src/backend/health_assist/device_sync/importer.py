@@ -74,6 +74,7 @@ SLEEP_VALUES = {
     4: "HKCategoryValueSleepAnalysisAsleepDeep",
     5: "HKCategoryValueSleepAnalysisAsleepREM",
 }
+WORKOUT_TYPE = "HKWorkoutTypeIdentifier"
 SESSION_VALUE = "recorded_sleep_session"  # sleep.py: an in-bed sample is a recorded session
 COLUMN_FIELDS = frozenset({"kind", "uuid", "type", "start", "end", "value", "unit", "sourceBundleID"})
 
@@ -145,6 +146,9 @@ def _observation(sample: dict) -> dict | None:
         return {"metric": "sleep.session" if session else "sleep.stage",
                 "value_text": SESSION_VALUE if session else label, "value_num": None, "unit": "interval",
                 "raw_unit": None, "unit_status": "confirmed", "flags": {}}
+    if type_ == WORKOUT_TYPE and kind == "workout" and isinstance(sample.get("workout"), dict):
+        return {"metric": "activity.workout", "value_text": _text(sample["workout"].get("activityType"), 200) or "other",
+                "value_num": None, "unit": "interval", "raw_unit": None, "unit_status": "confirmed", "flags": {}}
     mapped = QUANTITIES.get(type_)
     if mapped is None or kind != "quantity":
         return None

@@ -24,7 +24,7 @@ function Tile({ title, value, sub, date, to, children }: { title: string; value:
 function Rings({ label, day }: { label: string; day: ActivityDay }) {
   if (!day || !day.source_key) return <div className="ring-day"><strong>{label}</strong><span className="muted">no activity recorded</span></div>;
   return <div className="ring-day"><strong>{label} · {formatDay(day.date)}</strong>
-    {(['move', 'exercise', 'steps'] as const).map(key => {
+    {(['move', 'steps'] as const).map(key => {
       const ring = day[key];
       const share = ring.value !== null && ring.goal ? Math.min(100, Math.round(Number(ring.value) / ring.goal * 100)) : null;
       return <div className="ring-line" key={key}><span>{key.charAt(0).toUpperCase() + key.slice(1)}</span>
@@ -66,7 +66,7 @@ export default function Overview() {
               value={w.resting_heart_rate ? `${num(w.resting_heart_rate.value)} ${w.resting_heart_rate.unit}` : '—'}/>
             <Tile title="SpO₂" to="/wellbeing/body/spo2" date={w.spo2?.date} value={w.spo2 ? `${num(w.spo2.value)} ${w.spo2.unit}` : '—'}/>
             {w.body && Object.entries(w.body).filter(([, value]) => value).map(([key, value]) =>
-              <Tile key={key} title={key === 'body_composition.fat_percentage' ? 'Body fat' : key === 'body_composition.muscle_mass' ? 'Muscle mass' : 'Body water'}
+              <Tile key={key} title={key === 'body_composition.fat_percentage' ? 'Body fat' : 'Waist circumference'}
                 to={`/wellbeing/body/composition?measurement=${encodeURIComponent(key)}`} date={value!.date} value={`${num(value!.value, 1)} ${value!.unit}`}
                 sub={value!.origin === 'manual' ? 'manual entry' : null}/>)}
           </div>}

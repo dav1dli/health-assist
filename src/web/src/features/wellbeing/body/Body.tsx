@@ -125,8 +125,7 @@ function WeightDayCard({ data }: { data: WeightView }) {
 
 // ---- Body composition -----------------------------------------------------------------------
 
-const COMPOSITION: Measurement[] = ['body_composition.fat_percentage', 'body_composition.muscle_mass', 'body_composition.total_body_water_percentage',
-  'body_composition.waist_circumference'];
+const COMPOSITION: Measurement[] = ['body_composition.fat_percentage', 'body_composition.waist_circumference'];
 
 function Composition() {
   const { search } = useLocation();

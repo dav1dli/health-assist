@@ -12,7 +12,7 @@ comparison period and timing).
 | weight           | 10-year lookback (month) + day detail | day | day | week | month | |
 | bp               | not offered (400)        | day         | day   | week  | month | reference |
 | heart-rate, spo2 | day samples              | day         | month | month | month | |
-| activity         | hours + day detail       | day         | month | month | month | goals |
+| activity         | hours + day detail (workouts: day detail) | day | month | month | month | goals |
 | body             | lookback (month) + entries of the day | day | day | week | month | latest values |
 
 Window bounds are UTC calendar dates like the legacy UI (``stats-time.ts``): week starts
@@ -185,10 +185,13 @@ def view(conn, subject: str, metric: str, window: str, anchor: date, source: str
                              "resolution": resolution, "series": data, "day": day, "extent": extent})
 
     # activity
-    activity.check_metric(activity_metric)
-    resolution = RESOLUTIONS["activity"][window]
+    workouts = activity_metric == activity.WORKOUTS
+    if not workouts:
+        activity.check_metric(activity_metric)
+    resolution = "day" if workouts and window == "day" else RESOLUTIONS["activity"][window]
     data = activity.read_series(conn, subject, start, end, resolution, activity_metric, source)
-    day = activity.day_detail(conn, subject, anchor, source) if window == "day" else None
+    table = activity.WORKOUT_SERIES if workouts else activity.DAY_SERIES
+    day = activity.day_detail(conn, subject, anchor, source, table=table) if window == "day" else None
     field = "value_num" if resolution == "hour" else "total"
     values = [Decimal(str(b[field])) for b in data["buckets"] if b.get(field) is not None]
     return series.exact({**base, "activity_metric": activity_metric, "unit": activity.UNITS[activity_metric],

@@ -1,6 +1,7 @@
-// Wellbeing › Activity: Move (kcal), Exercise (min), Steps — `?metric=`. Day: hourly values,
-// the day's rings and workouts (with the workout heart-rate track on demand); Week/Month:
-// daily totals against the goal; Year and longer: monthly daily averages.
+// Wellbeing › Activity: Move (kcal), Steps, Workouts — `?metric=`. Move and steps: hourly values
+// and rings on Day, daily totals against the goal on Week/Month, monthly daily averages on Year
+// and longer. Workouts: active time and count per day or month, split by type; the day's
+// workouts with their heart-rate track on demand.
 
 import { useState } from 'react';
 import { useApi } from '../../../api/client.ts';
@@ -15,9 +16,9 @@ import { clockIn } from '../../../lib/ticks.ts';
 import { chartSlot, formatDay, slotRange, slots as makeSlots, WINDOWS, type Window } from '../../../lib/time.ts';
 import { BucketSource, FlagChips, FlagHints, PeriodControls, SourcePicker, Stat, WellbeingNote, usePeriod, useView } from '../shared.tsx';
 
-const METRICS = { move: { label: 'Move', unit: 'kcal' }, exercise: { label: 'Exercise', unit: 'min' }, steps: { label: 'Steps', unit: 'steps' } } as const;
+const METRICS = { move: { label: 'Move', unit: 'kcal' }, steps: { label: 'Steps', unit: 'steps' }, workouts: { label: 'Workouts', unit: 'min' } } as const;
 type Metric = keyof typeof METRICS;
-const COLORS: Record<Metric, string> = { move: '#c2553f', exercise: '#3f8f5d', steps: '#3d6f9b' };
+const COLORS: Record<Metric, string> = { move: '#c2553f', steps: '#3d6f9b', workouts: '#3f8f5d' };
 
 export default function Activity() {
   const { search } = useLocation();
@@ -25,7 +26,7 @@ export default function Activity() {
   const state = usePeriod('week', WINDOWS);
   const view = useView<ActivityView>('activity', state.period, state.source, { activity_metric: metric });
   return <div className="page">
-    <PageHeader eyebrow="Wellbeing" title="Activity" subtitle="Move, exercise and steps as reported by your devices."/>
+    <PageHeader eyebrow="Wellbeing" title="Activity" subtitle="Move, steps and workouts as reported by your devices."/>
     <WellbeingNote>Values are device estimates, read as stored. Goals come from the profile.</WellbeingNote>
     <div className="segmented metric-tabs" role="tablist" aria-label="Activity metric">
       {(Object.keys(METRICS) as Metric[]).map(key => <button key={key} type="button" role="tab" aria-selected={metric === key}
@@ -46,6 +47,7 @@ function ActivityBody({ data, metric, show }: { data: ActivityView; metric: Metr
   if (!series.buckets.length && !data.day?.summaries.length) {
     return <Empty title="No activity data for this period.">{series.sources.length ? 'Try another period or source.' : 'Activity appears here after a device import.'}</Empty>;
   }
+  if (metric === 'workouts') return <WorkoutsBody data={data} show={show}/>;
   const goal = data.goal;
   if (hourly) return <DayView data={data} metric={metric}/>;
   const resolution = series.resolution as 'day' | 'month';
@@ -72,11 +74,48 @@ function ActivityBody({ data, metric, show }: { data: ActivityView; metric: Metr
         onSelect={index => show(resolution === 'month' ? 'month' : 'day', slotList[index].start)}/>
       <FlagHints buckets={series.buckets}/>
     </section>
-    {series.breakdown.length > 0 && <section className="card"><h2>Workouts in this period</h2>
-      <div className="table-scroll"><table className="data-table compact"><thead><tr><th>Activity</th><th>Workouts</th><th>Duration</th><th>Share</th></tr></thead>
-        <tbody>{series.breakdown.map(item => <tr key={item.activity}><td>{activityName(item.activity)}</td><td>{item.workouts}</td>
-          <td>{duration(item.duration_ms)}</td><td>{num(item.percentage, 1)}%</td></tr>)}</tbody></table></div></section>}
   </>;
+}
+
+/** Workouts of a period: active time per day or month (a period without a bar had none
+ * recorded), totals and the split by type. Day: the workouts themselves. */
+function WorkoutsBody({ data, show }: { data: ActivityView; show: (window: Window, anchor: string) => void }) {
+  const series = data.series;
+  if (data.window === 'day') return data.day ? <WorkoutList day={data.day}/> : <Empty title="No workouts reported for this day."/>;
+  if (!series.buckets.length) return <Empty title="No workouts in this period.">{series.sources.length ? 'Try another period or source.' : 'Workouts appear here after a device import.'}</Empty>;
+  const resolution = series.resolution === 'month' ? 'month' : 'day';
+  const slotList = makeSlots(series.start, series.end, resolution);
+  const byKey = new Map(series.buckets.map(bucket => [bucket.bucket_start, bucket]));
+  return <>
+    {series.summary && <dl className="stats-row">
+      <Stat label="Workouts" value={num(series.summary.workouts ?? null)} sub={`on ${plural(series.summary.observed_days, 'day')}`}/>
+      <Stat label="Active time" value={duration(series.summary.duration_ms)} sub="pauses excluded"/>
+    </dl>}
+    <section className="card">
+      <h2>{`Active time per ${resolution} · Workouts`}</h2>
+      <SlotChart label={`Workouts per ${resolution}`} slots={slotList.map(chartSlot)} unit="min"
+        series={[{ id: 'workouts', label: 'Active time', kind: 'bar', color: COLORS.workouts, values: slotList.map(slot => toNumber(byKey.get(slot.key)?.total ?? null)) }]}
+        readout={index => {
+          const slot = slotList[index]; const bucket = byKey.get(slot.key);
+          if (!bucket) return <><strong>{slotRange(slot)}</strong> · no workouts</>;
+          return <><strong>{slotRange(slot)}</strong> · {num(bucket.total, 0)} min · {plural(bucket.workouts ?? 0, 'workout')}
+            {' '}<BucketSource bucket={bucket} sources={series.sources} selected={series.selected_source}/></>;
+        }}
+        onSelect={index => show(resolution === 'month' ? 'month' : 'day', slotList[index].start)}/>
+    </section>
+    <section className="card"><h2>By type</h2>
+      <div className="table-scroll"><table className="data-table compact"><thead><tr><th>Activity</th><th>Workouts</th><th>Active time</th><th>Share</th></tr></thead>
+        <tbody>{series.breakdown.map(item => <tr key={item.activity}><td>{activityName(item.activity)}</td><td>{item.workouts}</td>
+          <td>{duration(item.duration_ms)}</td><td>{item.percentage === null ? '—' : `${num(item.percentage, 1)}%`}</td></tr>)}</tbody></table></div></section>
+  </>;
+}
+
+function WorkoutList({ day }: { day: NonNullable<ActivityView['day']> }) {
+  return <section className="card"><h2>Workouts on {formatDay(day.day)}</h2>
+    {day.workouts.length ? <ul className="workouts">{day.workouts.map(workout => <WorkoutItem key={workout.workout_key} workout={workout} source={day.source_key}/>)}</ul>
+      : <Empty title="No workouts reported for this day."/>}
+    {!!day.hidden_workouts && <p className="hint">{plural(day.hidden_workouts, 'very short workout')} not listed.</p>}
+  </section>;
 }
 
 function activityName(value: string) {
@@ -91,7 +130,7 @@ function DayView({ data, metric }: { data: ActivityView; metric: Metric }) {
   const axis = hourAxis(series.start, hours);
   return <>
     {day && <section className="card"><h2>{formatDay(day.day)}</h2>
-      <div className="rings">{(['move', 'exercise', 'steps'] as Metric[]).map(key => {
+      <div className="rings">{(['move', 'steps'] as Metric[]).map(key => {
         const summary = day.summaries.find(item => item.metric === key);
         const value = toNumber(summary?.value_num ?? null);
         const target = summary?.goal ?? null;
@@ -116,11 +155,7 @@ function DayView({ data, metric }: { data: ActivityView; metric: Metric }) {
           {series.hourly_complete ? ' The hours cover the whole day.' : ' The hours do not cover the whole day, so the two totals can differ.'}</p>
       </> : <Empty title="No hourly values for this day."/>}
     </section>
-    {day && <section className="card"><h2>Workouts</h2>
-      {day.workouts.length ? <ul className="workouts">{day.workouts.map(workout => <WorkoutItem key={workout.workout_key} workout={workout} source={day.source_key}/>)}</ul>
-        : <Empty title="No workouts reported for this day."/>}
-      {!!day.hidden_workouts && <p className="hint">{plural(day.hidden_workouts, 'very short workout')} not listed.</p>}
-    </section>}
+    {day && <WorkoutList day={day}/>}
   </>;
 }
 
@@ -142,16 +177,18 @@ function hourAxis(day: string, hours: Hour[]) {
 
 /** Samples are `{t: seconds since start_at, bpm}` (the backend converts the stored pairs);
  * anything without a finite time or value is left out of the chart. */
-function WorkoutTrack({ track, offset }: { track: { start_at: string; end_at: string; samples: { t: number; bpm: number }[]; truncated: boolean; excluded?: number }; offset: number }) {
+function WorkoutTrack({ track, offset }: { track: { start_at: string; end_at: string; samples: { t: number; bpm: number }[]; truncated: boolean; excluded?: number; pulse_basis?: string | null }; offset: number }) {
   const start = Date.parse(track.start_at);
   const points = Number.isFinite(start) ? track.samples.map(sample => ({ time: start + Number(sample.t) * 1000, value: Number(sample.bpm) }))
     .filter(point => Number.isFinite(point.time) && Number.isFinite(point.value)).sort((a, b) => a.time - b.time) : [];
+  const sampled = track.pulse_basis === 'heart_rate_samples';  // the watch's ordinary samples, minutes apart
   if (!points.length) return <p className="muted">No heart-rate samples for this workout.</p>;
   const first = Math.min(start, points[0].time);
   const end = Math.max(Date.parse(track.end_at) || first, points[points.length - 1].time);
   return <>
-    <SampleChart label="Workout heart rate" unit="bpm" segments={sampleSegments(points, 5 * 60000)} start={first} end={end} height={180}
+    <SampleChart label="Workout heart rate" unit="bpm" segments={sampleSegments(points, (sampled ? 15 : 5) * 60000)} start={first} end={end} height={180}
       zone={offset} color="#c2553f"/>
+    {sampled && <p className="hint">Drawn from the regular heart-rate samples during the workout; the source sent no curve of its own.</p>}
     {(track.truncated || !!track.excluded) && <p className="hint">{track.truncated ? 'The track has more samples than are drawn. ' : ''}
       {track.excluded ? `${plural(track.excluded, 'stored sample')} could not be read and ${track.excluded === 1 ? 'is' : 'are'} not shown.` : ''}</p>}
   </>;
@@ -159,7 +196,7 @@ function WorkoutTrack({ track, offset }: { track: { start_at: string; end_at: st
 
 function WorkoutItem({ workout, source }: { workout: Workout; source: string | null }) {
   const [open, setOpen] = useState(false);
-  const track = useApi<{ start_at: string; end_at: string; utc_offset_minutes: number; maximum_pulse: number | null; average_pulse: string | null; samples: { t: number; bpm: number }[]; truncated: boolean; excluded?: number }>(
+  const track = useApi<{ start_at: string; end_at: string; utc_offset_minutes: number; maximum_pulse: number | null; average_pulse: string | null; samples: { t: number; bpm: number }[]; truncated: boolean; excluded?: number; pulse_basis?: string | null }>(
     open && source ? '/api/wellbeing/activity/workout-heart-rate' : null, { source, workout: workout.workout_key });
   const offset = workout.utc_offset_minutes;
   return <li className="workout">
@@ -170,6 +207,7 @@ function WorkoutItem({ workout, source }: { workout: Workout; source: string | n
       {workout.calories_kcal && <span>{num(workout.calories_kcal, 0)} kcal</span>}
       {workout.steps !== null && <span>{num(workout.steps)} steps</span>}
       {workout.distance_m && <span>{num(workout.distance_m, 0)} m</span>}
+      {workout.average_pulse && <span title={workout.pulse_basis === 'heart_rate_samples' ? 'Mean of the regular heart-rate samples during the workout' : 'As reported by the device'}>avg {num(workout.average_pulse, 0)} bpm</span>}
       <FlagChips flags={workout.flags}/>
       <button type="button" className="button small" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide heart rate' : 'Heart rate'}</button>
     </div>

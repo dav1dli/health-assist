@@ -6,8 +6,10 @@ Measurements are wellbeing observations (device imports or manual entries):
 |-----------------------------------------------|------|
 | ``body_weight``                               | kg   |
 | ``body_composition.fat_percentage``           | %    |
-| ``body_composition.muscle_mass``              | kg   |
-| ``body_composition.total_body_water_percentage`` | % |
+| ``body_composition.waist_circumference``      | cm   |
+
+Muscle mass and body water are not offered: neither Apple Health nor the Huawei data has them.
+The schema still accepts both metrics, and stored values stay.
 
 **Manual entry** goes through ``wellbeing.add_body_measurement()`` (SECURITY DEFINER,
 ``health_web_write``): it stores an observation with ``origin='manual'``, ingest source
@@ -39,8 +41,6 @@ from .common import source_key
 UNITS = {
     "body_weight": "kg",
     "body_composition.fat_percentage": "%",
-    "body_composition.muscle_mass": "kg",
-    "body_composition.total_body_water_percentage": "%",
     "body_composition.waist_circumference": "cm",
 }
 METRICS = tuple(UNITS)

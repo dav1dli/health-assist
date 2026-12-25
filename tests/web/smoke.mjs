@@ -36,6 +36,8 @@ const APP_ROUTES = [
   ['activity-week', '/wellbeing/activity'],
   ['activity-steps-day', `/wellbeing/activity?metric=steps&window=day&anchor=${YESTERDAY}`],
   ['activity-year', '/wellbeing/activity?window=year'],
+  ['activity-workouts-month', '/wellbeing/activity?metric=workouts&window=month'],
+  ['activity-workouts-day', `/wellbeing/activity?metric=workouts&window=day&anchor=${YESTERDAY}`],
   ['sleep-week', '/wellbeing/sleep'],
   ['sleep-day', `/wellbeing/sleep?window=day&anchor=${LAST_WEEK}`],
   ['sleep-month', '/wellbeing/sleep?window=month'],
