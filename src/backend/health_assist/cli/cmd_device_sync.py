@@ -1,9 +1,8 @@
-"""``device-sync`` commands: the ingest service, the import into wellbeing data, archived batches."""
+"""``device-sync`` commands: the ingest service and the import into wellbeing data."""
 
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 from .. import db
 from .progress import add_quiet, reporter
@@ -31,30 +30,6 @@ def _positive_int(value: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
     return number
-
-
-def _import_arguments(parser):
-    parser.add_argument("--dir", type=Path, required=True,
-                        help="one user's archive directory (<archive>/<user-id>) with *.ndjson.gz and *.meta.json")
-    parser.add_argument("--connection", type=_positive_int, required=True,
-                        help="connection id (Admin › Device sync) the batches belong to")
-
-
-def _import(args, settings) -> int:
-    from ..device_sync.archive import ArchiveError, import_archive
-
-    if not args.dir.is_dir():
-        raise CliError(f"{args.dir} is not a directory")
-    with db.connect(settings, "migrator") as conn:
-        try:
-            result = import_archive(conn, args.dir, args.connection)
-        except ArchiveError as exc:
-            conn.rollback()
-            raise CliError(str(exc)) from None
-        conn.commit()
-    print(f"stored {result['stored']}, already stored {result['already_stored']}, "
-          f"probes skipped {result['probes_skipped']}")
-    return 0
 
 
 def _limit_arguments(parser):
@@ -119,16 +94,5 @@ COMMANDS = (
         login="health_stats_writer", changes_data=True,
         examples=("health-assist device-sync import", "health-assist device-sync import --retry-failed"),
         arguments=_limit_arguments, run=_run_import,
-    ),
-    Command(
-        group="device-sync", name="import-archive",
-        summary="Store batches the proof-of-concept receiver archived as files for one connection.",
-        description="Reads <dir>/*.ndjson.gz with their *.meta.json (the layout of poc/pulshealth/receiver.py), "
-                    "validates each batch like an upload and stores it in device_sync.batches for the given "
-                    "connection with its original receive time. Batch IDs already stored for the connection are "
-                    "skipped, header-only probes are not stored. One transaction: an invalid file stores nothing.",
-        login="health_migrator", changes_data=True,
-        examples=("health-assist device-sync import-archive --dir /archive/<user-id> --connection 1",),
-        arguments=_import_arguments, run=_import,
     ),
 )

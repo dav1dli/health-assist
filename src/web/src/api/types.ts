@@ -24,6 +24,7 @@ export type Goals = { move: number; steps: number; is_default: boolean; revision
 export type BodyValue = { value: Decimal; unit: string; date: string; origin: string; source: string; source_key: string; observation_id: number; domain: 'wellbeing' } | null;
 export type Overview = {
   subject: string | null;
+  quiet_phones: { label: string; last_upload_at: string | null }[];
   clinical: { latest_labs: LatestLab[]; recent_documents: RecentDocument[] };
   wellbeing: {
     available: boolean; today: string | null;
@@ -214,6 +215,7 @@ export type SystemStatus = {
   database: { state: string; server_version: string | null; schema_version: string | null; latest_schema_file: string | null };
   migrations: { applied: string[]; pending: string[]; changed: string[]; unknown: string[] } | null;
   jobs: { active: Job[]; queue_limit: number; worker_running: boolean; kinds: string[] } | null;
+  phones: { label: string; subject_key: string; created_at: string; last_upload_at: string | null; quiet: boolean }[] | null;
   backup: {
     status: 'ok' | 'failed' | 'never' | 'unknown' | string; last_backup_at: string | null; file_name: string | null;
     size_bytes: number | null; sha256: string | null; last_attempt_at: string | null; last_result: string | null;

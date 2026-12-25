@@ -449,7 +449,8 @@ def test_originals_without_documents_dir(env, ids):
 
 def test_overview_populated(client, ids):
     body = ok(client.get("/api/overview", headers=LOCAL))
-    assert set(body) == {"subject", "clinical", "wellbeing"} and body["wellbeing"]["available"] is False
+    assert set(body) == {"subject", "quiet_phones", "clinical", "wellbeing"} and body["quiet_phones"] == []
+    assert body["wellbeing"]["available"] is False
     assert set(body["wellbeing"]) == set(wellbeing_views.empty_overview()) | {"today"}
     labs = body["clinical"]["latest_labs"]
     assert {(lab["metric"], lab["unit"]) for lab in labs} == {(METRIC, "mmol/L"), (METRIC, "mg/dL")}
@@ -465,7 +466,7 @@ def test_overview_populated(client, ids):
 def test_overview_and_reads_on_empty_schema(fresh_db):
     with TestClient(create_app(Settings.from_env(fresh_db))) as other:
         assert ok(other.get("/api/overview", headers=LOCAL)) == {
-            "subject": None, "clinical": {"latest_labs": [], "recent_documents": []},
+            "subject": None, "quiet_phones": [], "clinical": {"latest_labs": [], "recent_documents": []},
             "wellbeing": wellbeing_views.empty_overview()}
         assert ok(other.get("/api/clinical/labs", headers=LOCAL)) == {"items": [], "assay_items": []}
         assert ok(other.get("/api/clinical/documents", headers=LOCAL))["items"] == []

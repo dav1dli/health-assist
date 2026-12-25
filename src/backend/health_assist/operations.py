@@ -19,6 +19,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from . import db, migrate
+from .device_sync import admin as device_sync
 
 # Kinds a caller may request; the worker registry (jobs.REGISTRY) has a handler for each.
 REQUESTABLE_KINDS = ("database_check", "validate_clinical", "refresh_wellbeing")
@@ -183,7 +184,7 @@ def worker_running(conn: psycopg.Connection) -> bool:
 
 
 def system_status(settings, conn: psycopg.Connection | None, app_version: str) -> dict:
-    """Database state, server version, migrations, active jobs, worker and backup.
+    """Database state, server version, migrations, active jobs, worker, backup and paired phones.
 
     ``conn`` (``health_web_read``) is None when the database could not be reached; the
     database fields then say ``unavailable`` and the rest is null."""
@@ -196,6 +197,7 @@ def system_status(settings, conn: psycopg.Connection | None, app_version: str) -
         "migrations": None,
         "jobs": None,
         "backup": _backup_unknown("database unavailable"),
+        "phones": None,
     }
     if conn is None:
         return body
@@ -219,6 +221,12 @@ def system_status(settings, conn: psycopg.Connection | None, app_version: str) -
         with conn.transaction():  # a savepoint: an outdated schema may lack a table or grant
             body["jobs"] = {"active": active_jobs(conn), "queue_limit": QUEUE_LIMIT,
                             "worker_running": worker_running(conn), "kinds": list(REQUESTABLE_KINDS)}
+    except psycopg.Error as exc:
+        if exc.sqlstate not in db.SCHEMA_MISSING_SQLSTATES and exc.sqlstate != "42501":
+            raise
+    try:
+        with conn.transaction():
+            body["phones"] = device_sync.phones(conn)
     except psycopg.Error as exc:
         if exc.sqlstate not in db.SCHEMA_MISSING_SQLSTATES and exc.sqlstate != "42501":
             raise

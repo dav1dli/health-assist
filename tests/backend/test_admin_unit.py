@@ -103,7 +103,7 @@ def test_system_status_while_database_down(client):
     body = response.json()
     assert body["database"]["state"] == "unavailable"
     assert body["database"]["latest_schema_file"] == migrate.latest_version(ROOT / "src" / "db" / "schema")
-    assert body["migrations"] is None and body["jobs"] is None
+    assert body["migrations"] is None and body["jobs"] is None and body["phones"] is None
     assert body["backup"]["status"] == "unknown" and body["backup"]["last_backup_at"] is None
     assert body["backup"]["note"] == "database unavailable"
 

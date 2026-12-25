@@ -384,31 +384,37 @@ def test_admin_flow_and_real_ingest(env, web, device):
 
 
 @db
-def test_import_archive(env, web, tmp_path):
-    conn_id = pair(web, "archive").json()["connection"]["id"]
-    archive = tmp_path / "archive" / USER
-    archive.mkdir(parents=True)
-    for n, (data, received) in enumerate(((body([sample(0)]), 1.7e9), (body(type="probe"), 1.7e9 + 1),
-                                          (body([sample(1), sample(2)]), 1.7e9 + 2))):
-        (archive / f"{n}.ndjson.gz").write_bytes(gzip.compress(data))
-        (archive / f"{n}.meta.json").write_text(json.dumps({"receivedAt": received, "reason": "backfill",
-                                                            "wakeTrigger": "manual"}))
-    args = ("device-sync", "import-archive", "--dir", str(archive), "--connection", str(conn_id))
-    first = cli(env, *args)
-    assert first.returncode == 0, first.stderr
-    assert "stored 2, already stored 0, probes skipped 1" in first.stdout
-    again = cli(env, *args)
-    assert again.returncode == 0 and "stored 0, already stored 2" in again.stdout
-    rows = superuser_query(env, "SELECT received_at FROM device_sync.batches WHERE connection_id = %s ORDER BY 1",
-                           (conn_id,))
-    assert [r[0].timestamp() for r in rows] == [1.7e9, 1.7e9 + 2]
+def test_a_phone_without_uploads_for_two_days_is_reported(env, web):
+    superuser_query(env, "UPDATE device_sync.connections SET revoked_at = now(), revoked_by = 'test' "
+                         "WHERE revoked_at IS NULL RETURNING id")
+    phone = pair(web, "Quiet phone").json()["connection"]["id"]
 
-    (archive / "9.ndjson.gz").write_bytes(gzip.compress(b"{broken"))
-    (archive / "9.meta.json").write_text(json.dumps({"receivedAt": 1.7e9 + 9}))
-    bad = cli(env, *args)
-    assert bad.returncode != 0 and "9.ndjson.gz" in bad.stderr
-    missing = cli(env, "device-sync", "import-archive", "--dir", str(archive), "--connection", "999999")
-    assert missing.returncode != 0
+    def reported(**query):
+        overview = web.get("/api/overview", params={"subject": "alex", **query}, headers=LOCAL).json()["quiet_phones"]
+        status = web.get("/api/admin/system-status", headers=LOCAL).json()["phones"]
+        assert [p["label"] for p in status] == ["Quiet phone"] and status[0]["quiet"] is bool(overview)
+        return overview
+
+    def age(table, column, hours):
+        key = "id" if table == "connections" else "connection_id"
+        superuser_query(env, f"UPDATE device_sync.{table} SET {column} = now() - %s * interval '1 hour' WHERE {key} = %s "
+                             "RETURNING 1", (hours, phone))
+
+    assert reported() == []                                   # just paired
+    age("connections", "created_at", 49)
+    assert reported() == [{"label": "Quiet phone", "last_upload_at": None}]  # never uploaded
+    superuser_query(env, """INSERT INTO device_sync.batches (connection_id, subject_key, batch_id, reason, line_counts,
+                                type_counts, body_gzip, body_sha256, body_bytes)
+                            VALUES (%s, 'alex', %s, 'incremental', '{}', '{}', 'x', %s, 1) RETURNING id""",
+                    (phone, uuid.uuid4(), "a" * 64))
+    age("batches", "received_at", 47)
+    assert reported() == []
+    age("batches", "received_at", 49)
+    assert reported()[0]["last_upload_at"]
+    other = web.get("/api/overview?subject=default", headers=LOCAL).json()
+    assert other["quiet_phones"] == []                        # another person's phone is not shown
+    assert web.post(f"{API}/connections/{phone}/revoke", json={}, headers=LOCAL).status_code == 200
+    assert web.get("/api/overview?subject=alex", headers=LOCAL).json()["quiet_phones"] == []
 
 
 def test_token_never_logged(caplog, fake):

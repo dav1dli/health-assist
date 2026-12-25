@@ -1,4 +1,5 @@
-// Admin › Device sync: the address phones upload to (PulsHealth, Apple Health), the tier, and
+// Admin › Device sync: the address phones upload to (PulsHealth, Apple Health), the types new
+// pairing codes ask for, and
 // one connection per phone. Creating a connection or a new token shows the pairing code once
 // (QR for the app's Scan Pairing Code, a link that opens the app, and the values to copy); the
 // token is never shown again because only its hash is stored. Connections are revoked, never
@@ -13,8 +14,8 @@ import { Async, Badge, ErrorBanner, Notice, PageHeader } from '../../../componen
 import { dateTime } from '../../../lib/format.ts';
 
 const TIER_TEXT: Record<DeviceSyncTier, string> = {
-  free: 'Free — five types (PulsHealth without Pro)',
-  full: 'Full — every type used here (PulsHealth Pro)',
+  free: 'Five types (PulsHealth without Pro)',
+  full: 'Every type used here (PulsHealth Pro)',
 };
 
 export function shortType(identifier: string): string {
@@ -108,10 +109,10 @@ function SettingsCard({ data, onSaved }: { data: DeviceSyncOverview; onSaved: ()
     <form className="form-grid" onSubmit={submit}>
       <label>Address phones upload to<input type="url" required minLength={8} maxLength={300} value={url}
         placeholder="https://host.tailnet.ts.net:8445" onChange={event => setUrl(event.target.value)} autoComplete="off"/></label>
-      <label>Tier<select value={tier} onChange={event => setTier(event.target.value as DeviceSyncTier)}>
+      <label>Types in new pairing codes<select value={tier} onChange={event => setTier(event.target.value as DeviceSyncTier)}>
         {(['free', 'full'] as const).map(item => <option key={item} value={item}>{TIER_TEXT[item]}</option>)}</select></label>
-      <p className="hint span-2">Types this tier asks for: {data.tiers[tier].map(shortType).join(', ')}. A changed tier applies to
-        pairing codes made afterwards; paired phones keep their selection until paired again.</p>
+      <p className="hint span-2">New pairing codes ask for: {data.tiers[tier].map(shortType).join(', ')}. This limits nothing: paired
+        phones send what is selected in PulsHealth, and everything they send is accepted.</p>
       <div className="form-actions"><button type="submit" className="button primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></div>
       {error !== null && <div className="span-2"><ErrorBanner error={error} title="Not saved."/></div>}
     </form>

@@ -29,7 +29,6 @@ jobs:
           - { name: bundle, script: tests/bundle/run_bundle_test.sh }
           - { name: web, script: tests/web/run_web_test.sh }
           - { name: agent, script: tests/agent/run_agent_tests.sh }
-          - { name: poc, script: tests/poc/run_pulshealth_poc_test.sh }
           - { name: deployment, script: tests/deploy/run_deploy_test.sh }
     env:
       HEALTH_WEB_NODE: docker

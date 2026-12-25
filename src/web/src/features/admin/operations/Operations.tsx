@@ -53,6 +53,8 @@ export default function Operations() {
           <dd className="muted">{data.jobs ? `${data.jobs.active.length} of ${data.jobs.queue_limit} active` : ''}</dd></div>
         <div><dt>Backups</dt><dd><Badge tone={BACKUP_TONE[data.backup.status] ?? 'neutral'}>{BACKUP_LABEL[data.backup.status] ?? data.backup.status.replace(/_/g, ' ')}</Badge></dd>
           <dd className="muted">{backupDetail(data.backup)}</dd></div>
+        <div><dt>Phone sync</dt><dd>{!data.phones ? '—' : !data.phones.length ? 'no phone paired' : <Badge tone={data.phones.some(phone => phone.quiet) ? 'warn' : 'good'}>{data.phones.some(phone => phone.quiet) ? 'no data for 2 days' : 'ok'}</Badge>}</dd>
+          <dd className="muted">{(data.phones ?? []).map(phone => `${phone.label}: ${phone.last_upload_at ? `last upload ${dateTime(phone.last_upload_at)}` : 'nothing received yet'}`).join(' · ')}</dd></div>
         <div><dt>App</dt><dd>{data.app_version}</dd></div>
       </dl>
       {data.migrations && (data.migrations.pending.length > 0 || data.migrations.changed.length > 0) && <div className="banner banner-warning" role="alert"><div>

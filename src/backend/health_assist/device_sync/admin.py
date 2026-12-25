@@ -23,7 +23,11 @@ from urllib.parse import quote, urlsplit
 import psycopg
 import segno
 
-# Raw-sample types the pairing code asks for, per tier (HealthKit identifiers).
+# A paired phone without an upload for this long is reported (Overview, Admin › Operations).
+QUIET_DAYS = 2
+
+# Raw-sample types the pairing code asks for, per tier (HealthKit identifiers). The tier limits
+# nothing else: the app decides what it sends, and every valid batch is stored.
 FREE_TYPES = (
     "HKQuantityTypeIdentifierHeartRate",
     "HKCategoryTypeIdentifierSleepAnalysis",
@@ -37,7 +41,6 @@ FULL_TYPES = FREE_TYPES + (
     "HKQuantityTypeIdentifierBloodPressureSystolic",
     "HKQuantityTypeIdentifierBloodPressureDiastolic",
     "HKQuantityTypeIdentifierBodyFatPercentage",
-    "HKQuantityTypeIdentifierLeanBodyMass",
     "HKQuantityTypeIdentifierWaistCircumference",
     "HKWorkoutTypeIdentifier",
 )
@@ -145,6 +148,20 @@ def list_connections(conn: psycopg.Connection) -> list[dict]:
         "              GROUP BY x.connection_id) b ON b.connection_id = c.id "
         " ORDER BY c.revoked_at IS NOT NULL, c.created_at DESC, c.id DESC").fetchall()
     return rows
+
+
+def phones(conn: psycopg.Connection, subject: str | None = None) -> list[dict]:
+    """The paired (not revoked) phones, of one subject or all: label, subject, last upload with
+    data, and ``quiet`` when there was none for QUIET_DAYS (counted from the pairing before the
+    first upload). A connection test is not an upload."""
+    return conn.execute(
+        """SELECT c.label, c.subject_key, c.created_at, b.last_upload_at,
+                  coalesce(b.last_upload_at, c.created_at) < now() - %s * interval '1 day' AS quiet
+             FROM device_sync.connections c
+             LEFT JOIN LATERAL (SELECT max(x.received_at) AS last_upload_at FROM device_sync.batches x
+                                 WHERE x.connection_id = c.id) b ON true
+            WHERE c.revoked_at IS NULL AND (%s::text IS NULL OR c.subject_key = %s)
+            ORDER BY c.label, c.id""", (QUIET_DAYS, subject, subject)).fetchall()
 
 
 def type_counts(conn: psycopg.Connection, connection_id: int) -> dict[str, int]:

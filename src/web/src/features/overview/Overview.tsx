@@ -6,8 +6,8 @@ import { useApi } from '../../api/client.ts';
 import type { ActivityDay, Overview as OverviewData } from '../../api/types.ts';
 import { useSession } from '../../app/context.ts';
 import { Link } from '../../app/router.tsx';
-import { Async, Badge, Empty, PageHeader } from '../../components/States.tsx';
-import { duration, metricLabel, num } from '../../lib/format.ts';
+import { Async, Badge, Empty, Notice, PageHeader } from '../../components/States.tsx';
+import { dateTime, duration, metricLabel, num } from '../../lib/format.ts';
 import { clockSpan } from '../../lib/sleep-plot.ts';
 import { formatDay } from '../../lib/time.ts';
 
@@ -52,6 +52,8 @@ export default function Overview() {
       const nothing = !w.available && !data.clinical.latest_labs.length && !data.clinical.recent_documents.length;
       if (nothing) return <Empty title="No data yet.">Lab results, documents and device data appear here once they are loaded.</Empty>;
       return <>
+        {data.quiet_phones.map(phone => <Notice key={phone.label} tone="warning">No data from <strong>{phone.label}</strong> {phone.last_upload_at ? `since ${dateTime(phone.last_upload_at)}` : 'since it was paired'}.
+          Open PulsHealth on the phone and check that Tailscale is connected.</Notice>)}
         <section aria-labelledby="wellbeing-heading">
           <h2 id="wellbeing-heading" className="section-title"><Badge tone="wellbeing">wellbeing</Badge> Device data</h2>
           {!w.available ? <Empty title="No device data yet."/> : <div className="tiles">
