@@ -61,7 +61,7 @@ remove_project() {  # remove_project <project name> <project dir>
             down -v --remove-orphans --timeout 5 >/dev/null 2>&1) || true
     fi
     # Anything left with the project label (one-off run containers), then its volumes and networks.
-    docker ps -aq --filter "label=com.docker.compose.project=$1" | xargs -r docker rm -f >/dev/null 2>&1 || true
+    docker ps -aq --filter "label=com.docker.compose.project=$1" | xargs -r docker rm -fv >/dev/null 2>&1 || true
     docker volume ls -q --filter "label=com.docker.compose.project=$1" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
     docker network ls -q --filter "label=com.docker.compose.project=$1" | xargs -r docker network rm >/dev/null 2>&1 || true
 }

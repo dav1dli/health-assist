@@ -29,7 +29,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SECRETS=$(mktemp -d)
 
 cleanup() {
-    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+    docker rm -fv "$CONTAINER" >/dev/null 2>&1 || true
     rm -rf "$SECRETS"
 }
 trap cleanup EXIT
@@ -41,7 +41,7 @@ for name in migrator agent web_read web_write stats_writer intake_agent device_i
     printf 'dummy-%s-password-0123456789\n' "$name" > "$SECRETS/postgres_${name}_password"
 done
 
-docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+docker rm -fv "$CONTAINER" >/dev/null 2>&1 || true
 docker run -d --name "$CONTAINER" \
     -e POSTGRES_PASSWORD=dummy-superuser-password \
     -e POSTGRES_DB="$DATABASE" \

@@ -25,7 +25,7 @@ PY_IMAGE=python:3.13-slim
 TMP=$(mktemp -d)
 
 cleanup() {
-    docker rm -f "$NEW1" "$NEW2" "$TOOLS" >/dev/null 2>&1 || true
+    docker rm -fv "$NEW1" "$NEW2" "$TOOLS" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }

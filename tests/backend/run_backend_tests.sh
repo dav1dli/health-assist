@@ -25,7 +25,7 @@ PG_IMAGE=postgres:17-bookworm
 TMP=$(mktemp -d)
 
 cleanup() {
-    docker rm -f "$DB" "$RUNNER" >/dev/null 2>&1 || true
+    docker rm -fv "$DB" "$RUNNER" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$TMP"
 }
