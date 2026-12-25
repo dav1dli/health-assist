@@ -81,7 +81,6 @@ even if a command tried. Exit status: 0 success, 1 error, 2 usage or configurati
 | [`agent smoke`](#agent-smoke) | Call every agent API endpoint and MCP tool once and report status and shape only. | none | no |
 | [`device-sync serve`](#device-sync-serve) | Run the device ingest service for PulsHealth uploads (token-authenticated). | health_device_ingest | yes |
 | [`device-sync import`](#device-sync-import) | Import stored device sync batches into wellbeing data now (the worker does it when idle). | health_stats_writer | yes |
-| [`device-sync import-archive`](#device-sync-import-archive) | Store batches the proof-of-concept receiver archived as files for one connection. | health_migrator | yes |
 | [`docs cli`](#docs-cli) | Print Markdown documentation of every command (docs/cli.md). | none | no |
 | [`docs config`](#docs-config) | Print Markdown documentation of every setting (docs/configuration.md). | none | no |
 
@@ -1438,30 +1437,6 @@ Examples:
 ```sh
 health-assist device-sync import
 health-assist device-sync import --retry-failed
-```
-
-### `device-sync import-archive`
-
-Store batches the proof-of-concept receiver archived as files for one connection.
-
-Reads <dir>/*.ndjson.gz with their *.meta.json (the layout of poc/pulshealth/receiver.py), validates each batch like an upload and stores it in device_sync.batches for the given connection with its original receive time. Batch IDs already stored for the connection are skipped, header-only probes are not stored. One transaction: an invalid file stores nothing.
-
-- Login: health_migrator
-- Changes data: yes
-
-```text
-health-assist device-sync import-archive [options]
-```
-
-| Argument | Description |
-|---|---|
-| `--dir DIR` | one user's archive directory (<archive>/<user-id>) with *.ndjson.gz and *.meta.json (required) |
-| `--connection CONNECTION` | connection id (Admin › Device sync) the batches belong to (required) |
-
-Examples:
-
-```sh
-health-assist device-sync import-archive --dir /archive/<user-id> --connection 1
 ```
 
 ### `docs cli`

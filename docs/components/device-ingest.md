@@ -1,7 +1,7 @@
 # Device Ingest
 
 Receives Apple Health data that the PulsHealth app on a phone uploads, and keeps every batch as
-it arrived, except for GPS routes. Design and the proof of concept: [../spec/apple-health-sync.md](../spec/apple-health-sync.md).
+it arrived, except for GPS routes. Design: [../spec/apple-health-sync.md](../spec/apple-health-sync.md).
 The job worker imports the stored batches into wellbeing data
 ([../reference/wellbeing.md](../reference/wellbeing.md) §2.4).
 
@@ -30,7 +30,8 @@ The job worker imports the stored batches into wellbeing data
 | New token | Phones table | Same user id, new token; the old token stops at once. Use it when the code was lost or to re-pair a phone |
 | Revoke | Phones table | The phone is refused (401) from then on; its batches stay |
 
-The tier only changes the types a new pairing code asks for. On the free tier the app sends
+The tier only changes the types a new pairing code asks for: PulsHealth decides what it sends, and
+every valid batch is accepted whatever the tier. On the free tier the app sends
 the last 30 days and at most five types; the full tier needs PulsHealth Pro.
 
 ## 3. Interfaces
@@ -64,10 +65,14 @@ Steps: [../deployment-local.md](../deployment-local.md) §7.5.
 `batches` (unique per connection and batch id). Bundles and backups carry all four tables; the
 web login reads connections without token hashes and batches without bodies.
 
-Batches archived as files by the proof-of-concept receiver are stored with
-`device-sync import-archive --dir <user dir> --connection <id>` ([../cli.md](../cli.md)).
+## 6. A phone that stops sending
 
-## 6. Limits
+A paired phone without an upload for two days (`QUIET_DAYS` in `device_sync/admin.py`) is named in a
+warning on its subject's Overview and in Admin › Operations. Before the first upload the time counts
+from the pairing; a connection test is not an upload; a revoked phone is not reported. Usual causes:
+Tailscale is off, PulsHealth was not opened for long, or the app may not run in the background.
+
+## 7. Limits
 
 - The import runs in the job worker, not here; Admin › Device sync shows imported, waiting
   and not importable batches per phone.

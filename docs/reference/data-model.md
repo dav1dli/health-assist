@@ -324,7 +324,7 @@ to them until the migration grants it.
 | Manual body measurements | `wellbeing.add_body_measurement()` via `health_web_write` |
 | Deletion receipts, subjects, profile, principals, job requests | `SECURITY DEFINER` functions via `health_web_write` |
 | Device sync settings, connections and their events | `device_sync.*` functions via `health_web_write` (Admin › Device sync) |
-| Device sync batches | `device_sync.store_batch` via `health_device_ingest`; `device-sync import-archive` as `health_migrator` |
+| Device sync batches | `device_sync.store_batch` via `health_device_ingest` |
 | Apple Health observations and records, batch imports | `device_sync.import_batch` / `fail_batch` via `health_stats_writer` (worker, `device-sync import`) |
 | Apple Health activity series | the import as `health_stats_writer` (`device_sync/activity.py`) |
 | Derived wellbeing tables | stats refresh as `health_stats_writer` |

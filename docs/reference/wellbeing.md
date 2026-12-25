@@ -578,7 +578,8 @@ role matrix, manual entries and index use of the series queries. Profile tests a
 - Importing new device exports is not supported; export data arrives only through bundles.
 - Apple Health blood pressure is stored but not paired: Apple Health sends systolic and diastolic
   as separate samples, and pairing (§4.4) needs both in one source record. Full tier only.
-- Apple Health workouts and lean body mass are kept as source records only.
+- Apple Health types without a use here (lean body mass, BMI, walking distance) are kept as
+  source records only.
 - Huawei export data and the same watch's data through Apple Health are separate series for the
   overlapping period; the auto series picks one per day.
 - Changing the home time zone does not queue a refresh.

@@ -164,7 +164,7 @@ Wellbeing screen rules:
 | Screen | What it shows | API |
 |---|---|---|
 | Data | Job requests for the selected subject (`refresh_wellbeing` with metric and optional range, `validate_clinical`); document deletion: plan, protected reason, exact filename typed (button disabled otherwise), reason and confirmation | `POST /api/admin/jobs`, `…/documents/{id}/deletion`, `…/delete` |
-| Operations | Status tiles (database, schema, migrations, worker, backups, app version); job request form (all requestable kinds; `database_check` sent without a subject); job history with cursor paging | `GET /api/admin/system-status`, `GET/POST /api/admin/jobs` |
+| Operations | Status tiles (database, schema, migrations, worker, backups, phone sync, app version); job request form (all requestable kinds; `database_check` sent without a subject); job history with cursor paging | `GET /api/admin/system-status`, `GET/POST /api/admin/jobs` |
 | Job detail | Job, audit events, result JSON; cancel for queued jobs (reason required) | `…/jobs/{id}`, `…/jobs/{id}/cancel` |
 | Device sync | Settings (public URL phones upload to, tier `free`/`full` and the types it asks for); phones with subject, label, token hint, last seen, batches and samples, import state (imported, waiting, not importable), received types per phone, New token, Revoke; Add phone. Creating a phone or a new token opens the pairing dialog: QR code of the PulsHealth pairing code, "Open in PulsHealth" link, copyable URL, token and user id, shown once | `/api/admin/device-sync*` |
 | Access | Principals with grant and edit (role, subject, enabled), their audit (filter by principal); subjects with create, rename, time zone and "make default". The subject switcher refreshes after a change | `/api/admin/access/*`, `/api/admin/subjects*` |
@@ -214,7 +214,7 @@ Every job request id is a fresh `crypto.randomUUID()`.
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/api/overview` | reader, subject | `{subject, clinical: {latest_labs, recent_documents}, wellbeing: {...}}` |
+| GET | `/api/overview` | reader, subject | `{subject, quiet_phones, clinical: {latest_labs, recent_documents}, wellbeing: {...}}`; `quiet_phones`: paired phones without an upload for two days ([../components/device-ingest.md](../components/device-ingest.md) §6) |
 
 - `latest_labs` (≤ 12): per metric and unit the newest preferred, valid, confirmed-unit
   clinical value, `domain: "clinical"`, `source: "reviewed_document"`.
@@ -308,7 +308,7 @@ exclusive, 1–3661 days, ≤ 400 buckets.
 
 | Method | Path | Role | Purpose |
 |---|---|---|---|
-| GET | `/api/admin/system-status` | admin | `{app_version, database: {state, server_version, schema_version, latest_schema_file}, migrations, jobs: {active, queue_limit, worker_running, kinds}, backup}`. Always 200; with the database down `state` is `unavailable` and the rest is null or `unknown` |
+| GET | `/api/admin/system-status` | admin | `{app_version, database: {state, server_version, schema_version, latest_schema_file}, migrations, jobs: {active, queue_limit, worker_running, kinds}, phones, backup}`. Always 200; with the database down `state` is `unavailable` and the rest is null or `unknown` |
 | GET | `/api/admin/jobs` | admin | `before` (job id), `limit` 1–100 (25) → `{items, next_cursor}`, newest first |
 | GET | `/api/admin/jobs/{id}` | admin | `{job, result, events (≤ 100), events_truncated}` |
 | POST | `/api/admin/jobs` | admin (write) | `{kind, params, reason (5–500), confirmed: true, request_id}`; subject only from `?subject=` |

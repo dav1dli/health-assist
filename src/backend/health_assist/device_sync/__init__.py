@@ -3,8 +3,6 @@
 - ``protocol``: Puls Sync Protocol v1 decoding and validation (no I/O).
 - ``admin``: settings, connections, tokens and the pairing code (Admin › Device sync).
 - ``ingest``: the device ingest service (``device-sync serve``, login ``health_device_ingest``),
-  which authenticates each phone and stores its batches verbatim in ``device_sync.batches``.
-- ``archive``: import of batches the proof-of-concept receiver archived as files.
-
-Batches are not yet turned into observations.
+  which authenticates each phone and stores its batches in ``device_sync.batches``.
+- ``importer``, ``activity``: the job worker's import of stored batches into wellbeing data.
 """

@@ -290,10 +290,7 @@ into wellbeing data.
    COMPOSE_PROFILES=device-sync                # with others: google,agent,device-sync
    ```
 
-2. Coming from the proof of concept ([spec/apple-health-sync.md](spec/apple-health-sync.md) §4)?
-   Free its port first: `sudo tailscale serve --https=8445 off` and `docker rm -f
-   ha-pulshealth-poc` (its archive in `private/device-inbox/` stays; import it in step 5).
-3. Apply it. The first time this needs the bootstrap (new login `health_device_ingest` and its
+2. Apply it. The first time this needs the bootstrap (new login `health_device_ingest` and its
    secret `postgres_device_ingest_password`, §10); later a plain `docker compose up -d`:
 
    ```sh
@@ -303,22 +300,14 @@ into wellbeing data.
    curl -fsS https://HOST.TAILNET.ts.net:8445/healthz    # {"ok": true}
    ```
 
-4. In the web app, Admin › Device sync: save the public URL `https://HOST.TAILNET.ts.net:8445`
+3. In the web app, Admin › Device sync: save the public URL `https://HOST.TAILNET.ts.net:8445`
    and the tier (`free` unless PulsHealth Pro is bought), then **Add phone** with the subject
    and a label. The pairing code appears once: scan the QR code in PulsHealth (Scan Pairing
    Code), or open the link on the phone, then use the app's Test Connection. Lost the code or
    a new phone: **New token**. A phone that should stop: **Revoke**.
-5. With VPN On Demand (§7.1 step 3) iOS starts Tailscale for each upload to the `ts.net` name.
-   The phone column "Last seen" and the batch count in Admin › Device sync show uploads.
-
-6. Batches the proof-of-concept receiver archived as files (`private/device-inbox/pulshealth/<user-id>/`)
-   are stored for a connection without asking the phone to resend:
-
-   ```sh
-   # host: <id> is the connection's id in Admin › Device sync
-   docker compose run --rm -v "$PWD/private/device-inbox/pulshealth:/archive:ro" tools \
-     device-sync import-archive --dir /archive/<user-id> --connection <id>
-   ```
+4. With VPN On Demand (§7.1 step 3) iOS starts Tailscale for each upload to the `ts.net` name.
+   The phone column "Last seen" and the batch count in Admin › Device sync show uploads. After two days without one, the Overview
+   and Admin › Operations show a warning.
 
 ## 8. Hermes agent
 

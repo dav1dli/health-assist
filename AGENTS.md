@@ -46,7 +46,6 @@ All suites run in throwaway Docker containers (Docker required), synthetic data 
 | Bundle | `bash tests/bundle/run_bundle_test.sh` | bundle export, verify, load, round trip, tampering |
 | Web | `bash tests/web/run_web_test.sh` | typecheck, unit tests, build, browser smoke per role (`HEALTH_WEB_SCREENSHOTS=1` saves screenshots) |
 | Agent | `bash tests/agent/run_agent_tests.sh` | Hermes skills, policy and MCP registration helper in `agent/` |
-| PoC | `bash tests/poc/run_pulshealth_poc_test.sh` | PulsHealth proof-of-concept receiver and summary in `poc/pulshealth/` |
 | Deployment | `bash tests/deploy/run_deploy_test.sh` | image, Compose stack, nginx identity, bootstrap, backup and restore |
 
 GitHub runs every suite on pull requests and on `main` (`.github/workflows/tests.yml`; a new suite is
