@@ -514,6 +514,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `015_device_sync_import.sql` | `ingest_source` `apple_health_sync`; flag `sessions_from_stages`; lock `device_sync_import`; index `source_records_native`; `device_sync.batch_imports`, `import_batch()`, `fail_batch()`; grants of the worker for the import and the Apple Health activity series |
 | `016_device_sync_rebuild.sql` | `device_sync.rebuild_days` and `mark_rebuild_days()`; `import_batch()` marks the days to rebuild; `retry_failed()`; job metric `activity`; marks every day with synced observations once and removes the evidence links of the Apple Health activity series |
 | `017_bp_time_pairing.sql` | Flag `paired_by_time`; `wellbeing.validate_bp_measurement()` also accepts two synced samples with the same source, device and time; marks the days of synced blood pressure for a rebuild |
+| `018_sync_identity_per_type.sql` | `import_batch()` applies replacements per sample type; observations wrongly hidden before are preferred again and their days marked for a rebuild |
 | `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
 
 ## 11. Limits and Known Gaps
