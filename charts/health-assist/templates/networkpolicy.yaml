@@ -1,0 +1,59 @@
+{{- $name := include "ha.name" . -}}
+# The Compose networks as policies: nothing in or out by default (no internet), then DNS,
+# proxy -> web and database clients -> postgres.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-default
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  podSelector: { matchLabels: {{ include "ha.selector" . | fromYaml | toJson }} }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+{{- range $rule := list (dict "server" "postgres" "port" 5432 "client" (dict "health-assist/db-client" "true")) (dict "server" "web" "port" 8600 "client" (dict "app.kubernetes.io/component" "proxy")) }}
+{{- $client := merge (dict) $rule.client (include "ha.selector" $ | fromYaml) }}
+{{- $server := merge (dict "app.kubernetes.io/component" $rule.server) (include "ha.selector" $ | fromYaml) }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-to-{{ $rule.server }}
+  labels: {{- include "ha.labels" $ | nindent 4 }}
+spec:
+  podSelector: { matchLabels: {{ toJson $server }} }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: {{ toJson $client }} } }]
+      ports: [{ port: {{ $rule.port }}, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-from-{{ $rule.server }}-clients
+  labels: {{- include "ha.labels" $ | nindent 4 }}
+spec:
+  podSelector: { matchLabels: {{ toJson $client }} }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ podSelector: { matchLabels: {{ toJson $server }} } }]
+      ports: [{ port: {{ $rule.port }}, protocol: TCP }]
+{{- end }}
+{{- if .Values.networkPolicy.ciliumNodeLocalDns }}
+---
+# A DNS cache on the node itself. Cilium sees it as the entity "host", which no ipBlock of a
+# standard NetworkPolicy matches.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}-node-local-dns
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  endpointSelector: { matchLabels: {{ include "ha.selector" . | fromYaml | toJson }} }
+  egress:
+    - toEntities: [host]
+      toPorts: [{ ports: [{ port: "53", protocol: UDP }, { port: "53", protocol: TCP }] }]
+{{- end }}

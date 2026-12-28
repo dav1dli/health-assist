@@ -29,6 +29,7 @@ Google sign-in, the agent, backups and sanity tests: [docs/deployment-local.md](
 |---|---|
 | [docs/design.md](docs/design.md) | Start here: purpose, components, communication paths, data model overview, security, operation |
 | [docs/deployment-local.md](docs/deployment-local.md) | Install, configure, operate, back up, restore, update |
+| [docs/deployment-kubernetes.md](docs/deployment-kubernetes.md) | Development deployment on Kubernetes with Helm (synthetic data) |
 | [docs/components/](docs/components/) | One file per component: [database](docs/components/database.md), [web backend](docs/components/web-backend.md), [web UI](docs/components/web-ui.md), [agent API](docs/components/agent-api.md), [worker and jobs](docs/components/worker-and-jobs.md), [proxy and sign-in](docs/components/proxy-and-sign-in.md), [bundles and backups](docs/components/bundles-and-backups.md), [Hermes](docs/components/hermes.md) |
 | [docs/reference/](docs/reference/) | Exact rules: [data model](docs/reference/data-model.md), [clinical](docs/reference/clinical.md), [wellbeing](docs/reference/wellbeing.md), [web app](docs/reference/web-app.md), [bundle format](docs/reference/bundle.md) |
 | [docs/cli.md](docs/cli.md) | The `health-assist` command line (generated) |
@@ -40,6 +41,7 @@ Google sign-in, the agent, backups and sanity tests: [docs/deployment-local.md](
 
 | Path | Content |
 |---|---|
+| `charts/health-assist/` | Helm chart (development, synthetic data) |
 | `src/backend/` | Python package `health_assist`: database access, CLI, web API, agent API, worker |
 | `src/web/` | React web app |
 | `src/db/` | Database logins (`roles.sql`) and numbered schema files |

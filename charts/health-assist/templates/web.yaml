@@ -1,0 +1,85 @@
+{{- $name := include "ha.name" . -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-documents
+  labels: {{- include "ha.labels" . | nindent 4 }}
+  annotations: { helm.sh/resource-policy: keep }
+spec:
+  accessModes: [{{ .Values.documents.storage.accessMode }}]
+  {{- with .Values.documents.storage.className }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.documents.storage.size }} } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-web
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  # Only for the proxy: the backend trusts the identity headers nginx sets.
+  type: ClusterIP
+  selector:
+    {{- include "ha.selector" . | nindent 4 }}
+    app.kubernetes.io/component: web
+  ports:
+    - { name: http, port: 8600, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-web
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ha.selector" . | nindent 6 }}
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        {{- include "ha.labels" . | nindent 8 }}
+        app.kubernetes.io/component: web
+        health-assist/db-client: "true"
+    spec:
+      {{- include "ha.podSecurity" 10001 | nindent 6 }}
+      containers:
+        - name: web
+          image: {{ include "ha.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [web, serve]
+          {{- include "ha.containerSecurity" . | nindent 10 }}
+          env:
+            {{- include "ha.dbEnv" . | nindent 12 }}
+            - { name: HEALTH_BIND_HOST, value: 0.0.0.0 }
+            - { name: HEALTH_BIND_PORT, value: "8600" }
+            - { name: HEALTH_ALLOWED_HOSTS, value: "localhost,127.0.0.1" }
+            - { name: HEALTH_ALLOWED_ORIGINS, value: "https://localhost:9443" }
+            - { name: HEALTH_PROXY_TOKEN_FILE, value: /run/secrets/health_proxy_token }
+            - { name: HEALTH_LOCAL_PROXY_TOKEN_FILE, value: /run/secrets/health_local_proxy_token }
+            - { name: HEALTH_DOCUMENTS_DIR, value: /documents }
+          ports:
+            - { name: http, containerPort: 8600 }
+          readinessProbe: &health
+            httpGet:
+              path: /api/healthz
+              port: http
+              httpHeaders: [{ name: Host, value: 127.0.0.1 }]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            <<: *health
+            initialDelaySeconds: 30
+            failureThreshold: 6
+          resources: {{- toYaml .Values.web.resources | nindent 12 }}
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: documents, mountPath: /documents, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        {{- include "ha.secretVolume" (dict "root" . "name" "secrets" "keys" (list "postgres_web_read_password" "postgres_web_write_password" "health_proxy_token" "health_local_proxy_token")) | nindent 8 }}
+        - name: documents
+          persistentVolumeClaim: { claimName: {{ $name }}-documents }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }

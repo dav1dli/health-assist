@@ -30,6 +30,7 @@ jobs:
           - { name: web, script: tests/web/run_web_test.sh }
           - { name: agent, script: tests/agent/run_agent_tests.sh }
           - { name: deployment, script: tests/deploy/run_deploy_test.sh }
+          - { name: chart, script: tests/chart/run_chart_test.sh }
     env:
       HEALTH_WEB_NODE: docker
     steps:

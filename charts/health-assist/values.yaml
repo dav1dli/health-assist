@@ -1,0 +1,59 @@
+# Health Assist on Kubernetes (docs/deployment-kubernetes.md). Development with synthetic data only.
+# Secrets are never values: Helm stores values in the release. `existingSecret` names a Secret
+# created beforehand from the files that `health-assist secrets init` writes.
+
+image:
+  repository: ""        # required, e.g. ghcr.io/OWNER/REPOSITORY (lower case)
+  tag: ""               # required, sha-<first 12 characters of the commit>
+  pullPolicy: IfNotPresent
+
+existingSecret: health-assist-secrets
+
+logLevel: INFO
+
+postgres:
+  image: postgres:17-bookworm
+  storage:
+    # A block-storage class (Azure managed disk), never a file share. Empty: the cluster default.
+    # Class and size of an installed release: see the documentation before changing them.
+    className: ""
+    size: 8Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+documents:
+  storage:
+    # Evidence files, read by web and written by tools: a file share (ReadWriteMany).
+    className: ""
+    accessMode: ReadWriteMany
+    size: 1Gi
+
+web:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+
+worker:
+  pollSeconds: 5
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+proxy:
+  image: nginx:1.28-alpine
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 500m, memory: 128Mi }
+
+networkPolicy:
+  # true on a Cilium cluster with a node-local DNS cache (AKS LocalDNS: pods have
+  # `nameserver 169.254.10.11`); otherwise the pods there cannot resolve any name.
+  ciliumNodeLocalDns: false
+
+# The operator CLI as an idle pod (kubectl exec). It holds every secret: enable it only while needed.
+tools:
+  enabled: false
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: "1", memory: 1Gi }

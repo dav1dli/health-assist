@@ -1,0 +1,6 @@
+apiVersion: v2
+name: health-assist
+description: Health Assist web app, worker, front door and PostgreSQL (development, synthetic data)
+type: application
+version: 0.1.0
+kubeVersion: ">=1.29.0-0"

@@ -1,0 +1,10 @@
+# AKS: PostgreSQL on a zone-redundant managed disk, documents on an Azure Files share.
+postgres:
+  storage:
+    className: managed-csi
+documents:
+  storage:
+    className: azurefile-csi
+# AKS with Azure CNI powered by Cilium and LocalDNS.
+networkPolicy:
+  ciliumNodeLocalDns: true

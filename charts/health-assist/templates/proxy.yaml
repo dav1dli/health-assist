@@ -1,0 +1,75 @@
+{{- $name := include "ha.name" . -}}
+{{- $config := (.Files.Glob "files/nginx/*").AsConfig | required "files/nginx is missing" -}}
+# The front door. There is no Service: the local-admin listener is reached only with
+# `kubectl port-forward`, which arrives on loopback, the only address the listener allows.
+# The main listener stays disabled (503) until Google sign-in is added to the chart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-nginx
+  labels: {{- include "ha.labels" . | nindent 4 }}
+data:
+  {{- $config | nindent 2 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-proxy
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ha.selector" . | nindent 6 }}
+      app.kubernetes.io/component: proxy
+  template:
+    metadata:
+      labels:
+        {{- include "ha.labels" . | nindent 8 }}
+        app.kubernetes.io/component: proxy
+      annotations:
+        checksum/nginx: {{ $config | sha256sum }}
+    spec:
+      {{- include "ha.podSecurity" 10001 | nindent 6 }}
+      containers:
+        - name: proxy
+          image: {{ .Values.proxy.image }}
+          command: [/bin/sh, /etc/health-assist/render.sh]
+          {{- include "ha.containerSecurity" . | nindent 10 }}
+          env:
+            - { name: HEALTH_PUBLIC_HOST, value: localhost }
+            - { name: HEALTH_ADMIN_HOST, value: localhost }
+            - { name: HEALTH_GOOGLE_SIGNIN, value: "off" }
+            - { name: HEALTH_DEVICE_SYNC, value: "off" }
+            - { name: HEALTH_ADMIN_ALLOW_CIDRS, value: 127.0.0.0/8 }
+            # Fully qualified: nginx's resolver does not use the DNS search list.
+            - { name: WEB_UPSTREAM, value: "{{ $name }}-web.{{ .Release.Namespace }}.svc.cluster.local:8600" }
+          ports:
+            - { name: admin, containerPort: 9443 }
+          readinessProbe: &health
+            exec: { command: [wget, -q, -O, /dev/null, "http://127.0.0.1:8081/healthz"] }
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            <<: *health
+            initialDelaySeconds: 10
+          resources: {{- toYaml .Values.proxy.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/health-assist, readOnly: true }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: config
+          configMap: { name: {{ $name }}-nginx }
+        - name: secrets
+          secret:
+            secretName: {{ .Values.existingSecret }}
+            defaultMode: 0440
+            items:
+              - { key: health_proxy_token, path: health_proxy_token }
+              - { key: health_local_proxy_token, path: health_local_proxy_token }
+              - { key: local_admin.htpasswd, path: local_admin_htpasswd }
+              - { key: tls.crt, path: tls_crt }
+              - { key: tls.key, path: tls_key }
+        # The rendered configuration holds the proxy tokens: memory, not node disk.
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }

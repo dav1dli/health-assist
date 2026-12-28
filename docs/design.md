@@ -314,6 +314,7 @@ Open work: [backlog.md](backlog.md).
 | Document | Content |
 |---|---|
 | [deployment-local.md](deployment-local.md) | Install, configure, operate, back up, restore, update, sanity tests |
+| [deployment-kubernetes.md](deployment-kubernetes.md) | Development deployment on Kubernetes with Helm |
 | [intake-guide.md](intake-guide.md) | Using intake: web and Telegram, step by step; operator setup; troubleshooting |
 | [components/database.md](components/database.md) | PostgreSQL, logins, migrations |
 | [components/web-backend.md](components/web-backend.md) | Web API service |

@@ -47,6 +47,7 @@ All suites run in throwaway Docker containers (Docker required), synthetic data 
 | Web | `bash tests/web/run_web_test.sh` | typecheck, unit tests, build, browser smoke per role (`HEALTH_WEB_SCREENSHOTS=1` saves screenshots) |
 | Agent | `bash tests/agent/run_agent_tests.sh` | Hermes skills, policy and MCP registration helper in `agent/` |
 | Deployment | `bash tests/deploy/run_deploy_test.sh` | image, Compose stack, nginx identity, bootstrap, backup and restore |
+| Chart | `bash tests/chart/run_chart_test.sh` | Helm chart: lint, render, schema validation, nothing public (no cluster needed) |
 
 GitHub runs every suite on pull requests and on `main` (`.github/workflows/tests.yml`; a new suite is
 added to its matrix) and pushes the app image from `main` to the GitHub Container Registry.

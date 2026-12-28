@@ -1,0 +1,94 @@
+{{- $name := include "ha.name" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-roles
+  labels: {{- include "ha.labels" . | nindent 4 }}
+data:
+  roles.sql: |
+    {{- .Files.Get "files/roles.sql" | required "files/roles.sql is missing" | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-postgres
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  # Not headless: one stable address, so clients do not wait for cached DNS after a pod restart.
+  type: ClusterIP
+  selector:
+    {{- include "ha.selector" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}-postgres
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  # One server on one disk. More replicas would be separate, empty databases.
+  replicas: 1
+  serviceName: {{ $name }}-postgres
+  selector:
+    matchLabels:
+      {{- include "ha.selector" . | nindent 6 }}
+      app.kubernetes.io/component: postgres
+  # Uninstalling the release keeps the claim, and with it the disk.
+  persistentVolumeClaimRetentionPolicy: { whenDeleted: Retain, whenScaled: Retain }
+  template:
+    metadata:
+      labels:
+        {{- include "ha.labels" . | nindent 8 }}
+        app.kubernetes.io/component: postgres
+    spec:
+      {{- include "ha.podSecurity" 999 | nindent 6 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          {{- include "ha.containerSecurity" . | nindent 10 }}
+          env:
+            - { name: POSTGRES_DB, value: health }
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: POSTGRES_PASSWORD_FILE, value: /run/health-postgres-secrets/postgres_superuser_password }
+            - { name: POSTGRES_INITDB_ARGS, value: --auth-host=scram-sha-256 }
+            # A directory below the mount: a new disk has lost+found in its root, which initdb refuses.
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          readinessProbe: &ready
+            exec: { command: [pg_isready, -q, -h, 127.0.0.1, -U, postgres, -d, health] }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          startupProbe:
+            <<: *ready
+            failureThreshold: 60
+          resources: {{- toYaml .Values.postgres.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: passwords, mountPath: /run/health-postgres-secrets, readOnly: true }
+            - { name: run, mountPath: /var/run/postgresql }
+            - { name: tmp, mountPath: /tmp }
+            - { name: shm, mountPath: /dev/shm }
+      volumes:
+        {{- $logins := list "superuser" "migrator" "agent" "web_read" "web_write" "stats_writer" "intake_agent" "device_ingest" }}
+        {{- $keys := list }}
+        {{- range $logins }}{{ $keys = append $keys (printf "postgres_%s_password" .) }}{{ end }}
+        # roles.sql reads these on the server (pg_read_file), so all logins are mounted here.
+        {{- include "ha.secretVolume" (dict "root" . "name" "passwords" "keys" $keys) | nindent 8 }}
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
+        - { name: shm, emptyDir: { medium: Memory, sizeLimit: 128Mi } }
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.postgres.storage.className }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources: { requests: { storage: {{ .Values.postgres.storage.size }} } }

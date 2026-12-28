@@ -1,0 +1,77 @@
+{{- $name := include "ha.name" . -}}
+# The worker also owns the schema. "Recreate" stops the old worker first, then the init containers
+# apply the logins (roles.sql) and migrations, then the new worker starts: an old worker never
+# runs on a new schema. Both steps are idempotent. The privileged passwords are mounted only there.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-worker
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      {{- include "ha.selector" . | nindent 6 }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        {{- include "ha.labels" . | nindent 8 }}
+        app.kubernetes.io/component: worker
+        health-assist/db-client: "true"
+      annotations:
+        checksum/roles: {{ .Files.Get "files/roles.sql" | sha256sum }}
+    spec:
+      {{- include "ha.podSecurity" 10001 | nindent 6 }}
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        - name: roles
+          image: {{ .Values.postgres.image }}
+          {{- include "ha.containerSecurity" . | nindent 10 }}
+          command: [bash, -ec]
+          args:
+            - |
+              until pg_isready -q -t 3; do echo "waiting for PostgreSQL"; sleep 3; done
+              PGPASSWORD=$(tr -d '\r\n' < /run/superuser/postgres_superuser_password)
+              export PGPASSWORD
+              psql -X -q -v ON_ERROR_STOP=1 -f /roles/roles.sql
+              echo "logins applied"
+          env:
+            - { name: PGHOST, value: {{ $name }}-postgres }
+            - { name: PGUSER, value: postgres }
+            - { name: PGDATABASE, value: health }
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - { name: superuser, mountPath: /run/superuser, readOnly: true }
+            - { name: roles, mountPath: /roles, readOnly: true }
+        - name: migrate
+          image: {{ include "ha.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [db, migrate]
+          {{- include "ha.containerSecurity" . | nindent 10 }}
+          env: {{- include "ha.dbEnv" . | nindent 12 }}
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - { name: migrator, mountPath: /run/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      containers:
+        - name: worker
+          image: {{ include "ha.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [jobs, worker]
+          {{- include "ha.containerSecurity" . | nindent 10 }}
+          env:
+            {{- include "ha.dbEnv" . | nindent 12 }}
+            - { name: HEALTH_WORKER_POLL_SECONDS, value: {{ .Values.worker.pollSeconds | quote }} }
+          resources: {{- toYaml .Values.worker.resources | nindent 12 }}
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        {{- include "ha.secretVolume" (dict "root" . "name" "superuser" "keys" (list "postgres_superuser_password")) | nindent 8 }}
+        {{- include "ha.secretVolume" (dict "root" . "name" "migrator" "keys" (list "postgres_migrator_password")) | nindent 8 }}
+        {{- include "ha.secretVolume" (dict "root" . "name" "secrets" "keys" (list "postgres_stats_writer_password")) | nindent 8 }}
+        - name: roles
+          configMap: { name: {{ $name }}-roles }
+        - { name: tmp, emptyDir: { sizeLimit: 128Mi } }

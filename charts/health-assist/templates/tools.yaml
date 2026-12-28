@@ -1,0 +1,42 @@
+{{- if .Values.tools.enabled }}
+{{- $name := include "ha.name" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-tools
+  labels: {{- include "ha.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ha.selector" . | nindent 6 }}
+      app.kubernetes.io/component: tools
+  template:
+    metadata:
+      labels:
+        {{- include "ha.labels" . | nindent 8 }}
+        app.kubernetes.io/component: tools
+        health-assist/db-client: "true"
+    spec:
+      {{- include "ha.podSecurity" 10001 | nindent 6 }}
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: tools
+          image: {{ include "ha.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [sleep, infinity]
+          {{- include "ha.containerSecurity" . | nindent 10 }}
+          env:
+            {{- include "ha.dbEnv" . | nindent 12 }}
+            - { name: HEALTH_DOCUMENTS_DIR, value: /documents }
+          resources: {{- toYaml .Values.tools.resources | nindent 12 }}
+          volumeMounts:
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: documents, mountPath: /documents }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        {{- include "ha.secretVolume" (dict "root" . "name" "secrets" "keys" (list "postgres_migrator_password" "postgres_agent_password" "postgres_web_read_password" "postgres_web_write_password" "postgres_stats_writer_password")) | nindent 8 }}
+        - name: documents
+          persistentVolumeClaim: { claimName: {{ $name }}-documents }
+        - { name: tmp, emptyDir: { sizeLimit: 1Gi } }
+{{- end }}
