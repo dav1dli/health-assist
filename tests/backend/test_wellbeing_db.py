@@ -350,7 +350,7 @@ def test_derived_rows_follow_the_rules(env):
 def _derived_snapshot(env):
     snapshot = {}
     for table in ("sleep_days", "sleep_sessions", "sleep_intervals", "weight_days", "weight_samples", "bp_measurements",
-                  "heart_rate_days", "heart_rate_samples", "resting_heart_rate_days", "spo2_days", "spo2_samples"):
+                  "heart_rate_days", "resting_heart_rate_days", "spo2_days"):
         snapshot[table] = sorted(json.dumps({k: str(v) for k, v in r.items() if k != "refreshed_at"}, sort_keys=True)
                                  for r in rows(env, f"SELECT * FROM wellbeing.{table}"))
     return snapshot
@@ -728,6 +728,54 @@ def _fill(conn):
     for table in ("sleep_days", "weight_days", "heart_rate_days", "spo2_days", "bp_measurements", "activity_days",
                   "activity_hours", "activity_sources"):
         conn.execute(f"ANALYZE wellbeing.{table}")
+
+
+def test_samples_function_returns_the_observations_of_a_range(env):
+    """wellbeing.samples() equals the plain query it replaces, for instants and day-precision rows."""
+    metrics = [r["metric"] for r in rows(env, "SELECT DISTINCT metric FROM health.observations "
+                                              "WHERE evidence_domain = 'wellbeing' AND subject_key = 'default'")]
+    assert len(metrics) > 5
+    for low, high in ((date(2024, 1, 10), date(2024, 1, 11)), (date(2024, 1, 1), date(2025, 1, 1))):
+        params = {"metrics": metrics, "low": low, "high": high}
+        expected = rows(env, """SELECT * FROM health.observations o
+                                 WHERE subject_key = 'default' AND evidence_domain = 'wellbeing'
+                                   AND ((start_at >= %(low)s::timestamp AT TIME ZONE 'UTC'
+                                         AND start_at < %(high)s::timestamp AT TIME ZONE 'UTC')
+                                        OR (start_at IS NULL AND collection_date >= %(low)s AND collection_date < %(high)s))
+                                 ORDER BY id""", params)
+        found = rows(env, """SELECT * FROM wellbeing.samples('default', %(metrics)s::text[],
+                                 %(low)s::timestamp AT TIME ZONE 'UTC', %(high)s::timestamp AT TIME ZONE 'UTC')
+                              ORDER BY id""", params)
+        assert expected and found == expected
+    everything = one(env, "SELECT count(*) FROM wellbeing.samples('default', NULL, '-infinity', 'infinity')")
+    assert everything == one(env, "SELECT count(*) FROM health.observations WHERE subject_key = 'default' "
+                                  "AND evidence_domain = 'wellbeing'")
+
+
+def test_samples_function_is_inlined_and_uses_an_index(fresh_db):
+    assert cli(fresh_db, "db", "migrate").returncode == 0
+    with superuser(fresh_db["HEALTH_DB_NAME"]) as conn:
+        conn.execute("""INSERT INTO health.observations (subject_key, semantic_key, metric, value_num, unit, unit_status,
+                            origin, quality_status, start_at, end_at, time_precision, evidence_domain, ingest_source)
+                        SELECT 'default', encode(sha256(convert_to(n::text, 'UTF8')), 'hex'), 'heart_rate.dynamic', 60,
+                               'bpm', 'confirmed', 'device', 'valid', t, t, 'second', 'wellbeing', 'apple_health_sync'
+                          FROM generate_series(1, 50000) n,
+                               LATERAL (SELECT timestamptz '2024-01-01 00:00+00' + n * interval '4 minutes' AS t) s""")
+        conn.execute("ANALYZE health.observations")
+        cursor = psycopg.ClientCursor(conn)
+        for query in (
+                """SELECT count(*) FROM wellbeing.samples('default', ARRAY['heart_rate.dynamic'],
+                       '2024-02-01+00', '2024-02-02+00') o WHERE o.is_preferred""",
+                # As for a workout's pulse: the bounds come from another row.
+                """SELECT count(*) FROM (SELECT timestamptz '2024-02-01 08:00+00' + n * interval '1 day' AS at
+                                           FROM generate_series(1, 3) n) w
+                     JOIN LATERAL wellbeing.samples('default', ARRAY['heart_rate.dynamic'], w.at,
+                              w.at + interval '1 hour') o ON o.is_preferred"""):
+            cursor.execute("EXPLAIN (FORMAT JSON) " + query)
+            plan = cursor.fetchone()[0][0]["Plan"]
+            text = json.dumps(plan)
+            assert '"Function Name": "samples"' not in text and "Index Cond" in text, text[:2000]
+            assert not _seq_scans(plan, "observations"), text[:2000]
 
 
 def _seq_scans(plan, table: str) -> list[str]:

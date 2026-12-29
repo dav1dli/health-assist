@@ -25,7 +25,7 @@ from datetime import date
 
 from . import series
 from .common import place, source_key, unit_basis
-from .refresh import INPUT_FILTER, Derived, MetricSpec
+from .refresh import INPUT_SAMPLES, Derived, MetricSpec, Window
 
 DYNAMIC = "heart_rate.dynamic"
 RESTING = "heart_rate.resting"
@@ -147,8 +147,7 @@ def load_samples(conn, subject: str, window, metrics) -> list[dict]:
     return conn.execute(
         f"""SELECT o.id, o.metric, o.value_num, o.unit, o.raw_unit, o.unit_status, o.start_at, o.timezone_name,
                    o.collection_date, o.device_code, o.source_code, o.ingest_source
-              FROM health.observations o
-             WHERE {INPUT_FILTER} AND o.qualifier = '=' AND o.value_num IS NOT NULL
+              FROM {INPUT_SAMPLES} AND o.qualifier = '=' AND o.value_num IS NOT NULL
              ORDER BY o.id""", window.params(subject, metrics)).fetchall()
 
 
@@ -156,39 +155,22 @@ def load(conn, subject: str, window) -> list[dict]:
     return load_samples(conn, subject, window, SPEC.input_metrics)
 
 
-def write_samples(conn, subject: str, method: str, rows: list[dict], days_table: str, samples_table: str,
-                  with_offsets: bool) -> int:
+def write_days(conn, subject: str, method: str, rows: list[dict], table: str) -> int:
+    columns = ["day", "source_key", "device_code", "source_code", "raw_unit", "unit", "unit_basis", "minimum",
+               "maximum", "value_sum", "sample_count", "excluded_count", "flags"]
+    if table == "wellbeing.spo2_days":
+        columns.append("ingest_source")
     with conn.cursor() as cur:
-        for row in rows:
-            key = (subject, row["day"], row["source_key"], method)
-            extra = ", ingest_source" if days_table.endswith("spo2_days") else ""
-            values = (row["ingest_source"],) if extra else ()
-            cur.execute(
-                f"""INSERT INTO {days_table} (subject_key, day, source_key, method_version, device_code, source_code,
-                        raw_unit, unit, unit_basis, minimum, maximum, value_sum, sample_count, excluded_count,
-                        flags{extra}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-                        {', %s' if extra else ''})""",
-                (*key, row["device_code"], row["source_code"], row["raw_unit"], row["unit"], row["unit_basis"],
-                 row["minimum"], row["maximum"], row["value_sum"], row["sample_count"], row["excluded_count"],
-                 row["flags"], *values))
-            if with_offsets:
-                cur.executemany(
-                    f"""INSERT INTO {samples_table} (subject_key, day, source_key, method_version, measured_at,
-                            observation_id, value_num, utc_offset_minutes, offset_assumed)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
-                    [(*key, s["measured_at"], s["observation_id"], s["value_num"], s["offset"], s["assumed"])
-                     for s in row["samples"]])
-            else:
-                cur.executemany(
-                    f"""INSERT INTO {samples_table} (subject_key, day, source_key, method_version, measured_at,
-                            observation_id, value_num) VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-                    [(*key, s["measured_at"], s["observation_id"], s["value_num"]) for s in row["samples"]])
+        cur.executemany(
+            f"INSERT INTO {table} (subject_key, method_version, {', '.join(columns)}) "
+            f"VALUES ({', '.join(['%s'] * (len(columns) + 2))})",
+            [(subject, method, *(row[c] for c in columns)) for row in rows])
     return len(rows)
 
 
 def write(conn, subject: str, method: str, derived: Derived) -> int:
-    written = write_samples(conn, subject, method, [r for r in derived.rows if r["kind"] == "samples"],
-                            "wellbeing.heart_rate_days", "wellbeing.heart_rate_samples", with_offsets=False)
+    written = write_days(conn, subject, method, [r for r in derived.rows if r["kind"] == "samples"],
+                         "wellbeing.heart_rate_days")
     resting = [r for r in derived.rows if r["kind"] == "resting"]
     columns = ("day", "source_key", "device_code", "source_code", "ingest_source", "raw_unit", "unit", "unit_basis",
                "value_num", "observation_id", "measured_at", "utc_offset_minutes", "offset_assumed", "sample_count",
@@ -204,7 +186,7 @@ def write(conn, subject: str, method: str, derived: Derived) -> int:
 SPEC = MetricSpec(name="heart_rate", lock="heart_rate_refresh",
                   tables=("wellbeing.heart_rate_days", "wellbeing.resting_heart_rate_days"),
                   input_metrics=(DYNAMIC, RESTING), margin_days=1, batch_cap=60000,
-                  load=load, derive=derive, write=write)
+                  load=load, derive=derive, write=write, inputs=INPUT_SAMPLES)
 
 
 # ---- Reads ----------------------------------------------------------------------------------
@@ -237,8 +219,19 @@ def read_series(conn, subject: str, start: date, end: date, resolution: str, sou
     return result
 
 
-def day_samples(conn, subject: str, day: date, source: str | None, table: series.SeriesTable, samples_table: str,
-                offsets: bool) -> dict:
+def samples_of_day(conn, subject: str, day: date, source: str, metric: str, unit: str, maximum=None) -> list[dict]:
+    """The samples behind one day row, in time order: the day derived again from its samples, so
+    ties and the local day follow the same rules as the stored summary."""
+    zone = conn.execute("SELECT home_timezone FROM health.subjects WHERE subject_key = %s",
+                        (subject,)).fetchone()["home_timezone"]
+    rows = load_samples(conn, subject, Window(day, day, 1), (metric,))
+    derived = derive_samples(rows, zone, day, day, key_metric=metric, unit=unit, maximum=maximum)
+    return next((row["samples"] for row in derived.rows if row["source_key"] == source), [])
+
+
+def day_samples(conn, subject: str, day: date, source: str | None, table: series.SeriesTable, metric: str,
+                unit: str, maximum=None, offsets: bool = False) -> dict:
+    """Summary and samples of one day; ``offsets``: with the offset of each sample."""
     series.begin_read(conn)
     source = series.resolve_day_source(conn, table, subject, day, source)
     result = {"day": day, "source_key": source, "summary": None, "samples": [], "truncated": False}
@@ -249,16 +242,15 @@ def day_samples(conn, subject: str, day: date, source: str | None, table: series
                    maximum, round(value_sum / sample_count, 1) AS sample_mean, sample_count, excluded_count, flags,
                    refreshed_at FROM {table.table} WHERE subject_key = %s AND day = %s AND source_key = %s
              ORDER BY method_version LIMIT 1""", (subject, day, source)).fetchone()
-    columns = "measured_at, value_num" + (", utc_offset_minutes, offset_assumed" if offsets else "")
-    rows = conn.execute(
-        f"""SELECT {columns} FROM {samples_table} WHERE subject_key = %s AND day = %s AND source_key = %s
-             ORDER BY measured_at LIMIT %s""", (subject, day, source, SAMPLES_MAX + 1)).fetchall()
+    rows = [{"measured_at": s["measured_at"], "value_num": s["value_num"],
+             **({"utc_offset_minutes": s["offset"], "offset_assumed": s["assumed"]} if offsets else {})}
+            for s in samples_of_day(conn, subject, day, source, metric, unit, maximum)]
     return series.exact({**result, "summary": summary, "samples": rows[:SAMPLES_MAX],
                          "truncated": len(rows) > SAMPLES_MAX})
 
 
 def day_detail(conn, subject: str, day: date, source: str | None) -> dict:
-    result = day_samples(conn, subject, day, source, SERIES, "wellbeing.heart_rate_samples", offsets=False)
+    result = day_samples(conn, subject, day, source, SERIES, DYNAMIC, "bpm")
     resting = conn.execute(
         """SELECT day, source_key, value_num, unit, unit_basis, measured_at, observation_id, flags
              FROM wellbeing.resting_heart_rate_days WHERE subject_key = %s AND day = %s

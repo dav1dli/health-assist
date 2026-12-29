@@ -53,6 +53,23 @@ class Derived:
     excluded: Counter = field(default_factory=Counter)
 
 
+# Inputs of the metrics that are never packed (weight, blood pressure): preferred, valid
+# wellbeing observations whose instant (or, for day-precision rows, collection date) lies in
+# the window. Both arms use an index (observations_metric_time / observations_metric_date).
+INPUT_FILTER = """o.subject_key = %(subject)s AND o.metric = ANY(%(metrics)s) AND o.evidence_domain = 'wellbeing'
+      AND o.is_preferred AND o.quality_status = 'valid'
+      AND ((o.start_at >= %(low)s AND o.start_at < %(high)s)
+           OR (o.start_at IS NULL AND o.collection_date BETWEEN %(first)s AND %(last)s))"""
+
+INPUT_ROWS = f"""health.observations o
+             WHERE {INPUT_FILTER}"""
+
+# The same inputs through wellbeing.samples() (migration 020), for heart rate, SpO2 and sleep:
+# their old days will be packed (docs/spec/wellbeing-storage.md).
+INPUT_SAMPLES = """wellbeing.samples(%(subject)s, %(metrics)s::text[], %(low)s, %(high)s) o
+             WHERE o.is_preferred AND o.quality_status = 'valid'"""
+
+
 @dataclass(frozen=True)
 class MetricSpec:
     name: str
@@ -65,6 +82,7 @@ class MetricSpec:
     derive: Callable  # (rows, home_zone, start, end) -> Derived
     write: Callable  # (conn, subject, method, derived) -> int rows written
     row_flags: Callable = lambda row: row.get("flags", [])
+    inputs: str = INPUT_ROWS  # FROM and WHERE of the input rows ``o``
 
     @property
     def method(self) -> str:
@@ -98,15 +116,6 @@ class Window:
     def params(self, subject: str, metrics) -> dict:
         return {"subject": subject, "metrics": list(metrics), "low": self.low, "high": self.high,
                 "first": self.first_input_day, "last": self.last_input_day}
-
-
-# Inputs of every metric: preferred, valid wellbeing observations whose instant (or, for
-# day-precision rows, collection date) lies in the window. Both arms use an index
-# (observations_metric_time / observations_metric_date).
-INPUT_FILTER = """o.subject_key = %(subject)s AND o.metric = ANY(%(metrics)s) AND o.evidence_domain = 'wellbeing'
-      AND o.is_preferred AND o.quality_status = 'valid'
-      AND ((o.start_at >= %(low)s AND o.start_at < %(high)s)
-           OR (o.start_at IS NULL AND o.collection_date BETWEEN %(first)s AND %(last)s))"""
 
 
 def specs() -> dict[str, MetricSpec]:
@@ -174,7 +183,7 @@ def _seconds(value: float) -> str:
 
 
 def _count_inputs(conn, subject: str, spec: MetricSpec, window: Window) -> int:
-    row = conn.execute(f"SELECT count(*) AS n FROM health.observations o WHERE {INPUT_FILTER}",
+    row = conn.execute(f"SELECT count(*) AS n FROM {spec.inputs}",
                        window.params(subject, spec.input_metrics)).fetchone()
     return int(row["n"])
 

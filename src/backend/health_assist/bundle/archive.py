@@ -28,10 +28,11 @@ SCHEMA = "001_baseline"
 # never carried) and widens the flag vocabulary. 008_intake_discard widens two CHECKs of
 # intake tables and adds functions. 017_bp_time_pairing changes a derived table's trigger and
 # the flag vocabulary. 018_sync_identity_per_type changes a function and row flags. 019_synced_workouts
-# widens the workout type check and adds a view.
+# widens the workout type check and adds a view. 020_sample_reads adds a read function and drops
+# two derived tables.
 LAYOUT_COMPATIBLE_MIGRATIONS = ("001_baseline", "002_admin_jobs", "004_wellbeing", "005_backups",
                                 "006_sleep_coverage", "008_intake_discard", "017_bp_time_pairing",
-                                "018_sync_identity_per_type", "019_synced_workouts")
+                                "018_sync_identity_per_type", "019_synced_workouts", "020_sample_reads")
 # Applied schema files that remove carried tables (and change nothing else a bundle
 # carries). Bundles stay SCHEMA bundles: export from such a database omits the removed
 # tables, and load into it requires their members to be empty (bundle/load.py).
