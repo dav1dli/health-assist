@@ -1,6 +1,6 @@
 # Spec: Wellbeing sample storage (packed days)
 
-Status: agreed in outline (December 2026), not implemented. Clinical data is not affected.
+Status: step 1 of §8 implemented (December 2026, migration 020); nothing is packed yet. Clinical data is not affected.
 
 ## 1. Goal
 
@@ -71,19 +71,22 @@ accepts only the metrics and ingest source of §2 and repeats check 2 itself.
 
 ## 5. Reading
 
-One SQL function, `wellbeing.samples(subject, metrics, from, to)`, returns rows and packed samples
-in one shape. These readers move to it **before** anything is packed:
+One SQL function, `wellbeing.samples(subject, metrics, from, to)`, returns rows and, from step 2,
+packed samples in one shape. These readers moved to it before anything is packed:
 
 | Reader | Change |
 |---|---|
-| Stats refresh (`load`, input counts, history bounds) and activity rebuild | Otherwise a refresh, a method change or a time zone change would erase the summaries of packed days |
-| Day chart, heart rate and SpO₂ | Read from the function with the tie rule of §3.6; the copies `heart_rate_samples` and `spo2_samples` are dropped (derived, not in bundles) |
+| Stats refresh (`load`, input counts) and activity rebuild | History bounds need no change: they include the summaries. Otherwise a refresh, a method change or a time zone change would erase the summaries of packed days |
+| Day chart, heart rate and SpO₂ | Read from the function with the tie rule of §3.6; the copies `heart_rate_samples` and `spo2_samples` are gone (derived, not in bundles) |
 | Workout pulse | Reads packed heart rate too; no separate copy is needed |
-| Sleep evidence | Cites the packed samples' source files |
+| Sleep evidence (step 2) | Cites the packed samples' source files |
 | Agent coverage, history, summary | Include packed samples. `id` is null and citations name file, hash and sample id |
-| `db check`, job counts | Count packed samples separately |
+| `db check`, job counts (step 2) | Count packed samples separately |
 
-`activity_hours.record_id` becomes nullable: it names one contributing record, which a packed day
+The activity rebuild reads all samples before the end of its range, because a long one may reach into
+it. For packs step 2 needs the latest end per pack, so that old packs are not opened for this.
+
+In step 2 `activity_hours.record_id` becomes nullable: it names one contributing record, which a packed day
 no longer has.
 
 ## 6. Late changes
@@ -115,7 +118,7 @@ the day is packed again later. Importer changes must keep old batches readable.
 
 | Step | Content | Deletes data |
 |---|---|---|
-| 1 | `wellbeing.samples()` over rows only; all readers of §5 use it; results unchanged | no |
+| 1 (done) | `wellbeing.samples()` over rows only; the readers of §5 use it; results unchanged; day chart copies dropped | no (derived copies only) |
 | 2 | `sample_packs`, `stats pack`, `stats unpack`, restore in the import, bundles | only by command |
 | 3 | First run on the real database, sizes compared with §1 | yes, after a backup |
 | 4 | Worker setting | when switched on |

@@ -48,7 +48,7 @@ from decimal import Decimal
 
 from . import series
 from .common import local_day, parse_offset, source_key, zone_offset_minutes
-from .refresh import INPUT_FILTER, Derived, MetricSpec
+from .refresh import INPUT_SAMPLES, Derived, MetricSpec
 
 STAGES = {
     "PROFESSIONAL_SLEEP_DEEP": "deep",
@@ -312,8 +312,7 @@ def load(conn, subject: str, window) -> list[dict]:
     return conn.execute(
         f"""SELECT o.id, o.metric, o.value_text, o.start_at, o.end_at, o.timezone_name, o.device_code,
                    o.source_code, o.ingest_source
-              FROM health.observations o
-             WHERE {INPUT_FILTER} AND o.unit = 'interval'
+              FROM {INPUT_SAMPLES} AND o.unit = 'interval'
              ORDER BY o.start_at, o.id""", window.params(subject, SPEC.input_metrics)).fetchall()
 
 
@@ -357,7 +356,7 @@ def write(conn, subject: str, method: str, derived: Derived) -> int:
 
 SPEC = MetricSpec(name="sleep", lock="sleep_refresh", tables=("wellbeing.sleep_days",),
                   input_metrics=("sleep.session", "sleep.stage"), margin_days=2, batch_cap=20000,
-                  load=load, derive=derive, write=write)
+                  load=load, derive=derive, write=write, inputs=INPUT_SAMPLES)
 
 
 # ---- Reads ----------------------------------------------------------------------------------

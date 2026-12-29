@@ -56,7 +56,7 @@ and source codes, raw payload; raw value, raw unit, unit status, quality status,
 
 | Kind | Tables | Rule |
 |---|---|---|
-| Derived | `sleep_days`, `sleep_sessions`, `sleep_intervals`, `sleep_session_observations`, `sleep_interval_observations`, `weight_days`, `weight_samples`, `bp_measurements`, `heart_rate_days`, `heart_rate_samples`, `resting_heart_rate_days`, `spo2_days`, `spo2_samples` | Rebuilt by the stats refresh (§6). Never carried in bundles; refresh after a bundle load. `method_version` is part of every primary key. |
+| Derived | `sleep_days`, `sleep_sessions`, `sleep_intervals`, `sleep_session_observations`, `sleep_interval_observations`, `weight_days`, `weight_samples`, `bp_measurements`, `heart_rate_days`, `resting_heart_rate_days`, `spo2_days` | Rebuilt by the stats refresh (§6). Never carried in bundles; refresh after a bundle load. `method_version` is part of every primary key. |
 | Primary | `activity_sources`, `activity_days`, `activity_day_evidence`, `activity_hours`, `activity_hour_evidence`, `activity_workouts`, `activity_workout_evidence`, `workout_heart_rate`, `activity_imports`, `activity_hour_imports`, `workout_heart_rate_imports` | Carried in bundles. Cannot be recomputed from observations. Never refreshed. |
 
 ### 2.4 Apple Health sync import
@@ -291,14 +291,14 @@ Module `wellbeing/heart_rate.py`, method `heart-rate-v2`.
 |---|---|
 | Dynamic samples | `heart_rate.dynamic` with an instant (`no_instant` otherwise), value > 0, bpm unit rule. Day = local date per sample. Series includes the raw unit. |
 | Same instant | Equal values collapse to one (lowest id). Different values: the later-recorded sample is used, the day is flagged `tie_resolved`. Extra samples count as `excluded_count` and `duplicate_instant`. |
-| Day row | `minimum`, `maximum`, `value_sum`, `sample_count`, `excluded_count` in `heart_rate_days`; samples in `heart_rate_samples`. The mean is `value_sum / sample_count` at read time, an unweighted sample mean (`statistic: sample_mean_not_time_weighted`). |
+| Day row | `minimum`, `maximum`, `value_sum`, `sample_count`, `excluded_count` in `heart_rate_days`. The day chart derives the samples of its day from the observations with the same rules (`samples_of_day`). The mean is `value_sum / sample_count` at read time, an unweighted sample mean (`statistic: sample_mean_not_time_weighted`). |
 | Resting | `heart_rate.resting`: per day and series the latest value (rows with an instant before day-precision rows, then highest id) → `resting_heart_rate_days`. |
 
 ### 4.6 SpO₂
 
 Module `wellbeing/spo2.py`, method `spo2-v1`. Same rules as dynamic heart rate for
 `oxygen_saturation`: unit %, values in (0, 100] (above 100 is `invalid_value`), one sample
-per instant. Stored in `spo2_days` and `spo2_samples`; samples keep their offset and
+per instant. Stored in `spo2_days`; the day chart derives the samples, which keep their offset and
 `offset_assumed`.
 
 ### 4.7 Body composition and manual measurements
@@ -582,7 +582,7 @@ role matrix, manual entries and index use of the series queries. Profile tests a
   source records only.
 - Huawei export data and the same watch's data through Apple Health are separate series for the
   overlapping period; the auto series picks one per day.
-- Changing the home time zone does not queue a refresh.
+- Changing the home time zone does not queue a refresh. Until one runs, the Day charts of heart rate and SpO₂ show samples by the new zone and the day summary by the old one.
 - Activity goals are not time-effective: the current goal applies to every date.
 - Activity has no refresh and no rebuild from source records; responses report the constant `activity-v1`.
 - Rows without device or source code are excluded from derived stats (counted, not stored).

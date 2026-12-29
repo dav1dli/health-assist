@@ -47,6 +47,13 @@ def _in_range(start, end) -> str:
     return f"(({' AND '.join(day)}) OR (o.collection_date IS NULL AND {' AND '.join(instant)}))"
 
 
+# The metric's samples around the range: whole UTC days with a day's margin, as local dates
+# differ from UTC dates by at most one; _in_range() then decides exactly.
+_SAMPLES = """wellbeing.samples(%(subject)s, ARRAY[%(metric)s::text],
+                       coalesce((%(start)s::date - 1)::timestamp AT TIME ZONE 'UTC', '-infinity'),
+                       coalesce((%(end)s::date + 2)::timestamp AT TIME ZONE 'UTC', 'infinity'))"""
+
+
 def coverage(conn: psycopg.Connection, subject_key: str) -> list[dict]:
     """Wellbeing observations grouped by metric, units, status, origin, quality, device and
     source: ``sample_count``, first/last local date (``local_date_assumed`` when any comes from
@@ -57,8 +64,7 @@ def coverage(conn: psycopg.Connection, subject_key: str) -> list[dict]:
                   count(*) AS sample_count, min({_LOCAL_DATE}) AS first_local_date,
                   max({_LOCAL_DATE}) AS last_local_date, bool_or(collection_date IS NULL) AS local_date_assumed,
                   min(start_at) AS first_utc, max(end_at) AS last_utc
-             FROM health.observations o
-            WHERE subject_key = %(subject)s AND evidence_domain = 'wellbeing'
+             FROM wellbeing.samples(%(subject)s, NULL, '-infinity', 'infinity') o
             GROUP BY metric, unit, raw_unit, unit_status, origin, quality_status, device_code, source_code
             ORDER BY metric, device_code NULLS FIRST, source_code NULLS FIRST, unit NULLS FIRST, raw_unit NULLS FIRST,
                      unit_status, origin, quality_status""", {"subject": subject_key}).fetchall()
@@ -75,9 +81,8 @@ def history(conn: psycopg.Connection, subject_key: str, metric: str, start=None,
     _begin_read(conn)
     rows = conn.execute(
         f"""SELECT o.*, {_LOCAL_DATE} AS local_date, o.collection_date IS NULL AS local_date_assumed
-             FROM health.observations o
-            WHERE subject_key = %(subject)s AND evidence_domain = 'wellbeing' AND metric = %(metric)s AND is_preferred
-              AND {_in_range(start, end)}
+             FROM {_SAMPLES} o
+            WHERE o.is_preferred AND {_in_range(start, end)}
             ORDER BY start_at DESC NULLS LAST, id DESC LIMIT %(limit)s""",
         {"subject": subject_key, "metric": metric, "start": start, "end": end, "limit": limit}).fetchall()
     citations: dict[int, list[dict]] = {}
@@ -113,9 +118,8 @@ def summary(conn: psycopg.Connection, subject_key: str, metric: str, start=None,
         f"""WITH obs AS (
                 SELECT o.id, o.value_num, o.collection_date, {_LOCAL_DATE} AS local_date, o.start_at, o.end_at,
                        {", ".join("o." + c for c in _GROUP)}
-                  FROM health.observations o
-                 WHERE o.subject_key = %(subject)s AND o.evidence_domain = 'wellbeing' AND o.metric = %(metric)s
-                   AND o.is_preferred
+                  FROM {_SAMPLES} o
+                 WHERE o.is_preferred
                    AND {_in_range(start, end)}
                    AND EXISTS (SELECT 1 FROM health.observation_sources os
                                 WHERE os.observation_id = o.id AND os.subject_key = o.subject_key)

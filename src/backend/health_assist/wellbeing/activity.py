@@ -72,11 +72,12 @@ WORKOUT_SERIES = series.SeriesTable(
 
 # Heart-rate samples of a synced workout ``w`` (none for an export's workout).
 WORKOUT_SAMPLES = """FROM wellbeing.activity_sources s
-      JOIN health.observations o ON o.subject_key = s.subject_key AND o.source_code = s.source_code
+      JOIN LATERAL wellbeing.samples(w.subject_key, ARRAY['heart_rate.dynamic'], w.start_at,
+                                     w.end_at + interval '1 microsecond') o ON o.source_code = s.source_code
      WHERE s.subject_key = w.subject_key AND s.source_key = w.source_key AND s.method_version = 'apple-health-sync-v1'
-       AND o.metric = 'heart_rate.dynamic' AND o.ingest_source = 'apple_health_sync' AND o.evidence_domain = 'wellbeing'
+       AND o.ingest_source = 'apple_health_sync'
        AND o.is_preferred AND o.quality_status = 'valid' AND o.unit = 'bpm' AND o.value_num > 0 AND o.value_num <= 1000
-       AND o.start_at >= w.start_at AND o.start_at <= w.end_at"""
+       AND o.start_at IS NOT NULL"""
 
 
 def check_metric(metric: str) -> str:

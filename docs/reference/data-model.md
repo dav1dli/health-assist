@@ -174,12 +174,17 @@ Rules are in §5.5.
 | `weight_samples` | Every weight sample of the day: `observation_id`, `measured_at`, `value_num` | day PK + `observation_id`; same trigger |
 | `bp_measurements` | Paired reading: `systolic`, `diastolic` (mmHg), their observation ids, raw units, bases and origins; optional pulse (`pulse_metric` `ecg.mean_heart_rate`, `heart_rate.resting` or `heart_rate.dynamic`, bpm); `measured_at`, `utc_offset_minutes`, `offset_assumed` | (subject, day, source, method, `pair_key`); `0 < diastolic < systolic`; pulse columns all set or all NULL; trigger: both values from the same wellbeing record with matching values, pulse from the same record |
 | `heart_rate_days` | Daily `minimum`, `maximum`, `value_sum`, `sample_count`, `excluded_count` (bpm); mean = sum / count at read time | (subject, day, source, method); `unit='bpm'` |
-| `heart_rate_samples` | Samples of a day with their value | day PK + `measured_at`; trigger: preferred, valid wellbeing `heart_rate.dynamic` observation of the day's device, source and raw unit, same instant and value |
 | `resting_heart_rate_days` | Latest resting heart rate of the day: `value_num`, `observation_id`, `measured_at`, `utc_offset_minutes`, `sample_count` | (subject, day, source, method); `unit='bpm'`; trigger: preferred, valid wellbeing `heart_rate.resting` with the same value |
 | `spo2_days` | Daily SpO2 `minimum`, `maximum`, `value_sum`, `sample_count`, `excluded_count` | (subject, day, source, method); `unit='%'`; maximum ≤ 100 |
-| `spo2_samples` | Samples of a day with value and offset | day PK + `measured_at`; trigger: preferred, valid wellbeing `oxygen_saturation` observation of the day's device, source and raw unit |
 
-Child tables cascade on delete from their day row.
+Child tables cascade on delete from their day row. The samples behind a heart-rate or SpO2 day
+are not copied: the day chart derives them from the observations.
+
+`wellbeing.samples(subject, metrics, from, to)` returns the wellbeing observations of a time range
+(`from` inclusive, `to` exclusive; NULL metrics: all; `-infinity`/`infinity`: open). Heart rate,
+SpO2, sleep, steps, energy and exercise samples are read only through it, because their old days
+will be packed ([../spec/wellbeing-storage.md](../spec/wellbeing-storage.md)). It runs with the
+caller's rights and is written so that the planner inlines it.
 
 ### 3.7 `wellbeing`: primary activity tables
 
@@ -516,6 +521,7 @@ The runner applies these in order. Never edit an applied file; add a new numbere
 | `017_bp_time_pairing.sql` | Flag `paired_by_time`; `wellbeing.validate_bp_measurement()` also accepts two synced samples with the same source, device and time; marks the days of synced blood pressure for a rebuild |
 | `018_sync_identity_per_type.sql` | `import_batch()` applies replacements per sample type; observations wrongly hidden before are preferred again and their days marked for a rebuild |
 | `019_synced_workouts.sql` | Synced workouts: rebuild target for `activity.workout`, any workout type, view `wellbeing.workout_days`, worker DML on `activity_workouts`; workouts synced before become observations |
+| `020_sample_reads.sql` | `wellbeing.samples()`; drops the derived tables `heart_rate_samples` and `spo2_samples` |
 | `008_intake_discard.sql` | Discard and reopen uploads: event kinds `discarded`, `reopened`; upload failure code `discarded`; `intake.is_discarded`, `discard_upload`, `reopen_upload` |
 
 ## 11. Limits and Known Gaps

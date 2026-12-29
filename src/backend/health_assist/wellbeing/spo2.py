@@ -4,7 +4,7 @@ Same rules as dynamic heart rate (heart_rate.py) for ``oxygen_saturation`` obser
 unit ``%`` (confirmed → ``source``, unverified → ``default``, other confirmed units
 excluded), values in (0, 100], one sample per instant (later-recorded wins on a conflict,
 ``tie_resolved``), day = local date with the home-time-zone fallback. Stored per day:
-min, max, sum, count; samples keep their offset.
+min, max, sum, count; the samples of a day are read from the observations.
 """
 
 from __future__ import annotations
@@ -13,14 +13,15 @@ from datetime import date
 from decimal import Decimal
 
 from . import heart_rate, series
-from .refresh import Derived, MetricSpec
+from .refresh import INPUT_SAMPLES, Derived, MetricSpec
 
 METRIC = "oxygen_saturation"
+MAXIMUM = Decimal(100)
 
 
 def derive(rows: list[dict], home_zone: str, start: date, end: date) -> Derived:
     return heart_rate.derive_samples(rows, home_zone, start, end, key_metric=METRIC, unit="%",
-                                     maximum=Decimal(100))
+                                     maximum=MAXIMUM)
 
 
 def load(conn, subject: str, window) -> list[dict]:
@@ -28,12 +29,11 @@ def load(conn, subject: str, window) -> list[dict]:
 
 
 def write(conn, subject: str, method: str, derived: Derived) -> int:
-    return heart_rate.write_samples(conn, subject, method, derived.rows, "wellbeing.spo2_days",
-                                    "wellbeing.spo2_samples", with_offsets=True)
+    return heart_rate.write_days(conn, subject, method, derived.rows, "wellbeing.spo2_days")
 
 
 SPEC = MetricSpec(name="spo2", lock="spo2_refresh", tables=("wellbeing.spo2_days",), input_metrics=(METRIC,),
-                  margin_days=1, batch_cap=60000, load=load, derive=derive, write=write)
+                  margin_days=1, batch_cap=60000, load=load, derive=derive, write=write, inputs=INPUT_SAMPLES)
 
 SERIES = heart_rate.sample_series("spo2", "wellbeing.spo2_days")
 
@@ -46,7 +46,7 @@ def read_series(conn, subject: str, start: date, end: date, resolution: str, sou
 
 
 def day_detail(conn, subject: str, day: date, source: str | None) -> dict:
-    return heart_rate.day_samples(conn, subject, day, source, SERIES, "wellbeing.spo2_samples", offsets=True)
+    return heart_rate.day_samples(conn, subject, day, source, SERIES, METRIC, "%", MAXIMUM, offsets=True)
 
 
 def latest(conn, subject: str) -> dict | None:
@@ -58,10 +58,8 @@ def latest(conn, subject: str) -> dict | None:
             ORDER BY day DESC, sample_count DESC, source_key LIMIT 1""", (subject,)).fetchone()
     if day_row is None:
         return None
-    sample = conn.execute(
-        """SELECT measured_at, value_num FROM wellbeing.spo2_samples WHERE subject_key = %s AND day = %s
-              AND source_key = %s ORDER BY measured_at DESC LIMIT 1""",
-        (subject, day_row["day"], day_row["source_key"])).fetchone()
+    samples = heart_rate.samples_of_day(conn, subject, day_row["day"], day_row["source_key"], METRIC, "%", MAXIMUM)
+    sample = samples[-1] if samples else None
     return series.exact({"value": sample["value_num"] if sample else None, "unit": "%", "date": day_row["day"],
                          "measured_at": sample["measured_at"] if sample else None,
                          "day_minimum": day_row["minimum"], "day_maximum": day_row["maximum"],

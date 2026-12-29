@@ -201,13 +201,14 @@ def _load(conn, subject: str, start: date, end: date) -> list[dict]:
     high = datetime.combine(end + timedelta(days=2), datetime.min.time(), timezone.utc)
     return conn.execute(
         """SELECT o.metric, o.value_num, o.unit, o.start_at, o.end_at, o.device_code, o.source_code,
-                  min(os.record_id) AS record_id
-             FROM health.observations o JOIN health.observation_sources os ON os.observation_id = o.id
-            WHERE o.subject_key = %s AND o.ingest_source = 'apple_health_sync' AND o.evidence_domain = 'wellbeing'
-              AND o.is_preferred AND o.quality_status = 'valid' AND o.metric = ANY(%s)
-              AND o.start_at < %s AND coalesce(o.end_at, o.start_at) >= %s
+                  os.record_id
+             FROM wellbeing.samples(%s, %s::text[], '-infinity', %s) o
+             JOIN LATERAL (SELECT min(l.record_id) AS record_id FROM health.observation_sources l
+                            WHERE l.observation_id = o.id) os ON os.record_id IS NOT NULL
+            WHERE o.ingest_source = 'apple_health_sync' AND o.is_preferred AND o.quality_status = 'valid'
+              AND coalesce(o.end_at, o.start_at) >= %s
               AND o.device_code IS NOT NULL AND o.source_code IS NOT NULL
-            GROUP BY o.id ORDER BY o.start_at, o.id""", (subject, list(METRICS), high, low)).fetchall()
+            ORDER BY o.start_at, o.id""", (subject, list(METRICS), high, low)).fetchall()
 
 
 def _write(conn, subject: str, start: date, end: date, derived: dict) -> tuple[int, int]:
