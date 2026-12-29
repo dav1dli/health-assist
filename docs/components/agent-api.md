@@ -51,6 +51,10 @@ refused (strict models). Dates are inclusive `YYYY-MM-DD`; `metric` matches
 | `POST /v1/wellbeing/summary` | `metric` required, `start`, `end` | per-unit wellbeing summaries |
 | `POST /mcp` | MCP streamable HTTP | section 2.3 |
 
+Wellbeing dates are local days: the recorded collection date, else the day of the instant in the
+subject's home time zone. History rows carry it as `local_date`; `local_date_assumed` (history,
+summary, coverage) marks the second case.
+
 There are no OpenAPI or documentation endpoints.
 
 ### 2.3 MCP tools

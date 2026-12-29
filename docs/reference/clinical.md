@@ -254,7 +254,7 @@ and session). See [agent-api](../components/agent-api.md) for deployment.
 | `POST /v1/documents` | `query` "" (at most 2000), `limit` 20 (1-20) | document hits |
 | `POST /v1/document` | `document_id` (at least 1), `offset` 0 (0-1000000), `limit` 4000 (1-8000) | list with one excerpt row |
 | `POST /v1/assays/history` | `metric?`, `start`, `end`, `limit` 20 (1-100) | active metrics, or mapped results |
-| `POST /v1/wellbeing/coverage`, `/history`, `/summary` | as the clinical ones, no `include_unverified` | wellbeing domain ([wellbeing.md](wellbeing.md)) |
+| `POST /v1/wellbeing/coverage`, `/history`, `/summary` | as the clinical ones, no `include_unverified`; dates are local days | wellbeing domain ([wellbeing.md](wellbeing.md)) |
 | `POST /mcp` | MCP streamable HTTP | section 7.3 |
 
 Request bodies are strict: unknown fields and wrong types give 422
