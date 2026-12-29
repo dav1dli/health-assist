@@ -20,7 +20,7 @@ import is in `src/backend/health_assist/device_sync/` (`importer.py`, `activity.
 | Clinical-only view | `health.exact_observations` keeps only `evidence_domain='clinical'`, so clinical summaries never see device values. |
 | Derived schemas | Derived stats and primary activity data live in schema `wellbeing`; the profile lives in schema `profile`. Insert triggers on derived tables (`wellbeing.validate_*`) reject evidence links to non-wellbeing observations or records. |
 | No clinical equivalence | A wellbeing value is never merged into a clinical series. BP and BMI categories are labelled as orientation, "not a diagnosis" (`wellbeing/reference.py`). |
-| Agent tools | `wellbeing_coverage`, `wellbeing_history`, `wellbeing_summary` read wellbeing observations only (`wellbeing_evidence.py`), never derived tables. There is no sleep tool. See [agent-api.md](../components/agent-api.md). |
+| Agent tools | `wellbeing_coverage`, `wellbeing_history`, `wellbeing_summary` read wellbeing observations only (`wellbeing_evidence.py`), never derived tables. There is no sleep tool. The local date, also for `start`/`end`, is the collection date, else (synced samples) the day of the instant in the home time zone, marked `local_date_assumed`. See [agent-api.md](../components/agent-api.md). |
 
 ## 2. Data sources and provenance
 
